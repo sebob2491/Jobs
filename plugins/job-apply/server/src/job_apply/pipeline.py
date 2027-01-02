@@ -7616,6 +7616,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.questions = [{**q, mark: True} if says(q) else q for q in run.questions]
         run.page_view = None  # (a new stop forgets the old page: _keep_page_view reads this one)
         run.wont_take = {}
+        self._offer_no(run)
         if run.questions and run.filled_with == config.answers_key():
             with contextlib.suppress(Exception):  # (a profile that doesn't read answers nothing)
                 from_before.keep_refused(run, self.srv.tracker().get(run.job_id, with_description=False))
@@ -7668,6 +7669,18 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._take_note(run)
         if need == "questions" or self._similar_tasks or run.similar:
             self._suggest_soon(run, need)
+
+    def _offer_no(self, run: Run) -> None:
+        """A "worked here or a subsidiary?" question on the card, its "No" offered for the person to press
+        (autofill.suggested_no): `suggest` on the question, which fills and sends nothing by itself."""
+        if not any("subsidiar" in str(q.get("label") or "").lower() or "affiliat" in str(q.get("label") or "").lower()
+                   for q in run.questions):
+            return
+        with contextlib.suppress(Exception):  # (a profile that doesn't read offers nothing)
+            prof = config.Profile.load()
+            job = {"company": run.company}
+            run.questions = [{**q, "suggest": no} if (no := autofill.suggested_no(q, prof, job)) else q
+                             for q in run.questions]
 
     def _take_note(self, run: Run) -> None:
         """A note on this stop, for the person to file on the desk's Notes. Whatever goes wrong

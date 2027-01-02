@@ -1,0 +1,139 @@
+"""More of what stopped applications for the person: a high school's field of study, an age asked with a list, a
+"worked here or a subsidiary?" question, an emailed code not found, and the count on a skills card."""
+from __future__ import annotations
+
+import pytest
+from conftest import browser_available, run
+from test_desk_similar_page import LABEL, _card, _stops_state
+
+from job_apply import autofill, config
+from job_apply.config import Profile
+from job_apply.desk import Desk
+
+_SCHOOLS = [{"school": "Example State University", "degree": "Bachelor of Science", "major": "Business"},
+            {"school": "Example High School", "degree": "High School Diploma"}]
+
+
+def _prof(answers=None, **more):
+    return Profile({"education": {"major": "Business"}, "education_history": _SCHOOLS,
+                    "answers": answers or [], **more})
+
+
+def _box(label, section, kind="text"):
+    return {"id": "a", "kind": kind, "label": label, "section": section, "required": True}
+
+
+def test_a_high_schools_field_of_study_is_remembered_for_high_schools_only(srv, job_apply_home):
+    from job_apply.pipeline import Run
+
+    (job_apply_home / "profile.yaml").write_text(
+        "education_history:\n- {school: Example State University, degree: Bachelor of Science, major: Business}\n"
+        "- {school: Example High School, degree: High School Diploma}\n")
+    desk = Desk(srv)
+    asked = [_box("Area of Study", "Education 2")]
+    job = srv.add_job(url="https://example.com/h", title="Operator", company="Example Market")["job"]
+    run = Run(job["id"], "Operator", "Example Market", status="needs_you", need="questions", questions=asked)
+    desk.applier.runs[job["id"]] = run
+    desk.answer(job["id"], [{"label": "Area of Study", "value": "General Studies", "remember": True}])
+    assert [(a["answer"], a.get("study")) for a in config.saved_answers()] == [("General Studies", "high_school")]
+    prof = Profile.load()
+    other = {"company": "Other Fab"}
+    for label, section in (("Major", "Education 2"), ("Field of study", "High School"), ("Area of Study", "GED")):
+        got = autofill.resolve_field(_box(label, section), prof, other)
+        assert got is not None and got.value == "General Studies", (label, section)
+    # never a college's
+    for section in ("Education 1", "Education", "College", ""):
+        got = autofill.resolve_field(_box("Area of Study", section), prof, other)
+        assert got is None or got.value == "Business", (section, got)
+    row = config.remembered_answers()[0]
+    assert row["question"] == "Area of Study (high school)"
+
+
+def test_a_college_answer_is_never_a_high_schools(job_apply_home):
+    kept = [{"match": "area of study", "question": "Area of Study", "answer": "Physics", "section": ""}]
+    for section in ("High School", "Education 2", "Secondary Education"):
+        assert autofill.resolve_field(_box("Area of Study", section), _prof(kept), {}) is None, section
+
+
+def test_the_two_are_kept_side_by_side(job_apply_home):
+    config.save_answer("Area of Study", "Physics", "Example Market")
+    config.save_answer("Area of Study", "General Studies", "Example Market", study="high_school")
+    assert sorted(a["answer"] for a in config.saved_answers()) == ["General Studies", "Physics"]
+    ids = [r["id"] for r in config.remembered_answers()]
+    assert len(set(ids)) == 2
+    config.forget_answer(ids[0])
+    assert len(config.saved_answers()) == 1
+
+
+def _age(options, over_18=None, over_21=None, label="Please indicate your age below", kind="select"):
+    facts = {k: v for k, v in (("over_18", over_18), ("over_21", over_21)) if v is not None}
+    got = autofill.resolve_field({"id": "a", "kind": kind, "label": label, "options": options, "required": True},
+                                 Profile({"work_authorization": facts}), {})
+    return got.value if got else None
+
+
+def test_an_age_list_is_answered_only_where_one_choice_is_certain():
+    assert _age(["Under 18", "18 or older"], True) == "18 or older"
+    assert _age(["Under 18", "Yes, I am at least 18"], True, label="Please select your age") == "Yes, I am at least 18"
+    assert _age(["Under 21", "21+"], True, True, label="Your age", kind="radio_group") == "21+"
+    assert _age(["Under 18", "18 or older", "21 or older"], True, True) == "21 or older"
+    assert _age(["Under 18", "18 or older", "21 or older"], True) == "18 or older"
+    assert _age(["Under 18", "18 or older"], False) == "Under 18"
+    assert _age(["18-24", "25-34", "35 or older"], True, True) is None
+    assert _age(["Under 18", "18-20", "21 or older"], True) is None
+    assert _age(["18 or older", "18-24"], True) == "18 or older"
+    assert _age(["Under 40", "40 or older"], True, True) is None
+    assert _age(["Under 18", "18 or older"]) is None
+    assert _age(["Under 18", "18 or older", "Something else entirely"], True) is None
+    assert _age(["Under 18", "18 or older"], True, label="Please indicate your child's age below") is None
+
+
+def test_a_subsidiaries_question_is_asked_with_no_offered(job_apply_home):
+    prof = Profile({"work_history": [{"company": "Acme Widgets", "title": "Operator"}]})
+    job = {"company": "Example Market"}
+    label = "Have you ever worked for Example Market or any of its subsidiaries/affiliates?"
+    field = {"id": "w", "kind": "radio_group", "label": label, "options": ["Yes", "No"], "required": True}
+    assert autofill.resolve_field(field, prof, job) is None  # (still asked)
+    assert autofill.suggested_no(field, prof, job) == "No"
+    assert autofill.suggested_no({**field, "kind": "text", "options": []}, prof, job) == "No"
+    # not the plain question, nor a wider one, nor where the profile may name the employer
+    for other in ("Have you ever worked for Example Market?",
+                  "Have you or a relative ever worked for Example Market or its affiliates?",
+                  "Have you ever worked for Example Market, its predecessors or affiliates?",
+                  "Have you ever worked for Other Fab or any of its subsidiaries?"):
+        assert autofill.suggested_no({**field, "label": other}, prof, job) is None, other
+    for companies in (["Example Market"], ["Example Market Distribution"]):
+        theirs = Profile({"work_history": [{"company": c} for c in companies]})
+        assert autofill.suggested_no(field, theirs, job) is None, companies
+    assert autofill.suggested_no(field, Profile({}), job) is None
+
+
+def test_the_card_carries_the_suggestion(srv, job_apply_home):
+    from job_apply.pipeline import Run
+
+    (job_apply_home / "profile.yaml").write_text("work_history:\n- {company: Acme Widgets, title: Operator}\n")
+    desk = Desk(srv)
+    job = srv.add_job(url="https://example.com/w", title="Operator", company="Example Market")["job"]
+    run = Run(job["id"], "Operator", "Example Market", status="running")
+    desk.applier.runs[job["id"]] = run
+    label = "Have you ever worked for Example Market or any of its subsidiaries/affiliates?"
+    desk.applier._pause(run, "questions", "Answer these.",
+                        [{"id": "w", "kind": "radio_group", "label": label, "options": ["Yes", "No"],
+                          "required": True}], code="questions")
+    assert run.questions[0].get("suggest") == "No"
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_the_suggested_no_is_chosen_only_on_the_persons_press(srv, job_apply_home, monkeypatch):
+    state = _stops_state(similar=False, options=["Select One", "Yes", "No"])
+    next(r["run"] for r in state["listings"] if r.get("run") and r["run"]["job_id"] == 1)["questions"][0]["suggest"] = "No"
+
+    async def go():
+        async with _card(srv, monkeypatch, state) as (page, calls):
+            box = page.locator(f'form[data-answer="1"] [data-q="{LABEL}"]')
+            await page.wait_for_selector("[data-suggest-use]")
+            before = await box.input_value()
+            await page.click("[data-suggest-use]")
+            return before, await box.input_value(), calls["answered"]
+
+    assert run(go()) == ("", "No", [])

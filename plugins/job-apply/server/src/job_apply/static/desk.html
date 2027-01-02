@@ -3471,7 +3471,9 @@ function question(jobId, q, i, repeated = false, company = "") {
   // whether or not an offer has come)
   // (and, for one of several boxes the desk can't tell apart, asked once already: theirs to fill in the browser)
   if (q.in_browser) return `<p class="q"><span>${where}</span><span class="small">Fill this in yourself in the desk's browser window.</span></p>`;
-  const slot = repeated || several ? "" : `<div class="similar" data-similar-for="${esc(q.label)}" hidden></div>`;
+  let slot = repeated || several ? "" : `<div class="similar" data-similar-for="${esc(q.label)}" hidden></div>`;
+  // (the desk's own suggestion, autofill.suggested_no: nothing is chosen until the person presses it)
+  if (q.suggest && !repeated && !several) slot += `<p class="small similar-line">Suggested: ${esc(q.suggest)}. Your profile lists no job there, but can't know its subsidiaries. <button type="button" class="btn sm soft" data-suggest-use="${esc(q.label)}" data-suggest-value="${esc(q.suggest)}">Use ${esc(q.suggest)}</button></p>`;
   // (a terms box left to them: its terms in full, filled by termsSync, and for those the desk may agree to again, that
   // choice: its own tick, off until the person ticks it, never Remember's)
   const terms = (q.changed ? `<p class="small">These terms changed since you agreed to them on ${esc(q.changed)}.</p>` : "")
@@ -3630,6 +3632,14 @@ async function similarSync() {
   }
   for (const k of [...similarUsed]) if (!jobs.has(k.split("\u0000")[0])) similarUsed.delete(k);
 }
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("[data-suggest-use]");
+  if (!b) return;
+  const control = simControl(simForm(b), b.dataset.suggestUse);
+  if (!control) return;
+  similarPut(control, b.dataset.suggestValue);
+  for (const type of ["input", "change"]) control.dispatchEvent(new Event(type, {bubbles: true}));
+});
 document.addEventListener("click", async (e) => {
   const b = e.target.closest?.("[data-similar-use], [data-similar-undo], [data-similar-no]");
   if (!b || b.disabled) return;

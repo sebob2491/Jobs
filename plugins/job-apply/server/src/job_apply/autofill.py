@@ -4924,6 +4924,8 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
     for item in _listed(prof.get("answers")):
         if not isinstance(item, dict) or not item.get("match") or item.get("answer") in (None, ""):
             continue
+        if item.get("study"):
+            continue  # (a high school's field of study: for a high school's box alone, _high_schools_study)
         if bool(item.get("bank")) != common:
             continue
         # (a how-heard pick is another wording of the general answer, never in place of it: heard_wordings)
@@ -5361,6 +5363,118 @@ def held_jobs_end(field: dict, prof: Profile) -> bool:
     slot = _entry_slot(field, prof) if field.get("phenom") else None
     return slot is not None and slot[0] == "work_history" and slot[3] == "end" and 0 < slot[1] <= len(slot[2]) \
         and still_held(slot[2][slot[1] - 1])
+
+
+# A high school's field of study, its box's whole name ("Area of Study", "Major", "Field of study"), and a part of the
+# form that is about the high school by its name
+_STUDY_ASKED = re.compile(r"(?:your )?(?:major|area of study|field of study)(?: (?:or )?(?:major|area of study|"
+                          r"field of study))*")
+_HIGH_SCHOOL_PART = re.compile(r"(?:your )?(?:high school|secondary (?:school|education)|ged)"
+                               r"(?: (?:or )?(?:ged|equivalent|equivalency|education|information|details|history|"
+                               r"diploma))*(?: \d)?")
+
+
+def high_school_study(field: dict, prof: Profile) -> bool:
+    """Is this a text box for the field of study of the person's high school (or GED): under a part of the form named
+    for it, or in the block of a school the profile says is one? Never on Phenom's pages (their rows' answers are each
+    application's own), nor another person's."""
+    if field.get("phenom") or field.get("whose") or field.get("kind", "text") not in ("text", "textarea") \
+            or not _STUDY_ASKED.fullmatch(norm(clean_label(field.get("label") or ""))):
+        return False
+    if _HIGH_SCHOOL_PART.fullmatch(norm(field.get("section"))):
+        return True
+    slot = _entry_slot(field, prof)
+    return slot is not None and slot[0] == "education_history" and 0 < slot[1] <= len(slot[2]) \
+        and degree_key(str(slot[2][slot[1] - 1].get("degree") or "")) == "high_school"
+
+
+def _high_schools_study(field: dict, prof: Profile, job: dict) -> Answer | None:
+    """The high school's field of study: the profile's for that school, else what the person answered for a high school
+    before (answers.yaml's `study`), else None, asked. Never education.major, which may be a college's."""
+    slot = _entry_slot(field, prof)
+    schools = [e for e in profile_entries(prof, "education_history")
+               if degree_key(str(e.get("degree") or "")) == "high_school"]
+    if slot is not None and 0 < slot[1] <= len(slot[2]) and slot[2][slot[1] - 1] in schools:
+        rule, mine = f"education_history[{slot[1]}].major", [slot[2][slot[1] - 1]]
+    else:
+        rule, mine = "major", schools if len(schools) == 1 else []
+    if mine and (said := str(mine[0].get("major") or "").strip()):
+        return Answer(said, rule)
+    for item in _listed(prof.get("answers")):
+        if isinstance(item, dict) and item.get("study") == "high_school" and item.get("match") \
+                and (kept := _for_employer(item.get("answer"), job)) not in (None, ""):
+            return Answer(kept, f"answers[{item['match']}]")
+    # (an answer given before this was kept as the high school's: under this very part of the form)
+    return _answer_bank(prof, str(field.get("label") or ""), job, field=field)
+
+
+# "Please indicate your age below", its whole name
+_AGE_ASKED = re.compile(
+    r"(?:(?:please )?(?:indicate|select|confirm|specify|choose|state) (?:your )?age|(?:what is )?your age|age)"
+    r"(?: (?:range|group))?(?: (?:below|from the (?:list|options)(?: below)?))?")
+_AGE_OR_OLDER = re.compile(r"(?:yes )?(?:i am |i m )?(?:(?:at least|over) (\d\d)(?: years)?(?: of age| old)?|"
+                           r"(\d\d)(?: years)?(?: of age| old)?(?: or| and)? (?:older|over|above)|(\d\d) ?plus)")
+_AGE_UNDER = re.compile(r"(?:no )?(?:i am |i m )?(?:under|younger than|less than) (?:the age of )?(\d\d)"
+                        r"(?: years)?(?: of age| old)?")
+_AGE_BAND = re.compile(r"(\d\d) ?(?:to )?(\d\d)(?: years)?(?: of age| old)?")
+_NO_AGE_SAID = re.compile(r"(?:select(?: one| an option)?|(?:please )?select|choose(?: one)?|"
+                          r"(?:i )?(?:prefer|choose|wish) not (?:to )?(?:say|answer|disclose)|decline to \w+)?")
+
+
+def _age_choice(field: dict, prof: Profile) -> str | None:
+    """The one choice of an age list that over_18 and over_21 make certainly true: "18 or older", "21+", "Under 18".
+    Of several such "or older" ones, all true, the one that says most. Never a band, and none where a choice can't be
+    read: asked."""
+    if field.get("kind") not in _CHOICE_KINDS - {"checkbox", "checkbox_group"} \
+            or anothers_section(field.get("section")) \
+            or not _AGE_ASKED.fullmatch(norm(clean_label(field.get("label") or ""))):
+        return None
+    over_18 = _fact(prof, "work_authorization.over_18")
+    over_21 = _fact(prof, "work_authorization.over_21")
+    least = 21 if over_21 is True else 18 if over_18 is True else 0
+    below = 18 if over_18 is False else 21 if over_21 is False else 999
+    older: dict[int, str] = {}
+    under: list[str] = []
+    for option in field.get("options") or []:
+        said = norm(str(option).replace("+", " plus "))
+        if m := _AGE_OR_OLDER.fullmatch(said):
+            age = int(next(g for g in m.groups() if g))
+            if least >= age:
+                older[age] = str(option)
+        elif m := _AGE_UNDER.fullmatch(said):
+            if below <= int(m[1]):
+                under.append(str(option))
+        elif not (_AGE_BAND.fullmatch(said) or _NO_AGE_SAID.fullmatch(said)):
+            return None
+    if older and not under:
+        return older[max(older)]
+    return under[0] if len(under) == 1 and not older else None
+
+
+def suggested_no(field: dict, prof: Profile, job: dict) -> str | None:
+    """"Have you ever worked for <this employer> or any of its subsidiaries or affiliates?", asked (the profile can't
+    know them): the box's own "No", offered on the card for the person to press, where the profile names employers and
+    none of them is or may be this one. Never chosen or sent by itself, and for no wider a question."""
+    company = str(job.get("company") or "")
+    names = [n for n in (norm(re.sub(r"\([^)]*\)", " ", company)), norm(company), *employer_aliases(company)) if n]
+    if not names:
+        return None
+    name = f"(?:the )?(?:{'|'.join(map(re.escape, names))})"
+    kin = r"(?:subsidiar(?:y|ies)|affiliates?|affiliated compan(?:y|ies))"
+    asked = (rf"(?:have you ever|have you|are you currently or have you ever) (?:previously )?(?:been )?"
+             rf"(?:worked|employed) (?:for|at|by) {name}(?: (?:inc|llc|corp|corporation|company))?"
+             rf"(?: (?:(?:or|and|of|any|one|its|their|the) )*{kin})+(?: (?:before|previously|in the past))?")
+    if not re.fullmatch(asked, norm(clean_label(field.get("label") or ""))):
+        return None
+    past = [norm(c) for c in _profile_employers(prof) if c]
+    keys = {_employer_key(a) for a in names}
+    if not past or _fact(prof, "history.agency_or_contract_work") is True \
+            or any(_may_be_employer(c, norm(company)) or _employer_key(c) in keys
+                   or any(re.search(rf"\b{re.escape(n)}\b", c) for n in names) for c in past):
+        return None
+    if field.get("kind") in ("text", "textarea"):
+        return "No"
+    return next((str(o) for o in field.get("options") or [] if norm(o) == "no"), None)
 
 
 def one_entrys(field: dict) -> bool:
@@ -6360,6 +6474,8 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
     if kind == "password":
         return None
 
+    if high_school_study(field, prof):
+        return _high_schools_study(field, prof, job)
     handled, ans = _resolve_entry(field, prof)
     if handled:
         if ans is None or ans.value == SKIP or kind == "checkbox":
@@ -6384,6 +6500,8 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         return _resolve_checkbox(field, prof, job, raw_label)
 
     ans = _answer_bank(prof, raw_label, job, field=field)
+    if ans is None and (age := _age_choice(field, prof)) is not None:
+        return Answer(age, "age")
     if kind in ("text", "textarea") and _asks_an_id(asked):
         # a box asking an ID: the person's at this employer whose words name it so (employer_id_box,
         # id_names_this_employer) takes their answer kept for it (_answer_bank) or the profile's employee_ids for it;
@@ -8193,6 +8311,10 @@ def _saved_for(f: dict, ans: Answer, prof: Profile) -> bool:
     labels = {_bare_question(f.get("label") or ""), _bare_question(_without_notes(f.get("label") or ""))}
     for item in _listed(prof.get("answers")):
         if not isinstance(item, dict) or str(item.get("match")) != m.group(1) or item.get("bank"):
+            continue
+        if item.get("study"):
+            if high_school_study(f, prof):
+                return True
             continue
         if item.get("question") and _bare_question(str(item["question"])) in labels:
             return True

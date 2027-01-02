@@ -469,6 +469,12 @@ a shorter line elsewhere, or not having been read.
   - A yes or no of the profile's answers only a question put to the person: one about someone else ("Is your spouse a
     U.S. citizen?"), turned round ("Are you not a U.S. citizen?", "Would you have any objection to relocating?") or
     about their authorization's end is asked (`autofill._not_theirs_to_say`).
+  - A list asking the person's age ("Please indicate your age below") is answered from `over_18` and `over_21` only
+    where one of its choices is certainly true of them (of several "N or older", the highest known true): never a band,
+    and not where a choice can't be read (`autofill._age_choice`).
+  - "Have you ever worked for <this employer> or any of its subsidiaries/affiliates?" is asked. Where the profile names
+    employers and none is or may be this one, its card offers "No" for the person to press (`autofill.suggested_no`):
+    never chosen or sent without that press.
   - A skill row a site added by itself (Cornerstone's, guessed from the resume) is never taken out by the desk of its
     own accord. The card that asks for its level names the skill and offers "Not one of my skills: take it out"; on that
     word the desk presses that row's own delete once, never while the person is at work in the page, and the choice is
@@ -512,6 +518,10 @@ a shorter line elsewhere, or not having been read.
     (`autofill.is_own_site`). "Any shift" ticks a list's Weekend only after a Yes to working weekends and no No to open
     availability, and asks where one choice is wanted;
   - a job's number and a bare follow-up ("If yes, please explain") are for that application alone, never kept;
+  - a high school's (or GED's) field of study (a text box named "Major", "Area of study" or "Field of study", under a
+    part of the form named for the high school or in the block of a school the profile says is one;
+    `autofill.high_school_study`) is kept as the high school's: given to such a box alone, at any employer, whatever its
+    section is called, never to a college's; and neither a college's answer nor `education.major` goes in it;
   - a Yes to something the desk never agrees to, and an answer that agrees to terms or a notice or certifies the
     answers (`review_check.agrees_to`), is for that application alone: asked each time, never given from memory (the
     one exception is a terms box on the shipped read list that the person asked the desk to agree to again, word for

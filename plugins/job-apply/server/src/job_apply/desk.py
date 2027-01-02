@@ -3791,7 +3791,9 @@ class Desk:
                     section = str(card_box.get("section") or "")
                     config.save_answer(label, kept, run.company, at=run.company if own_id else "",
                                        matched=used.get(question_key(label), {}).get("earlier", ""),
-                                       section=section if autofill.anothers_section(section) else "")
+                                       section=section if autofill.anothers_section(section) else "",
+                                       study="high_school" if prof is not None
+                                       and autofill.high_school_study(card_box, prof) else "")
                     if kept_keys is not None:
                         kept_keys.add(question_key(label))
                     self._remembered_here(run, question_key(label), its)

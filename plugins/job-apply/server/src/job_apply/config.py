@@ -2238,7 +2238,7 @@ def _write_answers(data: dict[str, Any], entries: list[Any]) -> None:
 
 
 def save_answer(label: str, answer: Any, source: str = "", at: str = "", matched: str = "",
-                section: str = "") -> dict[str, Any]:
+                section: str = "", study: str = "") -> dict[str, Any]:
     """Remember the answer to a question for every later application that asks it; with `at`, only for those at that
     employer (the person's ID there: autofill.same_employer_as tells the employer), and with no answer (None) that the
     person left it empty there (it isn't asked at that employer again). `matched`: the earlier question's words this
@@ -2246,6 +2246,8 @@ def save_answer(label: str, answer: Any, source: str = "", at: str = "", matched
     form's section the box was under, kept where it's another person's or thing's (an emergency contact's, a
     reference's): the answer is given under that section alone (autofill._answer_bank); "" otherwise, which says the
     box was the person's own.
+    `study`: "high_school" where the box asked a high school's field of study (autofill.high_school_study): kept beside
+    the same words' answer for anything else, and given to such a box alone.
     Everything else in answers.yaml stays; a file that doesn't parse is left untouched
     (ValueError) rather than overwritten."""
     from .autofill import _asks_how_heard, same_employer_as  # (autofill reads this module)
@@ -2258,6 +2260,8 @@ def save_answer(label: str, answer: Any, source: str = "", at: str = "", matched
         old = data.get("answers")
 
         def same_scope(a: dict[str, Any]) -> bool:  # kept for every employer, as this one is, or for the same one
+            if str(a.get("study") or "") != study:
+                return False
             kept_at = str(a.get("at") or "").strip()
             return not kept_at if not at.strip() else same_employer_as(kept_at, at)
         # (the same question answered again replaces its answer, by its pattern or by its words: a pattern written
@@ -2280,6 +2284,8 @@ def save_answer(label: str, answer: Any, source: str = "", at: str = "", matched
             entry["matched"] = matched.strip()
         # (kept on every save, "" for the person's own: an entry with none was saved before, and its section unknown)
         entry["section"] = section.strip()
+        if study:
+            entry["study"] = study
         if not at.strip() and _asks_how_heard(label, listed=True):
             # (a how-heard pick is its employer's: another employer's pick, and an unmarked one, is kept beside it,
             # never replaced or dropped)
@@ -2366,7 +2372,8 @@ def _entry_text(entry: dict[str, Any], dash: int) -> str:
 def answer_id(entry: dict[str, Any]) -> str:
     """An answers.yaml entry's id on the Your answers page: its pattern and its employer together, which is what
     save_answer treats as one entry."""
-    return f"{entry.get('match') or ''}\n{str(entry.get('at') or '').strip()}"
+    study = str(entry.get("study") or "")
+    return f"{entry.get('match') or ''}\n{str(entry.get('at') or '').strip()}" + (f"\n{study}" if study else "")
 
 
 # How a "[employer]" in a kept how-heard pick is shown on the Your answers page, and typed back there
@@ -2406,7 +2413,8 @@ def remembered_answers() -> list[dict[str, Any]]:
         private = _private(a)
         if isinstance(answer, str):
             answer = answer.replace("[employer]", EMPLOYER_SHOWN)
-        row = {"id": answer_id(a), "question": str(a.get("question") or a.get("match")),
+        asked = str(a.get("question") or a.get("match")) + (" (high school)" if a.get("study") == "high_school" else "")
+        row = {"id": answer_id(a), "question": asked,
                # (an ID's value never in the list: private_answer gives it, when the person presses Show)
                "answer": None if private else
                answer if answer is None or isinstance(answer, (str, list)) else str(answer),
