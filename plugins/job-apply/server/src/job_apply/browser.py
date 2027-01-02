@@ -2120,18 +2120,18 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             for i, frame in enumerate(f for f in page.frames if not f.is_detached()):
                 name = "page.html" if frame is page.main_frame else f"frame-{i}.html"
                 try:
-                    html = await frame.content()
+                    html = await _bounded(frame.content(), main=frame is page.main_frame)
                     secret = secret or bool(_SECRET_BOX.search(html))
                     (dest / name).write_text(_without_passwords(html), encoding="utf-8")
                     frames.append({"file": name, "url": frame.url})
-                except PlaywrightError:
+                except (PlaywrightError, _Hung):
                     continue
             try:
                 if not secret:  # (never a picture of an account's security answer)
                     (dest / "screenshot.jpg").write_bytes(
-                        await page.screenshot(type="jpeg", quality=60, full_page=True)
+                        await _bounded(page.screenshot(type="jpeg", quality=60, full_page=True))
                     )
-            except PlaywrightError:
+            except (PlaywrightError, _Hung):
                 pass
             meta = {"url": page.url, "title": await _page_title(page), "note": note, "frames": frames,
                     "details": details, **data}

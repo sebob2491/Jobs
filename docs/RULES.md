@@ -444,7 +444,7 @@ a shorter line elsewhere, or not having been read.
   proof of U.S. citizenship?" from `us_citizen`); it asks only what the profile can't say, and
   never overstates. A box that says what to enter for a No ('If yes, ... If no, please enter "N/A"'), directly under
   a question answered No from the profile or the person, in the same section, that asks nothing of its own, gets that
-  "N/A" (`autofill._na_after_a_no`); never a signature, a waiver, an agreement or an ID number, and never under the
+  "N/A" (`autofill._na_after_a_no`); never where it speaks of other questions than that one, a signature, a waiver, an agreement or an ID number, and never under the
   desk's own No to a sign-up.
   - The person's own name, phone, email and address never go into a box the page says is someone else's
     (`formjs.WHOSE_JS`, which gives the box that part's name as its section). Two things say so, and nothing else does:

@@ -298,9 +298,10 @@ class BlocksMixin:
             page = await self.page()
             cards: list[dict[str, Any]] = []
             for n, frame in enumerate(self._form_frames(page)):
-                with contextlib.suppress(PlaywrightError):
+                with contextlib.suppress(PlaywrightError, browser._Hung):
+                    read = frame.locator(_JOB_CARDS).evaluate_all(_CARDS_JS)
                     cards.extend({**c, "frame": n, "at": i}
-                                 for i, c in enumerate(await frame.locator(_JOB_CARDS).evaluate_all(_CARDS_JS))
+                                 for i, c in enumerate(await browser._bounded(read, main=frame is page.main_frame))
                                  if c.pop("visible"))
             return cards
 

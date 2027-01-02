@@ -270,3 +270,71 @@ def test_a_page_where_nothing_is_sent_is_not_logged_as_one_before_the_send(srv, 
 
     run(go())
     assert "wasn't looked over" in caplog.text and "before it's sent" not in caplog.text
+
+
+class TwoSteps(dict):
+    """A first step whose Continue goes to a second one that hangs; another job's page beside it."""
+
+    def get(self, path, default=None):
+        if path == "POST /two":
+            return page('<label for="em">Email *</label><input id="em" name="em" required>') + HANG
+        return dict.get(self, path, default)
+
+
+def test_a_press_that_cant_be_told_is_said_so_until_they_say_it_didnt_go(srv, monkeypatch):
+    async def never(page):
+        return False
+
+    monkeypatch.setattr(srv.browser, "answers", never)
+    job = srv.add_job(url=fixture_url("site/hangs.html"), title="Technician", company="Example Market")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        r = applier.enqueue(job["id"], submit=True)
+        r.page, r.seen_form, r.started = await srv.browser.new_tab(), True, True
+        await applier._page_hung(r, pipeline._Pass(began=time.monotonic()), {"url": "https://jobs.example.com/a",
+                                                                            "hung": True})
+        return r
+
+    r = run(go())
+    assert r.code == "check_submit" and "can't tell whether you pressed anything" in r.reason, r.reason
+    assert r.unheard and not r.pressed_before
+    again = applier.enqueue(job["id"], submit=True)
+    assert again.unheard and not again.submit  # (an Apply again sends nothing by itself)
+    again.status, again.need = "needs_you", "check_submit"
+    assert not applier.resume(job["id"]).unheard  # (the card's "otherwise ... press Carry on")
+
+
+@needs_browser
+def test_a_hung_page_holds_up_no_other_job_and_no_submit_is_said_that_wasnt(srv, job_apply_home, short):
+    first = (page().replace("/sent", "/two").replace("Submit Application", "Continue")
+             .replace("<form", "<p>Step 1 of 2</p><form"))
+    site = Site(TwoSteps({"/apply/1": first, "/ok/2": page()}), {})
+    hung, other = (srv.add_job(url=site.at + path, title=title, company=company)["job"]["id"]
+                   for path, title, company in (("/apply/1", "Technician", "Acme"), ("/ok/2", "Welder", "Other")))
+    applier = sending(srv, job_apply_home).applier
+    applier.auto_submit = False
+
+    async def rests(job, wait):
+        r = applier.runs[job]
+        await until(lambda: r.status not in ("queued", "running") and job not in applier._slots, timeout=wait,
+                    about=state(r))
+        return r.status, r.code, r.reason
+
+    async def go():
+        applier.start()
+        try:
+            applier.enqueue(hung)
+            said = [await rests(hung, 60)]
+            applier.enqueue(other)
+            said.append(await rests(other, 30))
+            applier.resume(hung)  # (with the page hanging still)
+            said.append(await rests(hung, 60))
+            return said
+        finally:
+            await applier.stop()
+
+    one, two, three = run(go())
+    assert two[0] == "ready", two
+    for status, code, reason in (one, three):
+        assert (status, code) == ("needs_you", "page_hung") and "stopped answering" in reason, (code, reason)

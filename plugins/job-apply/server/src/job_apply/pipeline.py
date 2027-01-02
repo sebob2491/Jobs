@@ -2159,6 +2159,9 @@ class Run:
     # Submit was pressed for this job before and no confirmation showed (its folder keeps the
     # record): it may have gone, so it's never pressed again without the person
     pressed_before: bool = False
+    # its page stopped answering with a form up while the desk wasn't listening there: whether the person pressed
+    # anything can't be told, so Submit for me leaves it to them until their Carry on says it hasn't gone in
+    unheard: bool = False
     # Kept in the desk's saved queue (QUEUE_FILE), for a restart: its pass has begun (in this run of the desk, or one
     # before a restart: such a job comes back on a card, never queued by itself); the person pressed Submit for it and
     # that Submit hasn't gone yet (waiting its turn, or under way); its Submit is being pressed this moment (a restart
@@ -3291,7 +3294,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # a Submit pressed earlier with no confirmation (in this run of the desk or before it was
         # restarted) may have sent the application: Submit for me doesn't press it again
         run.pressed_before = run.pressed_before or self._press_recorded(job)
-        run.submit = submit and not run.pressed_before
+        run.submit = submit and not run.pressed_before and not run.unheard
         run.updated = time.time()
         self._cancel(job_id)
         if front:
@@ -3377,6 +3380,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             # (the card's "if it didn't, press Carry on": their word that it hasn't gone in)
             *run_at, run.pressed_before = run.thanked
             run.not_gone, run.thanked = tuple(run_at), ()
+        if run is not None and run.need == "check_submit":
+            run.unheard = False  # (as above)
         if run is not None and run.need in ("stuck", "sign_in", "bot_check"):
             run.load_reloaded = True  # (what they did in the browser is never reloaded away: a loading page is said)
         if run is not None:
@@ -4316,7 +4321,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 or run.retry_on_start or run.need == "tailor" or run.job_id in self._slots
                 or run.job_id in self._driving or any(task[1] == run.job_id for task in self.tasks)):
             return False
-        if (run.sending or run.submit_pressed or run.submit_unsent or run.pressed_before or run.maybe_sent
+        if (run.sending or run.submit_pressed or run.submit_unsent or run.pressed_before or run.unheard
+                or run.maybe_sent
                 or run.may_have_sent or run.maybe_in or run.seen_sent or run.looks_sent or run.thanked
                 or run.filled_again == "step" or {run.need, run.code} & {"check_submit", "submit_failed"}
                 or time.time() - run.active_at < RELEASE_IDLE + SLOW_POLL_SECONDS):
@@ -5152,12 +5158,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             # (their own press in the desk's window, with no answer to it seen, or no further step of the application)
             theirs = bool(self._their_send(run)) or (bool(run.maybe_sent) and run.maybe_yours
                                                      and run.need != "bot_check")
-            if run.sending or run.pressed_before or theirs or run.by == "autopilot" and (
+            if run.sending or run.pressed_before or run.unheard or theirs or run.by == "autopilot" and (
                     "check_submit" in (run.need, run.code) or run.seen_sent or run.looks_sent) or (
                     # (a bot check's card stays the person's as it is, and holds its employer's other jobs still)
                     run.maybe_in and run.need != "bot_check"):
                 entry["may_have_gone"] = True
-                if not run.sending and (run.maybe_in or theirs or run.thanked or run.led_off
+                if not run.sending and (run.maybe_in or theirs or run.unheard or run.thanked or run.led_off
                                         or run.reason in (RESTART_MAYBE, RESTART_YOURS)):
                     entry["by_a_step"] = True  # (no Submit was: its card says so)
                     if run.maybe_step:  # (its page said another step follows: it counts as no send, _count_step)
@@ -7060,7 +7066,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     FIRST_CHECK_SAYS)
         if run.led_off:
             return "leaves what may send this one a second time to you", ""
-        if (run.pressed_before or run.filled_again or run.retry_held or run.carried_held or run.entries_short
+        if (run.pressed_before or run.unheard or run.filled_again or run.retry_held or run.carried_held
+                or run.entries_short
                 or run.draft_changed or run.kept_unchecked or run.end_shown):
             return "leaves the sending of this one to you", ""
         if not self.auto_submit:
@@ -8332,13 +8339,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         "Don't reload it: check your email or the site for a confirmation, then press \u201cI "
                         "submitted it myself\u201d if it went through.", code="check_submit")
             return _Then.STOP
-        if run.seen_form and (hands is None or not hands.here):  # (not heard there: what was pressed isn't known)
+        # (not heard there: what was pressed isn't known. But for the desk's own press of a step whose page said another
+        # follows: the page it went to never answered, so nothing was there to press)
+        if run.seen_form and (hands is None or not hands.here) and not (run.maybe_sent and run.maybe_step):
             await self._bring_forward(run)
-            run.pressed_before, run.thanked = True, ()  # (Submit for me never presses it)
+            run.unheard = True
             self._pause(run, "check_submit", f"{_cap(whose)} page stopped answering with its form filled in, and I "
-                        "can't tell whether anything was pressed on it, so it may have gone in. Check your email or "
-                        "the site: if it did, press \u201cI submitted it myself\u201d; if it didn't, reload the page "
-                        "in the desk's browser window, then press Carry on.", code="check_submit")
+                        "can't tell whether you pressed anything on it. If you pressed Submit there, check your email "
+                        "or the site: if it went in, press \u201cI submitted it myself\u201d; otherwise reload the "
+                        "page in the desk's browser window, then press Carry on.", code="check_submit")
             return _Then.STOP
         theirs = _persons_hands(run) or run.in_their_hands or hands is not None and bool(hands.acts)
         if not ps.hung_reopened and (not run.opened_fresh or run.seen_form or theirs):
@@ -11952,6 +11961,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.reason = (f"{where} {READY_CHECKED} {what} was pressed for this job "
                           "before and no confirmation showed, so it may have gone through: check your email or the "
                           "site before you press Submit.")
+        elif run.unheard:
+            run.reason = (f"{where} {READY_CHECKED} Its page stopped answering before, and I couldn't tell whether you "
+                          "pressed anything on it then: if you pressed Submit there, check your email or the site "
+                          "before you press Submit again.")
         if run.entries_short:  # gone on with, on the person's Resume (note 32): said where Submit is
             names = " and ".join(_blocks(s, *n) for s, n in run.entries_short.items())
             run.reason += (f" Note: {_site(run, data)} shows only {names} (the Add button was covered): add the rest "
@@ -14761,7 +14774,7 @@ def _may_have_gone(run: Run) -> str:
     """May something of this job's have gone: "sent" for an email or a send, "account" for an account alone, "" for
     nothing?"""
     if (run.maybe_sent or run.may_have_sent or run.email_step or run.sending or run.submit_pressed
-            or run.pressed_before or run.verifying):
+            or run.pressed_before or run.unheard or run.verifying):
         return "sent"
     return "account" if run.accounts_tried else ""
 

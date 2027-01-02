@@ -1285,6 +1285,8 @@ def _phone_code(prof: Profile, job: dict) -> str | None:
     # (a phone of another country's than the address: its code alone says which, "+52" in the United States)
     if not country or digits != "1" and norm(country) in {*_US_NAMES, "canada"}:
         return saved if saved and digits not in _SHARED_CODES else None
+    if not saved and norm(country) not in {*_US_NAMES, "canada"}:
+        return canonical_country(country)  # (by its name alone: a list of bare codes is asked, never "+1")
     return f"{canonical_country(country)} ({saved or '+1'})"
 
 
@@ -8710,12 +8712,21 @@ _NEVER_NA = re.compile(r"\bsign(?:s|ed|ing|ature)?\b|\binitials?\b|waiv|arbitrat
                        r"\bcertif|\battest", re.I)
 
 
+# A follow-up to more than the question right above it, whose No may not be the whole answer ("If you answered yes to
+# either question above"; "If yes to question 1")
+_OTHER_QUESTIONS = re.compile(
+    r"\b(?:either|any|all|both|each|one or more) (?:of )?(?:the |these |those )?"
+    r"(?:\w+ )?(?:questions?|above|previous|preceding|following|items?)\b"
+    r"|\b(?:questions|items)\b|\b(?:question|item|number|no\.|#)\s*#?\d", re.I)
+
+
 def _asks_nothing_of_its_own(f: dict) -> bool:
     """Is this box a bare follow-up: every sentence of its words one of "If yes, ..." or "If no, ..." (the No's saying
-    only what to enter), none a question or instruction of its own, and none that signs, waives, agrees or asks an ID
-    number?"""
+    only what to enter), none a question or instruction of its own, none about other questions than the one above, and
+    none that signs, waives, agrees or asks an ID number?"""
     words = " ".join(clean_label(str(f.get(k) or "")) for k in ("label", "sublabel")).strip()
-    if (_NEVER_NA.search(words) or _ID_NUMBER.search(words) or _asks_an_id(words) or _never_for_them(words)):
+    if (_OTHER_QUESTIONS.search(words) or _NEVER_NA.search(words)
+            or _ID_NUMBER.search(words) or _asks_an_id(words) or _never_for_them(words)):
         return False
     said = [s for part in re.split(r"[.?!;]+", words) if (s := part.strip(" *\"'\u201c\u201d\u2018\u2019()"))]
     return bool(said) and all(_IF_SENTENCE.match(s) and (not _IF_NOT.match(s) or _NA_ALONE.fullmatch(s))

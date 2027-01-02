@@ -50,3 +50,12 @@ def test_another_countrys_phone_is_never_given_the_addresss_code():
     field = {"id": "1", "kind": "combobox", "label": "Country Phone Code", "value": "", "options": CODES}
     got = plan_autofill([field], prof)["to_fill"]
     assert [x["value"] for x in got] in ([], ["Mexico (+52)"], ["+52"]), got
+
+
+def test_with_no_code_saved_another_countrys_phone_never_gets_plus_one():
+    prof = Profile({"personal": {"phone": "20 7946 0100", "address": {"country": "United Kingdom"}}})
+    def given(options):
+        field = {"id": "1", "kind": "combobox", "label": "Country Phone Code", "value": "", "options": options}
+        return [x["value"] for x in plan_autofill([field], prof)["to_fill"]]
+    assert given(["+1", "+44", "+91"]) == []
+    assert given(["United States (+1)", "United Kingdom (+44)"]) == ["United Kingdom (+44)"]

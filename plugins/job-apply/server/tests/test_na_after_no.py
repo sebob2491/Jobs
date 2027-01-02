@@ -72,3 +72,13 @@ def test_a_signature_box_that_says_na_for_a_no_is_asked():
                     "answers": [{"match": "sponsorship", "answer": "No"}]})
     plan = plan_autofill([above("", SPONSORED), box("Signature: if no, enter N/A")], prof)
     assert "2" not in [x["id"] for x in plan["to_fill"]] and "2" in [x["id"] for x in plan["needs_input"]], plan
+
+
+@pytest.mark.parametrize("asks", [
+    "If you answered yes to either question above, please explain. If no, enter N/A.",
+    "If yes to any of the above, please explain. If no, enter N/A.",
+    "If yes to question 1, please explain. If no, enter N/A.",
+])
+def test_never_for_more_questions_than_the_one_above(asks):
+    fired = above("Yes", "Have you ever been terminated?") | {"id": "0"}
+    assert put([fired, above("No"), box(asks)]) != "N/A"
