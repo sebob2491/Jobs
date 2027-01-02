@@ -2831,6 +2831,30 @@ def resume_asked(data: dict[str, Any], text: str) -> bool | None:
     return any(not is_empty_value(f.get("value")) for f in (named_so or files))
 
 
+def resume_must(data: dict[str, Any]) -> bool:
+    """Is a page's asking for a resume sure enough to stop the application for it: a resume's own file box (one not
+    said to be optional), or an "Add Resume" marked required? Any other words ("Submit your resume to our talent
+    network", "Upload a different resume") are only something to look at."""
+    for f in data.get("fields") or []:
+        if not isinstance(f, dict) or f.get("aside") or f.get("kind") != "file":
+            continue
+        label = clean_label(f.get("label") or "")
+        if _RESUME_BOX.search(f"{f.get('label') or ''} {f.get('section') or ''}") and not _OTHER_FILE.search(label) \
+                and "optional" not in label.lower():
+            return True
+    words = [str(a.get("text") or "") for a in data.get("actions") or [] if isinstance(a, dict)]
+    return any(len(w) <= 60 and _ADD_RESUME.search(w) and ("*" in w or "(required)" in w.lower()) for w in words)
+
+
+_FILE_NAMED = re.compile(r"[^\s/\\:\"\u201c]*(?:resume|r\u00e9sum\u00e9|cv)[^\s/\\:\"\u201d]*\.(?:pdf|docx?|rtf|odt|txt)\b", re.I)
+
+
+def resume_named(text: str, mine: str) -> bool:
+    """Does the page name a resume's file: one called a resume or CV, or the profile's own (`mine`, its path)?"""
+    name = re.split(r"[/\\]", mine or "")[-1].lower()
+    return bool(_FILE_NAMED.search(text or "")) or bool(name) and name in (text or "").lower()
+
+
 # ----------------------------------------------------------- the review page's words against the profile's (the live
 # audit's values check, from scripts/live_audit.py)
 # Workday's review page is a summary ("Work Experience 1 Job Title … From 03/2021 … Education 1 School or University

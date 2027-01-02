@@ -29,6 +29,7 @@ from .browser_hands import Hands
 from .never import _never_for_them
 from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, folded_from_resume, its_file,
                            kept_resume, named, other_files, own_files, page_findings, profile_values, resume_asked,
+                           resume_must, resume_named,
                            sending_certifies, stand_in, _shows)
 
 if TYPE_CHECKING:
@@ -228,6 +229,8 @@ class LookedOver:
     resume_asked: bool = False
     resume_in: bool = False
     resume_step: str = ""  # the page that asked for a resume and showed none in
+    resume_must: bool = False  # a resume's own box, or a required "Add Resume" (review_check.resume_must)
+    resume_named: bool = False  # a page named a resume's file
     by_heading: str = ""  # a resume box one of its pages had only as a heading, by its label (_by_its_heading)
     resume_put: bool = False  # the desk put this job's resume in itself (the site may say it holds one ever after)
     # What the resume the desk put in was made of, where it's one the desk made (render.made_of); "" for one of theirs
@@ -422,7 +425,9 @@ class SendingMixin:
                 over.named = over.named or named(data, text, prof)
                 over.asked_who = over.asked_who or any(
                     _WHO.search(str(f.get("label") or "")) for f in fields if not f.get("aside"))
+                over.resume_named = over.resume_named or resume_named(text, str(prof.get("documents.resume") or ""))
                 if (wants := resume_asked(data, text)) is not None:
+                    over.resume_must = over.resume_must or not wants and resume_must(data)
                     over.resume_asked, over.resume_in = True, over.resume_in or wants
                     if not wants:
                         over.resume_step = pipeline._page_name(data)

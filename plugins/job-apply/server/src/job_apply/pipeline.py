@@ -1826,6 +1826,7 @@ class Run:
     changed_since: str = ""  # its posting isn't what it was when they picked it (still_posted): what it now shows
     change_ok: bool = False  # ... and they pressed Carry on
     hands_on: bool = False  # the person pressed Resume on it: what they did in the browser is never reloaded away
+    lack_told: set[str] = field(default_factory=set)  # "resume", "work": said lacking on a not_ready card
     tab_touched: bool = False  # they did what its stop waited on in its tab, and the desk went on by itself
     # a taken job filled again (after a restart, or a closed browser) is held for the person's Submit: why
     # (_HELD_AGAIN_SAYS); and its one more try, when it's due, and whether it has had it
@@ -10716,10 +10717,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         (a stop at a Submit). True when it paused."""
         over, codes = run.went_in.over, {look.code: look for look in looks}
         lacking: list[str] = []
-        if "no_resume" in codes:
+        # (what was said on a card the person has since gone on from isn't a stop again: they may have added it on a
+        # step the desk doesn't see again; the thing to look at stays, which Submit for me and autopilot hold)
+        told = run.lack_told if run.hands_on else set()
+        said_now: set[str] = set()
+        if "no_resume" in codes and over.resume_must and not over.resume_named and "resume" not in told:
+            said_now.add("resume")
             step = f" (add it on the \u201c{over.resume_step}\u201d step)" if over.resume_step else ""
             lacking.append(f"your resume didn't go in{step or ' (add it on the step that asks for it)'}")
-        if "entries_left_out" in codes and "work" in over.left_out:
+        if "entries_left_out" in codes and "work" in over.left_out and "work" not in told:
+            said_now.add("work")
             # (the card's own words for it, less its "or send it without them": here it isn't ready without)
             lacking.append(codes["entries_left_out"].why.split(", or send ")[0])
         if more := await self._more_to_come(data):
@@ -10739,6 +10746,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             button = " ".join(str((its_submit(data) or {}).get("text") or "").split())
             lacking.append("the desk isn't sure this is the whole application: your name isn't on any page of it the "
                            f"desk saw, and \u201c{_short(button)}\u201d may send it")
+        run.lack_told |= said_now
         await self._bring_forward(run)
         said = (_CHAT_SAYS if chat else
                 f"Not ready yet: {'; '.join(lacking)}. {what.rstrip(',')} in the desk's browser window, then press "

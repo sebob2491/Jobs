@@ -3,7 +3,7 @@ and another on the first page of several. Neither is ready: a stop of its own, w
 
 import pytest
 
-from test_look_over import look_over_run, quick  # noqa: F401 (a fixture)
+from test_look_over import look_over_run, quick, state, until  # noqa: F401 (a fixture)
 
 pytestmark = pytest.mark.usefixtures("quick")
 
@@ -34,3 +34,29 @@ def test_a_first_page_of_several_is_not_ready(srv, query, says):
 def test_the_last_of_its_steps_is_sent(srv, query):
     first, r, sent = look_over_run(srv, query, page="site/first-of-several.html")
     assert (r.status, sent) == ("submitted", 1), (r.reason, r.log)
+
+
+def test_carry_on_after_the_resume_was_added_is_not_the_same_stop_again(srv):
+    async def then(applier, r):
+        applier.resume(r.job_id)
+
+    first, r, sent = look_over_run(srv, "noresume", then=then)
+    assert first["code"] == "not_ready", first
+    assert (r.status, sent) == ("ready", 0), (r.reason, r.log)  # (Submit for me holds it all the same)
+    assert any("resume" in line for line in r.look_at), r.look_at
+
+
+def test_the_persons_submit_goes_from_that_ready_card(srv):
+    async def then(applier, r):
+        applier.resume(r.job_id)
+        await until(lambda: r.status == "ready", about=state(r))
+        applier.submit_now(r.job_id)
+
+    first, r, sent = look_over_run(srv, "noresume", then=then)
+    assert (r.status, sent) == ("submitted", 1), (r.reason, r.log)
+
+
+@pytest.mark.parametrize("word", ["talent", "kept", "optional"])
+def test_a_complete_one_page_form_is_ready_not_stopped(srv, word):
+    first, r, sent = look_over_run(srv, word, page="site/one-page.html")
+    assert first["status"] == "ready" or r.status == "submitted", (first, r.log)
