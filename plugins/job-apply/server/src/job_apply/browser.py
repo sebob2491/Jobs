@@ -49,7 +49,7 @@ from .browser_uploads import AGAIN, NotShown, UploadsMixin
 from .formjs import (ACTED_JS, ALL_WORDS_JS, CAPTCHA_OVER_JS, CARDS_TOUCHED_JS, STILL_THERE_JS, CHALLENGE_JS,
                      CHOICE_ON_JS, CLICK_AS_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
                      LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, PRESS_ONCE_JS, PRESS_ONLY_AS_JS, QUIET_JS,
-                     SITE_WORDS_JS, STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS, TOUCH_MARK_JS,
+                     BANNER_WORDS_JS, SITE_WORDS_JS, STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS, TOUCH_MARK_JS,
                      TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
                      WORKDAY_PROMPT_JS, Unopened)
 from .review_check import _is_own, going_on_agrees, might_sign, sending_takes, signs_away, unfilled_signature
@@ -1454,6 +1454,14 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         raise
                     await asyncio.sleep(0.2)
         return "\n\n".join(p for p in parts if p)[:max_chars]
+
+    async def banner_words(self) -> int:
+        """How many words the page's header, menus and footer hold (0 where they can't be read)."""
+        async with self._lock:
+            page = await self.page()
+            with contextlib.suppress(PlaywrightError, _Hung):
+                return int(await _bounded(page.main_frame.evaluate(BANNER_WORDS_JS)))
+        return 0
 
     async def words_apart(self) -> list[str]:
         """The words all_words puts after the page's own text wherever they are drawn (a child frame's, a web

@@ -2733,6 +2733,15 @@ UNREAD_LINES_JS = r"""
 # The words of a page's own foot and menus (a site's terms of use, a link to its arbitration agreement), which are no
 # part of what its form says: each such part's, but for one in the form or a dialog, or that holds a button or a box. One
 # that is a foot by its class alone counts only below the page's last box and button: a "card-footer" is any part's
+# How many words a page's header, menus and footer hold, each counted once (pipeline._names_it_alone)
+BANNER_WORDS_JS = r"""
+() => {
+  const all = 'header, nav, footer, [role=banner], [role=navigation], [role=contentinfo]';
+  return [...document.querySelectorAll(all)].filter((el) => !el.parentElement.closest(all))
+    .reduce((sum, el) => sum + (el.innerText || '').split(/\s+/).filter(Boolean).length, 0);
+}
+"""
+
 SITE_WORDS_JS = r"""
 () => {
   const drawn = (el) => el.getClientRects().length > 0;

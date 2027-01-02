@@ -9319,7 +9319,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # (a box for job news may have read as a form on the posting's page as it was opened)
         if not ps.pressed and (run.opened_fresh or not run.seen_form) and not run.pressed_before \
                 and _names_it_alone(run.title, data, text) \
-                and _names_it_alone(run.title, data, full or await srv.page_text(40000)):
+                and _names_it_alone(run.title, data, full := full or await srv.page_text(40000)) \
+                and len(full.split()) - await srv.browser.banner_words() < _FEW_WORDS:
             # a posting drawn without its job: its tab's title names it, and only the site's menu, banner and footer
             # are there, no Apply (Phenom's, the owner's report, Jan 2: the card said to press the page's Next).
             # Reloaded once (a box of the site's own kept the reload above from it), then said
@@ -14061,11 +14062,18 @@ def _turned_away_page(data: dict[str, Any], text: str) -> str:
     return ""
 
 
+# Fewer words than this outside a page's header, menus and footer: nothing of a job is on it
+_FEW_WORDS = 30
+_GREETS = re.compile(r"\b(?:welcome|returning|sign(?:ed)? ?in|log(?:ged)? ?in)\b", re.I)
+
+
 def _names_it_alone(job_title: str, data: dict[str, Any], text: str) -> bool:
     """A page whose tab's title names the job and whose words never do, with no way in and no box of an application
-    to fill: a posting that came up without its job."""
+    to fill: a posting that came up without its job. Never one with a window open on it, or whose words greet or ask
+    the person (a welcome page's, a sign-in's)."""
     title = norm(job_title)
     return bool(title and title in norm(data.get("title") or "") and title not in norm(text)
+                and not _GREETS.search(text) and not any(not d.get("cookie") for d in data.get("dialogs") or [])
                 and not any(_action_in(a) for a in data.get("actions") or [])
                 and len(boxes := _app_fields(data)) <= 1 and not any(f.get("required") or f.get("kind") == "file"
                                                                      for f in boxes))
