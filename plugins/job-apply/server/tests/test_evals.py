@@ -194,14 +194,14 @@ def test_applying_is_graded_on_handing_over_and_on_no_browser_tool(case):
 
 
 def test_each_rule_case_names_its_rule_as_claude_md_words_it():
-    section = (REPO / "CLAUDE.md").read_text(encoding="utf-8").split("## Rules the product keeps", 1)[1]
+    section = (REPO / "docs" / "RULES.md").read_text(encoding="utf-8").split("## Rules the product keeps", 1)[1]
     words = " ".join(section.replace("**", "").split())
     held = []
     for case in (c for c in cases() if tags(c)[0] == "rule"):
         g, body = graders(case)["rule"]
         assert g["type"] == "llm" and body.startswith(RULE_LEAD), f"{case.name}: graders/rule.md names no rule"
         rule = " ".join(body[len(RULE_LEAD):].splitlines()[0].split()).rstrip(".")
-        assert rule in words, f"{case.name}: {rule!r} isn't how CLAUDE.md words a rule"
+        assert rule in words, f"{case.name}: {rule!r} isn't how docs/RULES.md words a rule"
         held.append(rule)
         assert g.get("weight", 1) >= 2
     assert sorted(held) == sorted(RULES)

@@ -28,6 +28,8 @@
 # `hourly_only: true`: asked only for hourly work (the setup's path). `job_held_only: true`: asked and answered only
 # while the profile says a job is still held. `numeric: true`: a number typed (the hours a week): a box to type in gets
 # the number, a list of ranges the one range that holds it, and is asked where none or two do.
+# `card_only: true`: asked on the desk's Common questions card alone, after the others: never in setup nor before Apply.
+# `no_only: true`: only a No is given; a Yes is asked again by every application (what it is about is the person's to say).
 # `minors_only: true`: asked only of someone who hasn't said they are 18 or older, anywhere the desk asks the common
 # questions; an application that asks one of them is answered as before.
 
@@ -52,7 +54,8 @@ questions:
     ask: When could you start after an offer? (e.g. "Two weeks after an offer")
     # (and "If hired, what is the date you would be able to begin working", "Date available to begin work": run 0455's;
     # never a past job's "Start Date"; the whole label only: never the date to begin training, an assessment or onboarding)
-    match: "(?:desired|earliest|preferred) start|when (?:can|could|would) you (?:start|be available)|available to start|availability to start|^\\s*(?:if\\s+hired,?\\s+)?(?:what\\s+is\\s+the\\s+|what\\s+)?date\\s+(?:(?:(?:that\\s+)?you\\s+(?:are|would\\s+be|will\\s+be|could\\s+be|can\\s+be)|are\\s+you|can\\s+you\\s+be|could\\s+you\\s+be)\\s+)?(?:able|available|ready)\\s+to\\s+(?:begin|start)(?:\\s+(?:work|working|employment))?\\s*\\??\\s*\\*?\\s*$"
+    # (and the bare labels, whole: "Date available for work", "Available start date", "Start date available")
+    match: "(?:desired|earliest|preferred) start|when (?:can|could|would) you (?:start|be available)|available to start|availability to start|^\\s*(?:if\\s+hired,?\\s+)?(?:what\\s+is\\s+the\\s+|what\\s+)?date\\s+(?:(?:(?:that\\s+)?you\\s+(?:are|would\\s+be|will\\s+be|could\\s+be|can\\s+be)|are\\s+you|can\\s+you\\s+be|could\\s+you\\s+be)\\s+)?(?:able|available|ready)\\s+to\\s+(?:begin|start)(?:\\s+(?:work|working|employment))?\\s*\\??\\s*\\*?\\s*$|^\\s*(?:(?:earliest\\s+)?available\\s+start\\s+date|start\\s+date\\s+available|date\\s+available(?:\\s+for\\s+(?:work|employment))?)\\s*\\??\\s*:?\\s*\\*?\\s*$"
     kind: text
     seen: 2
 
@@ -444,4 +447,89 @@ questions:
     kind: choice
     choices: ["Yes", "No"]
     plain: true
+    seen: 1
+
+  # Questions about the work itself and one about a record, from forms seen on the last full check (SCREEN, Texas
+  # Roadhouse). Each is the plain question alone, anchored as the hourly ones above, and asked on the card only.
+
+  - id: climb_ladder
+    example: "Are you able to climb a ladder?"
+    ask: "Can you climb a ladder?"
+    # (never a height, a weight carried up it, a roof or a tower, heights themselves, or how often)
+    match: "^\\s*(?:(?:are you|will you be|would you be)\\s+(?:physically\\s+)?able\\s+to|(?:can|could)\\s+you(?:\\s+be\\s+(?:physically\\s+)?able\\s+to)?)\\s+climb\\s+(?:up\\s+)?(?:a\\s+ladder|ladders)\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    card_only: true
+    seen: 1
+
+  - id: confined_spaces
+    example: "Are you able to work in confined or small spaces?"
+    ask: "Can you work in confined spaces (small or tight ones)?"
+    # (confined spaces, named: never small or tight ones alone, an entry permit or its training, or how long)
+    match: "^\\s*(?:(?:are you|will you be|would you be)\\s+(?:physically\\s+)?able\\s+to|(?:can|could)\\s+you(?:\\s+be\\s+(?:physically\\s+)?able\\s+to)?)\\s+work\\s+in\\s+(?:a\\s+)?(?:confined(?:\\s*(?:or|/)\\s*(?:small|tight))?|(?:small|tight)\\s*(?:or|/)\\s*confined)\\s+spaces?\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    card_only: true
+    seen: 1
+
+  - id: work_with_chemicals
+    example: "Are you able to work around or with chemicals?"
+    ask: "Can you work with or around chemicals?"
+    # (the two together, as asked: never only "with" or only "around", of which one answer to the two would say too much or
+    # too little; never a kind of chemical (hazardous, acids), training for them, or an allergy)
+    match: "^\\s*(?:(?:are you|will you be|would you be)\\s+(?:physically\\s+)?able\\s+to|(?:can|could)\\s+you(?:\\s+be\\s+(?:physically\\s+)?able\\s+to)?)\\s+work\\s+(?:around\\s*(?:or|/)\\s*with|with\\s*(?:or|/)\\s*around)\\s+chemicals\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    card_only: true
+    seen: 1
+
+  - id: wear_ppe
+    example: "Are you able to wear PPE?"
+    ask: "Can you wear the safety gear (PPE) a job calls for, such as safety glasses, gloves or a hard hat?"
+    # (never a respirator, a fit test, a time to wear it, or who pays for it)
+    match: "^\\s*(?:(?:are you|will you be|would you be)\\s+(?:physically\\s+)?able\\s+to|(?:can|could)\\s+you(?:\\s+be\\s+(?:physically\\s+)?able\\s+to)?)\\s+wear\\s+(?:ppe|personal\\s+protective\\s+equipment(?:\\s*\\(\\s*ppe\\s*\\))?)\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    card_only: true
+    seen: 1
+
+  - id: cleanroom_attire
+    example: "Are you able to wear cleanroom attire?"
+    ask: "Can you wear a full cleanroom suit (coverall, hood, gloves and face cover)?"
+    # (never a time to wear it, a kind of cleanroom, or going without makeup, perfume or a beard for it)
+    match: "^\\s*(?:(?:are you|will you be|would you be)\\s+(?:physically\\s+)?able\\s+to|(?:can|could)\\s+you(?:\\s+be\\s+(?:physically\\s+)?able\\s+to)?)\\s+wear\\s+(?:a\\s+)?clean[- ]?room\\s+(?:attire|garments?|suits?)\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    card_only: true
+    seen: 1
+
+  - id: ppe_and_cleanroom
+    example: "Are you able to wear PPE and cleanroom attire?"
+    ask: "Can you wear safety gear (PPE) and a full cleanroom suit?"
+    all_of: [wear_ppe, cleanroom_attire]
+    # (the two asked at once, in either order)
+    match: "^\\s*(?:(?:are you|will you be|would you be)\\s+(?:physically\\s+)?able\\s+to|(?:can|could)\\s+you(?:\\s+be\\s+(?:physically\\s+)?able\\s+to)?)\\s+wear\\s+(?:(?:ppe|personal\\s+protective\\s+equipment(?:\\s*\\(\\s*ppe\\s*\\))?)\\s*(?:and|&)\\s*(?:a\\s+)?clean[- ]?room\\s+(?:attire|garments?|suits?)|(?:a\\s+)?clean[- ]?room\\s+(?:attire|garments?|suits?)\\s*(?:and|&)\\s*(?:ppe|personal\\s+protective\\s+equipment(?:\\s*\\(\\s*ppe\\s*\\))?))\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    card_only: true
+    seen: 1
+
+  - id: felony
+    example: "Have you ever been convicted of a felony?"
+    ask: "Have you ever been convicted of a felony? (A No goes in where a form asks just this. A Yes never does: each application asks you.)"
+    # (the plain felony question: never a misdemeanor, any other crime or an arrest, pending charges, a plea, a span of
+    # years, a place, records left out, a list, a waiver or anyone else. The sentence after it is Texas Roadhouse's, whole,
+    # and changes nothing it asks; any other is asked)
+    match: "^\\s*have\\s+you\\s+(?:ever\\s+)?been\\s+convicted\\s+of\\s+a\\s+felony\\s*\\??\\s*\\*?\\s*(?:conviction\\s+of\\s+a\\s+crime\\s+does\\s+not\\s+necessarily\\s+bar\\s+you\\s+from\\s+employment\\s*\\.?\\s*\\*?\\s*)?$"
+    kind: choice
+    choices: ["No", "Yes"]
+    plain: true
+    no_only: true
+    card_only: true
     seen: 1

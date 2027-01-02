@@ -2831,7 +2831,7 @@ const ASK_FIRST = 4;
 const isCommon = (line) => /common question/i.test(line);
 const asksPicked = new Map();  // (picked there and not kept yet: a question's id, its answer)
 const asksSkipped = new Set();  // (asked this visit, in setup or before Apply, and left: not asked again)
-const askedFirst = () => (state.bank || []).filter((q) => unanswered(q) && q.kind === "choice" && !asksSkipped.has(q.id)).slice(0, ASK_FIRST);
+const askedFirst = () => (state.bank || []).filter((q) => unanswered(q) && q.kind === "choice" && !q.card_only && !asksSkipped.has(q.id)).slice(0, ASK_FIRST);
 // What was picked, kept as the Common questions card keeps it; the rest are left for this visit
 async function keepAsked(asks) {
   for (const q of asks) {
@@ -2860,7 +2860,7 @@ function askPreflight(lines, none = "", asks = []) {
   const only = lines.length === 1 && isCommon(lines[0]);
   $("preflight-first").textContent = only ? "Answer them" : "See to these first";
   go.textContent = only ? "Not now" : none ? "Apply without" : rest.length ? "Apply anyway" : "Apply";
-  const more = common().filter(unanswered).length - asks.length, questions = $("preflight-questions");
+  const more = common().filter((q) => unanswered(q) && !q.card_only).length - asks.length, questions = $("preflight-questions");
   $("preflight-asks").hidden = !asks.length;
   questions.innerHTML = asks.map((q) => askRadios(`pf-${q.id}`, q.ask, q.choices || [], asksPicked.get(q.id) || "", `data-ask="${q.id}"`)).join("");
   questions.onchange = (e) => asksPicked.set(e.target.dataset.ask, e.target.value);
