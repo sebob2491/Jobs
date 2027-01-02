@@ -27,7 +27,6 @@ from .autofill import profile_entries
 from .browser import EVERY_WORD, SAVED_DRAW_WAIT
 from .browser_hands import Hands
 from .never import _never_for_them
-from .pipeline_entries import entry_key
 from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, folded_from_resume, its_file,
                            kept_resume, named, other_files, own_files, page_findings, profile_values, resume_asked,
                            sending_certifies, stand_in, _shows)
@@ -224,8 +223,8 @@ class LookedOver:
     asked_who: bool = False  # and a page of it asked for their name, or how to reach them
     they_went_on: bool = False  # their own press took it on from a page before it was looked over (_took_it_on)
     # The jobs and schools of the profile that a step gone past offered to add, and showed none of: how many of each
-    # kind ("work", "education"), that step's name for them, and how many the profile has (_entries_left)
-    left_out: dict[str, tuple[int, str, int]] = field(default_factory=dict)
+    # kind ("work", "education"), and that step's name for them (_entries_left)
+    left_out: dict[str, tuple[int, str]] = field(default_factory=dict)
     resume_asked: bool = False
     resume_in: bool = False
     by_heading: str = ""  # a resume box one of its pages had only as a heading, by its label (_by_its_heading)
@@ -484,10 +483,8 @@ class SendingMixin:
         schools by a button (Oracle's "Add Experience", "Add Education", on a step with no box at all), and show none,
         where the profile has some? That's remembered for the card (_left_out_look), and holds what the desk would send
         by itself: an application never goes without the person's work and schooling unsaid. Forgotten once such a
-        section shows an entry: the person's, or one the site read from the resume. Of those the desk began to add
-        itself (pipeline_entries.py), each one not in the list counts, whatever else is there."""
+        section shows an entry: the person's, or one the site read from the resume."""
         prof, over = config.Profile.load(), run.went_in.over
-        part: dict[str, int] = {}
         has = {"work": profile_entries(prof, "work_history"), "education": profile_entries(prof, "education_history")}
         wanted = {"work": len(has["work"]), "education": len(has["education"]) - len(run.schools_dropped)}
         waited, step = 0, 500
@@ -495,11 +492,6 @@ class SendingMixin:
             empty: dict[str, str] = {}
             there: set[str] = set()
             for s in await self.srv.browser.entry_sections():
-                lost = [e for e in has[s["kind"]] if (key := entry_key(s["kind"], e)) in run.entries_tried
-                        and key not in run.entries_in and not _names_one([e], s["words"])]
-                if lost:
-                    empty[s["kind"]], part[s["kind"]] = s["heading"], len(lost)
-                    continue
                 if s["filled"] or _AN_ENTRYS_DATES.search(s["words"]) or _names_one(has[s["kind"]], s["words"]):
                     there.add(s["kind"])
                 else:
@@ -511,10 +503,7 @@ class SendingMixin:
             waited += step
         for kind in there:
             over.left_out.pop(kind, None)
-        for kind, where in empty.items():
-            some = len([e for e in has[kind] if entry_key(kind, e) in run.entries_in])
-            n = part[kind] if kind in part and some else wanted[kind]
-            over.left_out[kind] = (n, where, wanted[kind])
+        over.left_out.update({kind: (wanted[kind], where) for kind, where in empty.items()})
         if empty and not over.noted:
             over.noted = True
             note_found(self.srv, run.job_id)
@@ -797,12 +786,11 @@ def _names_all(entries: list[dict[str, Any]], words: str) -> bool:
     return bool(entries) and all(_named_by(e, said) for e in entries)
 
 
-def _left_out_said(left: Mapping[str, tuple[int, str, int]]) -> str:
+def _left_out_said(left: Mapping[str, tuple[int, str]]) -> str:
     """The profile's jobs and schools a step was gone past without, for the card."""
     what = {"work": "job", "education": "school"}
     kinds = [kind for kind in what if kind in left]
-    names = " and ".join(f"{left[k][0]} of your {left[k][2]} {what[k]}s" if left[k][0] < left[k][2] else
-                         f"your {what[k]}" if left[k][0] == 1 else f"your {left[k][0]} {what[k]}s" for k in kinds)
+    names = " and ".join(f"your {what[k]}" if left[k][0] == 1 else f"your {left[k][0]} {what[k]}s" for k in kinds)
     one = len(kinds) == 1 and left[kinds[0]][0] == 1
     where = " and ".join(dict.fromkeys(" ".join(left[k][1].split())[:60].title() if left[k][1].isupper()
                                        else " ".join(left[k][1].split())[:60] for k in kinds))
