@@ -442,7 +442,7 @@ class MailMixin:
             return
         if run.mail_done and not await self._refused_since(run):
             return
-        if self._held_by_step(run):
+        if self._inbox_holder(run) is not None:
             # another job under way may be bringing on an email of its own this moment, before its pause says from when
             # its email is its own (_check_mail's partition): looked at once that job is past it. Its waits (a reset's,
             # the inbox's own window) don't run on meanwhile: nothing was looked at
@@ -468,7 +468,6 @@ class MailMixin:
                 handed.mails = None
             return
         run.mail_checked = now
-        started = time.time()
         gen = self._inbox_gen  # (a job taking the inbox while this look is under way: what it finds isn't used)
         logged = run.logged
         try:
@@ -633,7 +632,7 @@ class MailMixin:
         # (Gmail's look worked: an earlier look's trouble is past. Not a saved app password's, which is still said)
         if login is not None or not pipeline._secret("email_password"):
             self.mail_problem = None
-        if (gen != self._inbox_gen and handed is None and self._took_since(run, started)) or self._held_by_step(run):
+        if (gen != self._inbox_gen and handed is None) or self._inbox_holder(run) is not None:
             # (the peek, the lists and the login take seconds: a job that took the inbox meanwhile may have had a code
             # sent that this look found as this one's. Looked at again once that job is past it)
             run.mail_last = "not used: another job began signing in or making an account while the inbox was read"
@@ -661,17 +660,6 @@ class MailMixin:
             if handed is not None:  # (what it came to, in the log's own words: never the code)
                 lines = run.log[-(run.logged - logged):] if run.logged > logged else []
                 handed.said = (run.mail_done, "; ".join(lines) if run.mail_done and lines else run.mail_last)
-
-    def _held_by_step(self, run: Run) -> bool:
-        """Is another job under way in a step that may email a code this one's look could take?"""
-        holder = self._inbox_holder(run)
-        return holder is not None and self._codes_meet(self._senders_likely(holder), self._senders_likely(run))
-
-    def _took_since(self, run: Run, at: float) -> bool:
-        """The inbox was taken during a look: by a job whose mail this one could read? (Where it isn't known, yes.)"""
-        took = [self.runs.get(j) for t, j in list(self._inbox_takes) if t >= at and j != run.job_id]
-        return not took or any(r is None or self._codes_meet(self._senders_likely(r), self._senders_likely(run))
-                               for r in took)
 
     async def _refused_since(self, run: Run) -> bool:
         """Did the site turn down the code the desk typed for this job (read from its tab, once it has had a moment to

@@ -10245,6 +10245,9 @@ def test_a_code_that_comes_after_the_queue_went_on_is_still_used(srv, monkeypatc
               look_back=None, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if sent["yet"] else None
 
+    # (their codes come from two addresses: the other job never waits on this one's)
+    monkeypatch.setattr(Applier, "_mail_senders", lambda self, r: {
+        "careers.example.com" if r.company == "Example Fab" else "litho.example"})
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
 
     async def go():
@@ -10282,6 +10285,9 @@ def test_a_job_the_queue_went_on_without_carries_on_past_its_code_with_the_queue
               look_back=None, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if sent["yet"] else None
 
+    # (their codes come from two addresses: the other job never waits on this one's)
+    monkeypatch.setattr(Applier, "_mail_senders", lambda self, r: {
+        "careers.example.com" if r.company == "Example Fab" else "litho.example"})
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
 
     async def go():
@@ -14650,9 +14656,7 @@ def test_mail_from_gmail_the_inbox_would_pass_over_is_never_used_and_the_request
     r, want, used, said, due_at_once, due_later, page = run(go())
     assert want == ("link" if given == "a link elsewhere" else "code")
     assert not used and not r.mail_done and "482913" not in said and "482913" not in page, said
-    if given == "taken":
-        assert "another job's" in said, said
-    elif given != "nothing":
+    if given != "nothing":
         assert ": none" in said, said
     assert (due_at_once, due_later) == (0, 1)
     assert "evil.example.net" not in r.page.url
@@ -20276,6 +20280,7 @@ def test_a_password_reset_isnt_called_overdue_while_its_mail_couldnt_be_read(srv
     tab = SimpleNamespace(is_closed=lambda: False, url="https://c.example/reset")
     jobs = [srv.add_job(url=f"https://{n}.example/job", title="FSE", company=n.title())["job"]["id"]
             for n in ("c", "b")]
+    monkeypatch.setattr(Applier, "_mail_senders", lambda self, r: {"example"})  # (one sender emails both)
     applier = Applier(srv)
 
     async def not_past(r):
