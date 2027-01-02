@@ -201,9 +201,10 @@ def _desk_folders() -> list[Path]:
 
 def _never_anothers(path: Path, template: bool) -> Path:
     """`path`, but never a file in another person's desk folder here. A profile made from the template names
-    ~/.job-apply/resume.pdf, which in a second person's folder (kept anywhere) is the first one's resume: that line alone
-    (`template`) is read as this folder's own resume.pdf.
-    Any other path into another's folder, and an own one that only links there, is a name with no file at it, so the desk says it isn't there rather than use another file."""
+    ~/.job-apply/resume.pdf, which in a second person's folder (kept anywhere) is the first one's resume: that line
+    alone (`template`) is read as this folder's own resume.pdf. Any other path into another's folder, and an own one
+    that only links there, is a name with no file at it, so the desk says it isn't there rather than use another
+    file."""
     own = home()
     ours = _spellings(own)
     others = [each for each in _desk_folders() if not _same(each, own)]
