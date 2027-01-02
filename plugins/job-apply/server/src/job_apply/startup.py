@@ -2,10 +2,10 @@
 
 Windows only, and only the installed copy (JobDeskSetup.exe's): a value named "Job Desk" in the person's own Run key,
 holding the shortcut's command with --no-browser. Windows lists it under Startup apps, where the person can turn it off
-too; the uninstaller takes it away. Only the person's switch on the desk adds it; an update that changes the command has
-the desk's next start put it right (mend). A second person's folder (a JOB_APPLY_HOME that isn't set for their whole
-account, which a Run value can't set) has a value of its own, whose
-command names the folder (--folder): each switch starts and removes its own desk alone."""
+too; the uninstaller takes that one away. Only the person's switch on the desk adds it; an update that changes the
+command has the desk's next start put it right (mend). A second person's folder (a JOB_APPLY_HOME that isn't set for
+their whole account, which a Run value can't set) has a value of its own, whose command names the folder (--folder):
+each switch starts and removes its own desk alone."""
 
 from __future__ import annotations
 
