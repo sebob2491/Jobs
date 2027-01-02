@@ -20,7 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _asks_how_heard, _degree_words, _employer_key, _entry_slot, heard_as_saved,
+from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _asks_how_heard, _degree_words, _employer_key, _entry_slot,
+                       heard_as_saved,
                        _may_be_employer, _partial_study, _with_context, another_persons, anothers_section,
                        choose_option, clean_label, degree_key, entry_date, entry_dates, held_job_of,
                        is_decline, is_empty_value,

@@ -28,7 +28,8 @@ from .browser import EVERY_WORD, SAVED_DRAW_WAIT
 from .browser_hands import Hands
 from .never import _never_for_them
 from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, folded_from_resume, its_file,
-                           held_resume, kept_resume, named, other_files, own_files, page_findings, profile_values, resume_asked,
+                           held_resume, kept_resume, named, other_files, own_files, page_findings, profile_values,
+                           resume_asked,
                            resume_must, resume_named,
                            sending_certifies, stand_in, _shows)
 
