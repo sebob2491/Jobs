@@ -1418,7 +1418,8 @@ STOP_CODES = frozenset({
     "verify_pending", "account_form_more", "account_step_failed", "sign_in_refused", "reset_failed",
     "reset_pending",
     # the send
-    "your_submit", "submit_not_allowed", "account_as_you_apply", "review_errors", "not_ready", "not_submitted", "submit_failed",
+    "your_submit", "submit_not_allowed", "account_as_you_apply", "review_errors", "not_ready",
+    "not_submitted", "submit_failed",
     "check_submit", "restarted",
 })
 # The stops where a box may be fixed by hand, so the desk may offer to remember the fix (Applier.corrections). Never a
@@ -1427,8 +1428,8 @@ CORRECTABLE = frozenset({"questions", "box_refused_answer", "box_not_filled", "r
                          "degree_list", "profile_gap"})
 # The stops whose page's boxes are the application's, where what the person puts in one is told (Applier.hear): never a
 # bot check, a CAPTCHA, a sign-in, an emailed code or an account's page
-HEARD = CORRECTABLE | {"not_ready", "button_greyed", "no_step_button", "upload_not_kept", "not_submitted", "your_submit",
-                       "skill_theirs"}
+HEARD = CORRECTABLE | {"not_ready", "button_greyed", "no_step_button", "upload_not_kept", "not_submitted",
+                       "your_submit", "skill_theirs"}
 # The kinds of box a fix is read from (never a tick box, a file or a password): a choice, or a count typed in a
 # one-line box (never a paragraph's box: Applier._fix_offer)
 _CORRECTED_CHOICES = frozenset({"select", "radio_group", "combobox", "listbox"})

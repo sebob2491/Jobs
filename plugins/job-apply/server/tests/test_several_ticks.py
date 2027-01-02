@@ -1,5 +1,6 @@
 """A "select all that apply" question was a list taking one on its card, and an answer the box didn't take showed as
-"(ValueError: ... doesn't match any option: [...])". It takes several ticks, all go in, and no card shows an error raw."""
+"(ValueError: ... doesn't match any option: [...])". It takes several ticks,
+all go in, and no card shows an error raw."""
 
 import json
 
