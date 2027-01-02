@@ -792,10 +792,22 @@ _BOX_KINDS = frozenset(NEVER) - {PARAGRAPH_WORDS, "cookies", "their data kept"}
 _ABOVE_KINDS = PRECISE | {PARAGRAPH_WORDS, FUTURE_ROLES, EMAILS}
 
 
+# A Create Account box that agrees to the account itself and nothing else, in words that name what it is made with ("I
+# consent to give information and creation of the account with my email and password": a Workday's, never marked
+# required). Making the account is what manage_accounts allows, and its "email" is no sign-up's. The whole box, so a
+# word more ("and to receive updates") is read as ever
+_ACCOUNT_ITSELF = re.compile(r"\W*(?:yes,? )?i (?:consent|agree) to "
+                             r"(?:(?:giv\w*|provid\w*) (?:my |the )?information and (?:the )?)?"
+                             r"(?:the )?creat(?:ion|ing|e) (?:of )?(?:the |an? |my )?account with my "
+                             r"e-?mail(?: address)? and password\W*", re.I)
+
+
 def _more_than_terms(label: str) -> str | None:
     """What a Create Account's terms box agrees to, by its own words, that's never agreed to for the person
     (_never_for_them, _BOX_KINDS: a terms box says no more than its terms), less how long its agreement lasts or a
     privacy notice received (_LASTS). None when it's no more than the terms."""
+    if _ACCOUNT_ITSELF.fullmatch(label):
+        return None
     return _never_for_them(_LASTS.sub(" ", label), only=_BOX_KINDS)
 
 
@@ -7509,6 +7521,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.account_made = ""
             wants = _account_wants(shown, lap.data) or ("see the page in the desk's browser window (a picture "
                                                         "code, say, or a password it doesn't accept).")
+            wants += await self._boxes_cover(_account_view(lap.data))
             self._pause(run, "sign_in", f"I pressed {_whose(run, lap.data)} Create Account with your details "
                         f"and {_password_said(lap.data)}, and it wants something more: {wants} Finish it there; the "
                         "desk carries on after that.", seen=lap.data, code="account_form_more")

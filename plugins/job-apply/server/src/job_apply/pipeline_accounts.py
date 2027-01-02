@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 from . import config
 from .autofill import clean_label, is_empty_value, plan_autofill
 from .browser import final_text
+from .review_check import box_agrees, from_the_box_before, waiver_above
 
 if TYPE_CHECKING:
     from .pipeline import Run
@@ -122,6 +123,8 @@ class AccountsMixin:
         async def _until(seconds: float, step: float, check: Callable[[], Awaitable[bool]]) -> bool: ...
 
         async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False) -> list[dict[str, Any]]: ...
+
+        async def _box_page(self) -> tuple[str, dict[str, dict[str, Any]], Collection[str]]: ...
 
         def _boxes_asked(self, run: Run, data: dict[str, Any],
                          questions: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
@@ -385,6 +388,7 @@ class AccountsMixin:
         run.page_info = pipeline._page_info(now)
         if run.account_finished or why:
             wants = pipeline._account_wants(data, now) or "see the page in the desk's browser window."
+            wants += await self._boxes_cover(pipeline._account_view(now))
             done = f"I pressed “{said}”" if run.account_finished else f"I couldn't finish it ({why})"
             self._pause(run, "sign_in", f"{pipeline._cap(site)} asked for a few more details to create your account, "
                 f"and {done}; it "
@@ -642,6 +646,31 @@ class AccountsMixin:
         said = (f"{label}: {options[0]}" if len(options) == 1 and label
                 else label or (options[0] if options else "a box"))
         return said if len(said) <= 160 else said[:158].rsplit(" ", 1)[0].rstrip(" ,.;:") + "…"
+
+    async def _boxes_cover(self, data: dict[str, Any]) -> str:
+        """What the boxes left unticked cover, for the card, where their own words don't say ("I consent"): the words
+        of the page they would agree to, folded away ones too. "" where there is no such box or they can't be read."""
+        covers = []
+        with contextlib.suppress(Exception):
+            bare = [f for f in data.get("fields") or [] if f.get("kind") == "checkbox"
+                    and is_empty_value(f.get("value")) and pipeline._BARE_AGREE.match(f.get("label") or "")]
+            if bare:
+                words, boxes, apart = await self._box_page()
+                others = list(boxes.values())
+                for f in bare:
+                    box = boxes.get(str(f["id"]))
+                    if box is None:
+                        continue
+                    said = (box_agrees(from_the_box_before(words, box, others), others, box, apart)
+                            or waiver_above(words, box, others))
+                    if not said:  # (the words above it, and what is folded away, which the person may not have seen)
+                        said = " ".join([(await self.srv.browser.words_before(f["id"]) or "")[-200:],
+                                         *(" ".join(part.split())[:400] for part in apart)])
+                    said = " ".join(said.split())[:600]
+                    if said:
+                        covers.append(f" Its box \u201c{f['label']}\u201d covers \u201c{said}\u201d, which is yours "
+                                      "to agree to or not.")
+        return "".join(covers)
 
     async def _account_theirs(self, run: Run, data: dict[str, Any], why: str, tail: bool = True, *,
                               code: str) -> bool:
