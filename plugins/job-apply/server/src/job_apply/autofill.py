@@ -3933,6 +3933,25 @@ _CONTACT_RULES = {"email", "first_name", "middle_name", "last_name", "preferred_
                   "phone_code", "phone_ext", "phone", "address1", "address2", "city", "postal_ext", "postal",
                   "county", "state", "home_state", "country", "website", "linkedin"}
 
+# The box for an apartment or a unit: an address's second line, or one that names a unit and nothing else ("Apt, suite,
+# etc. (optional)"), never a street's box that takes both ("Street Address, Apt/Suite"), a program ("Office Suite") or a
+# country ("United States")
+_UNIT_WORDS = (r"(?:apartment|apt|suite|ste|unit|number|no|num|floor|building|bldg|room|lot|space|etc|or|and|if|any|"
+               r"applicable|optional|other|address|line|home|mailing|current|your|please|enter|the)")
+_UNIT_BOX = (rf"\baddress (?:line )?2\b|^street (?:address )?(?:line )?2\b|"
+             rf"^(?:street )?address (?:line two|cont|continued)$|"
+             rf"^(?:{_UNIT_WORDS} )*(?:apartment|apt|suite|ste|unit)(?: {_UNIT_WORDS})*$")
+# An address that isn't where the person lives now, by a box's label: never given their unit
+_NOT_HOME = (r"\b(?:previous|former|prior|past|landlord|employers?|school|emergency|references?|supervisor|military|"
+             r"work (?:experience|history)|employment history)\b")
+# ... and by its section, which may say anything of the form ("Previous Applicants", "Military and Personal
+# Information"): only words about another home or another party
+_OTHER_HOME = (r"\b(?:previous|former|prior|past|last|old) (?:\w+ )?(?:address\w*|residences?|homes?)\b|"
+               r"\blandlords?\b|\b(?:employers?|owners?|business|company|school)(?: s)? (?:\w+ )?address\w*|"
+               r"\bemergency contacts?\b|\bmilitary service\b")
+# The boxes of an address besides its street and unit, which may stand between the two
+_ADDRESS_PART = r"\b(?:city|town|suburb|state|province|county|country|zip|postal|postcode)\b"
+
 _DEVICE_TYPE = r"^device type$"
 
 
@@ -4135,10 +4154,10 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
               # (a code's or an extension's box the number names, not a number "including country code")
               r"(?! (?:(?!including\b|incl\b|with\b|plus\b)\w+ ){0,2}(?:code|otp|passcode|pin|ext\w*)\b)",
      _masked_phone, None, {"text"}),
-    ("address2", r"address line 2|^address 2|apartment|suite|^apt|^unit", _p("personal.address.line2"), 45, None),
+    ("address2", _UNIT_BOX, lambda p, j: p.home_address[1], 45, None),
     # ("Full Street Address (ex: 123 Main Street)": Macy's, live Dec 2026)
     ("address1", r"address line 1|^address 1|^street|^full street address( ex .*)?$|^(home |mailing |street )?address$",
-     _p("personal.address.line1"), 45, None),
+     lambda p, j: config.whole_address(*p.home_address), 45, None),
     # (not a city of birth, a hometown, or where a passport or license was issued: the review of Oct 15)
     ("city", r"^(?!(?:preferred|desired) (?:work |job )?(?:location|site)s?\b)"
              r"(?!.*\b(birth|born|hometown|home town|issu\w*|passport|licen[cs]e)\b).*?(?:^city|\btown|location city|"
@@ -6709,7 +6728,7 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
             return Answer(named, "work_history") if named is not None else None
     if ans is None and kind in ("text", "textarea") and not someone_else and _names_street_line(raw_label):
         # (before the rules, which read only a short label: Five Below's street box says at length what not to put in)
-        ans = Answer(prof.get("personal.address.line1"), "address1")
+        ans = Answer(config.whole_address(*prof.home_address), "address1")
     if ans is None:
         left, ans = _rule_answer(field, prof, job, kind, asked, raw_label, label, someone_else)
         if left:
@@ -6734,6 +6753,18 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         ans = Answer(_phone_code(prof, job), "phone_code")
     if ans is None or ans.value is None or ans.value == "":
         return None
+    if ans.rule == "address1" and _UNIT_AFTER_COLON.search(raw_label):
+        return None  # ("Street Address: Apartment, suite, unit": the unit's box or the street's, the page doesn't say)
+    if ans.rule == "address1" and (field.get("unit_box") or field.get("other_home")
+                                   or _UNIT_LEFT_OUT.search(raw_label)):
+        ans.value = prof.home_address[0]  # (the unit has a box of its own, isn't that address's, or is to be left out)
+    if ans.rule == "address2" and re.search(_ADDRESS_PART, norm(raw_label)) \
+            and not re.search(r"\b(?:apartment|apt|suite|ste|unit)\b", norm(raw_label)):
+        return None  # ("Address 2 (County)", "Address Line 2 (City, State, Zip)": another part of the address)
+    if ans.rule == "address2" and field.get("not_own_unit"):
+        return None  # (with_address: not the box beside the person's own street: whose unit it asks is theirs to say)
+    if ans.rule == "address2" and field.get("unit_above") and not field.get("required"):
+        return Answer(SKIP, ans.rule)  # (the street's box shows the two together)
 
     if ans.rule == "expected_grad" and ans.value == NOT_ATTENDING and not field.get("options"):
         # (a list's choice, not a date: a box for the date is left empty or the person's: the review of Oct 15)
@@ -6767,6 +6798,11 @@ _NOT_STREET = (r"(?:city|town|state|province|county|country|zip|postal|apartment
 _LEFT_OUT = re.compile(r"(?:\b(?:do not|don'?t|not|never) (?:include|enter|add|put|type|list|give)"
                        r"|(?<!not )(?<!n't )(?<!dont )(?<!never )\b(?:leave out|omit|exclude)|\bwithout)"
                        rf"(?:(?:\W+(?:your|the|an?|any|or|and|nor))*\W+{_NOT_STREET})+")
+_UNIT_AFTER_COLON = re.compile(r"^[^:]*:\s*(?:apartment|apt|suite|ste|unit)\b", re.I)
+# ... and that the unit is one of them
+_UNIT_LEFT_OUT = re.compile(
+    r"(?:\b(?:not|never) (?:include|enter|add|put|type|list|give)|\bdon['\u2019]?t (?:include|enter|add|put|type|list|"
+    r"give)|\bwithout|\bomit|\bexclude|\bleave out)\b[^.;!?]*\b(?:apartment|apt|suite|unit)\b", re.I)
 # ... an example of a street line; and that a P.O. box won't do, or that the box is required
 _STREET_EXAMPLE = re.compile(r"\b(?:e\.? ?g\b\.?|i\.? ?e\b\.?|for example|example|such as)[\s:,]*\d+(?: [a-z.]+){1,3}?"
                              r" (?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|blvd|boulevard|way|ct|court)\b\.?")
@@ -8167,13 +8203,16 @@ def _shows_entrys(f: dict, entry: dict, attr: str) -> bool:
 # What a question about a box of one of Phenom's pages carries beside its words: whose job or school it is about, and
 # that it takes a date
 TAKES = ("date", "input_type", "numeric")  # what a box to type in takes: a date in its own form, a number
+# with_address's marks, which keep the person's unit out of a box that isn't theirs
+UNIT_MARKS = ("not_own_unit", "other_home")
 PHENOMS = ("phenom", "whose", "row_key", "sublabel", "role", "date", "input_type")
 
 
 def asked_with(f: dict, keys: Iterable[str]) -> dict:
     """What of a box its question on the card carries: these of its keys, and Phenom's own (PHENOMS), where it has
     them."""
-    return {k: f[k] for k in (*keys, *(PHENOMS if f.get("phenom") else ())) if f.get(k) not in (None, [])}
+    keys = (*keys, *UNIT_MARKS, *(PHENOMS if f.get("phenom") else ()))
+    return {k: f[k] for k in keys if f.get(k) not in (None, [])}
 
 
 # What a row's box is given by its row (_with_rows), for everything that reads a page
@@ -8443,6 +8482,118 @@ def _same_address(said: str, given: str) -> bool:
     return bool(_place_part(given)) and _place_part(said) == _place_part(given)
 
 
+_UNIT_WORD = re.compile(r"^(apt|unit|ste)(?: (?:no|number))? ?(?=\w)")
+
+
+def _same_unit(said: str, given: str) -> bool:
+    """The same apartment or unit: "Apartment 12", "#12" and a bare "12" are "Apt. 12"; "Unit 12" isn't."""
+    a, b = (_place_part(x) for x in (said, given))
+    words = {m[1] for x in (a, b) if (m := _UNIT_WORD.match(x))}
+    return bool(b) and len(words) < 2 and _UNIT_WORD.sub("", a) == _UNIT_WORD.sub("", b)
+
+
+def _shows_both(said: str, prof: Profile) -> bool:
+    """Does a street's box show the person's street and their unit, the two together?"""
+    street, unit = prof.home_address
+    shown, own = _place_part(said), _place_part(street)
+    return bool(unit and own) and shown.startswith(f"{own} ") and _same_unit(shown[len(own) + 1:], unit)
+
+
+def with_address(fields: list[dict], prof: Profile, again: Collection[str] = ()) -> list[dict]:
+    """Each box for the person's street beside the one for their apartment or unit (just after it, or just before),
+    each told of the other: the street's box has the other's id and what it shows (`unit_box`), and the unit's says
+    where the street's already shows both (`unit_above`; never one in `again`, whose answer is given again). Only boxes
+    the rules give the person's own home, in one section, and only where what would go in the unit's box is their unit:
+    any other box is marked `not_own_unit`, which the profile's unit never goes into, and one of another or an earlier
+    home `other_home`, whose street is given without it. Nothing where the profile has no unit."""
+    unit = prof.home_address[1]
+    if not unit:
+        return fields
+    labels = [norm(_without_notes(clean_label(f.get("label") or f.get("name") or ""))) for f in fields]
+    sections = [norm(_section_words(f.get("section"))) for f in fields]
+    named = [bool(re.search(_NOT_HOME, label)) for label in labels]
+    aside = [bool(re.search(_OTHER_HOME, section)) for section in sections]
+    elsewhere = [a or b for a, b in zip(named, aside)]
+
+    def takes(i: int, rule: str) -> bool:
+        f = fields[i]
+        if elsewhere[i] or f.get("aside") or f.get("kind") not in ("text", "textarea", "combobox"):
+            return False
+        if rule == "address2" and (f.get("disabled") or f.get("readonly")):
+            return False
+        ans = resolve_field({**f, "options": []}, prof)
+        if ans is None:
+            return False
+        if rule == "address1":
+            # (or the person's own street, remembered for this box without the unit)
+            return ans.rule == rule or ans.rule.startswith("answers[") and _same_address(str(ans.value),
+                                                                                         prof.home_address[0])
+        # (a remembered answer for the box goes in it: the unit's box only where that is their unit)
+        return (ans.rule == rule or ans.rule.startswith("answers[")) and _same_unit(str(ans.value), unit)
+
+    # (a section's words alone drop the unit from a street, and quiet the look, only where the form has another street
+    # box that is the person's own: else the whole address goes in)
+    homes = any(re.search(r"\b(?:address|street)\b", labels[i]) and takes(i, "address1") for i in range(len(fields)))
+    out = [{**f, "not_own_unit": True, **({"other_home": True} if named[i] or aside[i] and homes else {})}
+           for i, f in enumerate(fields)]
+
+    def pair(street: int, box: int) -> None:
+        f, above = fields[box], fields[street]
+        out[street]["unit_box"] = {"id": f.get("id"), "value": f.get("value")}
+        del out[box]["not_own_unit"]
+        if above.get("id") not in again and _shows_both(str(above.get("value") or ""), prof) \
+                and (is_empty_value(f.get("value")) or _same_unit(str(f.get("value")), unit)):
+            out[box]["unit_above"] = True
+
+    # (the unit in a box of the person's own that isn't paired: in the form all the same)
+    if any(not elsewhere[i] and not f.get("aside") and _UNIT_WORD.match(_place_part(str(f.get("value") or "")))
+           and _same_unit(str(f.get("value")), unit) for i, f in enumerate(fields)):
+        for f in out:
+            f["unit_shown"] = True
+    street = before = -1  # the person's own street box, or a unit's box that came with none before it
+    others = False  # is the last street box another's? A unit box after it is that one's
+    for i, f in enumerate(fields):
+        label = labels[i]
+        if re.search(_UNIT_BOX, label) and len(label) <= 45:
+            if street >= 0:
+                if sections[i] == sections[street] and takes(i, "address2"):
+                    pair(street, i)
+                    street = -1
+            elif not others:
+                before = i
+        elif f.get("kind") in ("text", "textarea", "combobox") and re.search(r"\b(?:address|street)\b", label) \
+                and not re.search(r"\b(?:e ?mail|web|url|linkedin)\b", label):
+            if takes(i, "address1"):
+                street, others = i, False
+                if before >= 0 and before == i - 1 and sections[i] == sections[before] \
+                        and not re.search(r"\b(?:address|street)\b", labels[before]) and takes(before, "address2"):
+                    pair(i, before)
+                    street = -1
+            elif not f.get("options") and not re.search(r"\btype\b", label):
+                # (a list or a tick about the address is no other street: "Address Type" ends nothing)
+                street, others = -1, True
+        elif re.search(r"\b(?:address|street)\b", label) and f.get("kind") not in ("text", "textarea", "combobox"):
+            continue  # (a list or a tick about the address)
+        elif elsewhere[i] or len(label) > 45 or not re.search(_ADDRESS_PART, label):
+            street, others = -1, True  # (no part of an address: a unit box after it is something else's)
+    return out
+
+
+def unit_left_out(f: dict, prof: Profile, job: dict | None) -> str:
+    """The person's whole address, where a box (as with_address has it) shows their street without their apartment or
+    unit and no box of the form shows that either; "" otherwise."""
+    street, unit = prof.home_address
+    if not unit or f.get("other_home") or not isinstance(f.get("value"), str) or not _same_address(f["value"], street):
+        return ""
+    box = f.get("unit_box")
+    if box is not None and _same_unit(str(box.get("value") or ""), unit):
+        return ""
+    if box is None and (f.get("unit_shown") or _UNIT_LEFT_OUT.search(f.get("label") or "")):
+        return ""  # (the box says to leave it out, and the form has none for it)
+    ans = resolve_field(f, prof, job)
+    return config.whole_address(street, unit) if ans is not None and ans.rule == "address1" else ""
+
+
 def _same_zip(said: str, given: str) -> bool:
     """The same ZIP: its digits, or a ZIP+4's first 5 where one side has 5 ("85225-1234", "85225 1234" are "85225")."""
     a, b = re.sub(r"\D", "", said), re.sub(r"\D", "", given)
@@ -8551,7 +8702,9 @@ def _differs(f: dict, prof: Profile, job: dict | None, file_inputs: int, blocks:
     if field_of in ("postal", "postal_code") and _same_zip(said, given):
         return None
     if field_of in ("address1", "address2"):
-        if _same_address(said, given):
+        if _same_address(said, given) or field_of == "address1" and _shows_both(said, prof) \
+                or field_of == "address1" and f.get("unit_shown") and _same_address(said, prof.home_address[0]) \
+                or field_of == "address2" and _same_unit(said, given):
             return None
     elif field_of in ("location", "country", "city", "state", "home_state", "county") and _same_place(said, given):
         return None
@@ -8928,6 +9081,7 @@ def plan_autofill(fields: list[dict], prof: Profile, job: dict | None = None, ov
     asked whose answers were remembered, with the boxes asked (not_asked)."""
     fields = with_schools(_with_context(_with_rows([f for f in fields if not f.get("aside")], prof)))
     fields = [{**f, "unasked": True} if not_asked(f, asked_apart) else f for f in fields]
+    fields = with_address(fields, prof, {f["id"] for f in fields} if overwrite else redo or ())
     file_inputs = sum(1 for f in fields if f.get("kind") == "file")
     to_fill: list[dict] = []
     needs_input: list[dict] = []

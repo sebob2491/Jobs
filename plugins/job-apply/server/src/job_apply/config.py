@@ -777,6 +777,58 @@ def answers_key() -> tuple[Any, ...]:
     return file_key(profile_path()), file_key(answers_path())
 
 
+# A street line with a unit at its end ("100 Example Blvd. Apt. 12", "100 Example St, # 4B"): a house number and a
+# name, then the word for a unit with its number or its one letter. Never a street named so ("100 Unit Rd", "5
+# Apartment Way"), nor one with no house number before it ("Highway 12 # 4")
+_UNIT_AT_END = re.compile(
+    r"(?P<street>\d[\w/-]*\s+\S.*?)[\s,]*(?:(?<=[\s,])(?P<word>apartment|apt|unit|suite|ste)(?=[\s.#\d])\.?\s*"
+    r"(?:(?:#|no\.|number\b)\s*)?|#\s*)"
+    r"(?:\d{1,6}(?:-?[a-z]|-\d{1,4})?|[a-z](?:-?\d{1,5})?)\.?", re.I)
+# (a number after one of these is the road's, or another place's than a unit)
+_NUMBERS_ANOTHER = re.compile(
+    r"\b(?:highway|hwy|route|rte|rt|(?:county|state|ranch|farm to market) (?:road|rd|route)|cr|sr|fm|lot|space|spc|"
+    r"trailer|building|bldg|floor|fl|room|rm|box|no|number|apartment|apt|unit|suite|ste)\.?$", re.I)
+_PO_BOX = re.compile(r"\bp\.?\s*o\.?\s*box\b|\bpost office box\b", re.I)
+
+
+def _unit_parts(said: str) -> tuple[str, str]:
+    """A unit's word ("apt" for "Apartment", "" for "#4" or "4") and its number or letter."""
+    m = re.fullmatch(r"(apartment|apt|unit|suite|ste)?(?:no|number)?(.*)", re.sub(r"[^a-z0-9]", "", said.lower()))
+    assert m is not None
+    return {"apartment": "apt", "suite": "ste"}.get(m[1] or "", m[1] or ""), m[2]
+
+
+def split_address(line1: Any, line2: Any = None) -> tuple[str, str]:
+    """A street and its apartment or unit, apart: a unit typed at the end of the street line is taken off it where it
+    is surely one, and where the second line doesn't say another; any other line is left whole."""
+    street, unit = (" ".join(str(x or "").split()) for x in (line1, line2))
+    if re.fullmatch(r"n\.? ?/? ?a\.?|none|no\.?|[\W_]*", unit, re.I):
+        unit = ""  # (said there is none)
+    m = None if _PO_BOX.search(street) else _UNIT_AT_END.fullmatch(street)
+    if m is None or not re.search(r"[^\W\d_]{2}|\d(?:st|nd|rd|th)\b", m["street"].split(None, 1)[1], re.I):
+        return street, unit
+    at_end = street[m.end("street"):].strip(" ,")
+    if not m["word"] and _NUMBERS_ANOTHER.search(m["street"]):
+        return street, unit
+    if unit:
+        (word, number), (said, also) = _unit_parts(at_end), _unit_parts(unit)
+        if number != also:
+            return street, unit
+        # (one unit written two ways: the fuller of the two is kept, "Apt 4" over "#4" over "4"; of two words, "Apt 4"
+        # and "Unit 4", the second line's)
+        if (bool(word), "#" in at_end) > (bool(said), "#" in unit):
+            unit = at_end
+    return m["street"].rstrip(" ,"), unit or at_end
+
+
+def whole_address(street: str, unit: str) -> str:
+    """The two in one line, for a form with one box for both (a bare "12" as "#12": a number alone at a street's end
+    says nothing)."""
+    if not street or not unit:
+        return street
+    return f"{street} {'#' if re.fullmatch(r'[0-9]+[A-Za-z]?|[A-Za-z]', unit) else ''}{unit}"
+
+
 class Profile:
     """Thin wrapper over the profile YAML with dotted-path lookup."""
 
@@ -844,6 +896,11 @@ class Profile:
         """preferences.avoid_titles: words or titles the person leaves out ("Senior", "Call Center"), each once as
         written; an opening whose title has one as whole words is never recommended (recommend.avoided_title)."""
         return avoid_list(listed(self.get("preferences.avoid_titles")))
+
+    @property
+    def home_address(self) -> tuple[str, str]:
+        """The street the person lives on and their apartment or unit ("" for none), however the two were typed."""
+        return split_address(self.get("personal.address.line1"), self.get("personal.address.line2"))
 
     @property
     def full_name(self) -> str:

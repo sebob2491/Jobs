@@ -936,8 +936,7 @@ def check_claims(body: str, prof: config.Profile, resume: str, job: dict[str, An
              and not re.search(rf"(?<![\w]){re.escape(w)}(?![\w])", posting, re.I)]
     if named:
         raise Refused(f"it greeted someone ({greeted}) the posting doesn't name")
-    for key in ("personal.address.line1", "personal.address.line2", "personal.address.postal_code"):
-        address = str(prof.get(key) or "").strip()
+    for address in (*prof.home_address, str(prof.get("personal.address.postal_code") or "").strip()):
         if len(address) >= 4 and re.search(rf"(?<![\w]){re.escape(address)}(?![\w])", body, re.I):
             raise Refused("it put your street address in it")
 

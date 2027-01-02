@@ -36,7 +36,8 @@ from .autofill import common_questions as bank_questions
 from .autofill import is_a_record, not_the_cards_own
 from .autofill import (SIGN_UP_DECLINED, asked_with, degree_major, documents_asked, in_rows, is_eeo_rule,
                        is_empty_value, is_how_heard, is_name_rule, is_school_rule, norm, place_words,
-                       plan_autofill, profile_entries, resolve_field, heard_marks)
+                       plan_autofill, profile_entries, resolve_field, heard_marks,
+                       with_address)
 from .browser import BrowserSession, BrowserUnavailable, SiteDown, SubmitBlocked, final_text
 from .browser_uploads import AGAIN
 from .indeed import on_indeed
@@ -1597,7 +1598,8 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
                  if i in {f["id"] for f in plan["to_fill"]} and i in {r["id"] for r in results if r.get("ok")}]
     seen.update(key for i, key in presets.items() if i in corrected or i not in {f["id"] for f in plan["to_fill"]})
     by_id = {f["id"]: f for f in plan["to_fill"]}
-    fields = {f["id"]: f for f in in_rows(data["fields"], prof)}  # (a row's under its row's section, as it's asked)
+    # (a row's under its row's section, as it's asked)
+    fields = {f["id"]: f for f in with_address(in_rows(data["fields"], prof), prof)}
     # an answer that matched only a group (Robert Half's "Website / Job Board Posting", holding
     # "Company Career Site"): chosen again among the group's entries, and filled with that one.
     # So is a how-did-you-hear answer that matched nothing in a list the plan hadn't read (a Workday prompt
@@ -1624,6 +1626,17 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
         results = [retried.get(r["id"], r) for r in results]
         by_id.update({fid: {**by_id[fid], "value": v} for fid, v in regrouped.items()
                       if retried.get(fid, {}).get("ok")})
+    # a street box with its own list and no box for the unit: a list that knows the street alone gets that (the look
+    # before a send still finds the unit left out)
+    street = prof.home_address[0]
+    for i, r in enumerate(results):
+        src = by_id.get(r["id"], {})
+        if (not r["ok"] and src.get("rule") == "address1" and src.get("value") != street
+                and not fields.get(r["id"], {}).get("unit_box") and _NOT_IN_LIST.search(str(r.get("error") or ""))):
+            tried = (await browser.fill([{"id": r["id"], "value": street, "near": place_words("address1", prof)}]))[0]
+            if tried.get("ok"):
+                results[i] = tried
+                by_id[r["id"]] = {**src, "value": street}
     # a school a site's list doesn't have (a small community college): its "Other" entry, the
     # true answer there (a box for the school's name, where one then shows, is filled after)
     for i, r in enumerate(results):

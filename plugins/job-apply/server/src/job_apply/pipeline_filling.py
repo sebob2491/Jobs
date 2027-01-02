@@ -15,10 +15,12 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from . import config, tally
-from .autofill import (SIGN_UP_DECLINED, anothers_section, asked_with, classes_only, clean_label, degree_kinds_listed,
+from .autofill import (SIGN_UP_DECLINED, UNIT_MARKS, anothers_section, asked_with, classes_only, clean_label,
+                       degree_kinds_listed,
                        degree_not_listed, entry_named, entry_of, held_job_of, held_jobs_end, is_empty_value,
                        listed_names, month_missing, no_choice_for_no_degree, norm, parse_month_year, past_places,
-                       profile_entries, school_not_listed, site_default, typed_id, unset_choice, _profile_employers)
+                       profile_entries, school_not_listed, site_default, typed_id, unset_choice, _profile_employers,
+                       with_address)
 from .browser import final_text
 from .browser_blocks import card_dates, shows_end
 from .browser_hands import Hands
@@ -355,8 +357,13 @@ class FillingMixin:
         where it's the only one left empty and the card can say which it is, by its row's words or by what stands just
         before it (`after`: _after)."""
         fields, here = data.get("fields") or [], pipeline._answers_page(data)
+        marks: dict[str, dict[str, Any]] = {}
+        with contextlib.suppress(Exception):  # (a profile that doesn't read has no unit to keep out)
+            for f in with_address(fields, config.Profile.load()):
+                marks[str(f.get("id"))] = {k: f[k] for k in UNIT_MARKS if k in f}
         out = []
         for q in questions:
+            q = {**marks.get(str(q.get("id")), {}), **q}
             own, bare = pipeline.own_key(q), pipeline.question_key(q.get("label") or "")
             if q.get("twin") and bare != own and bare in run.once and bare in run.once_boxes \
                     and own in run.once_boxes[bare].places and boxes_of(own, fields):

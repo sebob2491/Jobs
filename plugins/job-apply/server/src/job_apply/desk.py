@@ -4941,7 +4941,8 @@ def handoff_details(prof: config.Profile, run: Any) -> dict[str, Any]:
         return str(prof.get(key) or "").strip()
 
     you = [("Full name", prof.full_name), ("Email", text("personal.email")), ("Phone", text("personal.phone")),
-           ("Street address", text("personal.address.line1")), ("City", text("personal.address.city")),
+           ("Street address", prof.home_address[0]), ("Apartment or unit", prof.home_address[1]),
+           ("City", text("personal.address.city")),
            ("State", text("personal.address.state")), ("Zip", text("personal.address.postal_code")),
            ("LinkedIn", text("personal.linkedin_url"))]
     groups: list[dict[str, Any]] = [{"name": "You", "rows": [{"label": k, "value": v} for k, v in you if v]}]

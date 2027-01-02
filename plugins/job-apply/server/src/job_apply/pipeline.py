@@ -16381,7 +16381,7 @@ def _shown_but_lost(run: Run, data: dict[str, Any], job: dict[str, Any]) -> list
     if not said:
         return []
     prof, here, out = config.Profile.load(), _answers_page(data), []
-    for f in data.get("fields") or []:
+    for f in autofill.with_address(data.get("fields") or [], prof):
         shown, label = str(f.get("value") or "").strip(), norm(clean_label(f.get("label") or ""))
         if (f.get("kind") != "text" or not f.get("invalid") or f.get("disabled") or f.get("readonly")
                 or str(f.get("id")) in run.review_retyped or not shown or len(shown) > 80 or len(label) < 3
