@@ -9371,9 +9371,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 ps.pressed_on.pop()
                 run.pass_presses = len(ps.pressed)
                 return then
-        run.did("pressed", lap.action)
-        if run.from_terms and await self._terms_forgotten(run):
+        if run.from_terms and await self._terms_forgotten(run, step=True):
             return _Then.STOP
+        run.did("pressed", lap.action)
         run.went_in.over.going_on(lap.data)
         before = run.maybe
         if lap.kind == "form" or run.seen_form:  # (never the way in on a posting)
@@ -9700,7 +9700,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 if run.seen_form and ((then := await self._theirs_first(run, data, agree, False)) is not _Then.ON
                                       or (then := await self._at_the_press(run, data, follows)) is not _Then.ON):
                     return then
-                if run.from_terms and await self._terms_forgotten(run):
+                if run.from_terms and await self._terms_forgotten(run, step=True):
                     return _Then.STOP
                 run.did("pressed", agree)
                 before = run.maybe
@@ -10020,7 +10020,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return then
         if (then := await self._at_the_press(run, data, follows)) is not _Then.ON:
             return then if then is _Then.STOP else None  # (theirs to press by now, as above)
-        if run.from_terms and await self._terms_forgotten(run):
+        if run.from_terms and await self._terms_forgotten(run, step=True):
             return _Then.STOP
         run.went_in.over.keep_asked(data)
         before, been = _step_place(data), {(k[0], k[1], k[4]) for k in ps.pressed if len(k) > 4}
@@ -10953,7 +10953,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 then := await self._theirs_first(run, data, agree, False)) is not _Then.ON:
             return "started" if then is _Then.AGAIN else "paused"
         if allowed and agree is not None and heading not in agreed:
-            if run.from_terms and await self._terms_forgotten(run):
+            if run.from_terms and await self._terms_forgotten(run, step=True):
                 return "paused"
             before = run.maybe
             if sends:
@@ -11266,11 +11266,21 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             out.append(q)
         return out, ticked
 
-    async def _terms_forgotten(self, run: Run) -> bool:
+    @staticmethod
+    def _terms_still_kept(run: Run) -> bool:
+        """At the press itself: is each of the terms the desk ticked from memory still kept (a Forget since the last
+        look)?"""
+        try:
+            return all(agreements.find(place, sha, strict=True) is not None for place, sha in run.from_terms.values())
+        except OSError:
+            return False
+
+    async def _terms_forgotten(self, run: Run, step: bool = False) -> bool:
         """The recheck before any press that may send, of the terms the desk ticked on this job from memory. It isn't
         sent where the person had the desk forget them, where the box still stands and its terms read otherwise now,
         or where what they agreed to can't be read just now: the box is unticked and asked about again where it
-        still stands, and else what may send this job waits for their own Submit."""
+        still stands, and else what may send this job waits for their own Submit. `step`: a step's button was about to
+        be pressed, not the review page's Submit."""
         gone, why = [], ""
         for box, (place, sha) in list(run.from_terms.items()):
             try:
@@ -11302,6 +11312,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if unticked:
             self._pause(run, "stuck", f"{said} The box is unticked again: press Carry on and I'll ask you.",
                         code="not_submitted")
+        elif step:
+            self._pause(run, "stuck", f"{said} Their box may still be ticked on an earlier page: check it in the "
+                        "desk's browser window, and press Carry on only if you agree. What may send this application "
+                        "is yours to press.", code="not_submitted")
         else:
             self._waits_for_submit(run, f"{said} Their box may still be ticked on an earlier page: check the "
                                    "application, and press Submit only if you agree.")
@@ -11877,7 +11891,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 except sqlite3.Error:  # (whether they turned it down can't be told: it waits for their Submit)
                     return False
                 return (self.settings_read() and (run.submit, self.auto_submit) == was and not self.hold_submits
-                        and run.status not in ("skipped", "submitted")
+                        and run.status not in ("skipped", "submitted") and self._terms_still_kept(run)
                         and not (run.by == "autopilot" and self._send_stopped()))
             own = OwnPress(run.page, "", (), may, functools.partial(self._last_page_looks, run), hands)
             if data is not None:  # (its button: pressed by them already, say)

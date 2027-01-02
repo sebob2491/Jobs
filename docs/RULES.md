@@ -236,8 +236,9 @@ a shorter line elsewhere, or not having been read.
       canvas, video, shadow root (a closed one only where it can be noticed), or a picture bigger than a logo; words
       drawn by CSS (any two letters together; an icon font's characters are none) there or by an element the box stands
       in; among the terms any picture, and in the label or among the terms a custom element with nothing in it; a
-      background picture among the terms; a `title` or `aria-label` among the terms or on the box saying words the text
-      doesn't; a tooltip of more than 12 words outside the terms' element (a shorter one isn't judged); a box to type or
+      background picture among the terms; a tooltip, a name or a picture's words (`title`, `aria-label`, `alt`) on the box,
+      its label, its link, the window or anything in it, saying what the label and the terms don't (but "Close" or the
+      like, or that a link opens the terms in a window); a box to type or
       pick in, a comment, script or style among the terms. A small icon outside the terms' element stops nothing. A
       document the label names that its link and window don't is left the person's too, unless the three sums are an
       entry's (the label's sum holds every word of it). An entry that lists no lines the card shows is no entry. What is on the page outside the window doesn't stop the offer; words there that

@@ -9,6 +9,7 @@ import pytest
 
 from job_apply import agreements, config
 from job_apply.desk import Desk
+from job_apply.pipeline import Applier
 
 from test_pages_looked_over import quick  # noqa: F401
 from test_same_terms import (LINE, address, drive, kept, listed, read_box, run_loop, site_keeps,  # noqa: F401
@@ -114,6 +115,41 @@ def test_the_real_windows_shape(srv, listed):
     assert run_loop(window()) is None  # (never opened, and its "Agree" never pressed)
 
 
+NEW_WORDS = "By ticking this you also waive a jury trial"
+SAID_IN = {
+    "the label": "document.querySelector('label[for=legal-disclaimer-checkbox]').title=T",
+    "the link": "document.getElementById('legal-disclaimer-link').title=T",
+    "the window's name": "document.getElementById('ui-id-9').setAttribute('aria-label',T)",
+    "a small picture": "{const i=new Image(16,16);i.alt=T;document.querySelector('#ui-id-9 h1').after(i)}",
+    "its Agree": "document.querySelector('.app-dialog__footer-button').title=T",
+}
+
+
+@pytest.mark.parametrize("where", SAID_IN)
+def test_new_words_in_a_tooltip_are_never_agreed_to_from_memory(srv, listed, where):
+    """(the last look: in none of the sums, they were agreed to as "these same terms" and sent)"""
+    listed(page=REAL, extra=LINE)
+    drive(srv, page=REAL, agree=True, extra=LINE)
+    act = SAID_IN[where].replace("T", f"'{NEW_WORDS}'") if "T" in SAID_IN[where] else ""
+    r, sent, asked, _ = drive(srv, page=REAL, extra=LINE, n="2",
+                              beside=f'<img src=x-none style="display:none" onerror="{act}">')
+    assert not any("same terms" in line for line in r.log), r.log
+
+
+def test_a_forget_after_the_last_look_still_holds_the_send(srv, listed, monkeypatch):
+    listed(page=REAL, extra=LINE)
+    drive(srv, page=REAL, agree=True, extra=LINE)
+    real = Applier._last_looked_over
+
+    async def looked(self, run, own):
+        out = await real(self, run, own)
+        (config.home() / "agreements.json").write_text("[]", encoding="utf-8")
+        return out
+    monkeypatch.setattr(Applier, "_last_looked_over", looked)
+    r, sent, _, _ = drive(srv, page=REAL, extra=LINE, n="2")
+    assert sent is None and r.status != "submitted", (r.status, sent, r.log)
+
+
 def box(link="Terms and Conditions and Applicant Privacy Notice", rest="", title=None, btns="<button>Agree</button>",
         head="", body="", outer=("", ""), style="", attrs="", inside=""):
     title = title or "Terms and Conditions and Applicant Privacy Notice"
@@ -146,7 +182,10 @@ NOT = {
     "two letters before": box(style="<style>label::after{content:'no'}</style>"),
     "words drawn around the box": box(style="<style>body::after{content:'and you waive a jury trial'}</style>"),
     "two letters among the terms": box(style="<style>.basic-formatter p::after{content:'I waive'}</style>"),
-    "a long tooltip outside": box(head=f"<span title='{'word ' * 13}'></span>"),
+    "a tooltip outside": box(head="<span title='You waive all claims'></span>"),
+    "a tooltip on a label that is the whole agreement": (
+        "<form><label for=agree title='You waive all claims'>" + "I let past employers give references. " * 8
+        + "</label><input type=checkbox id=agree required></form>"),
     "a tooltip among the terms": box(body="<span title='You waive all claims'>more</span>"),
     "a name among the terms": box(body="<span aria-label='You waive all claims'>more</span>"),
     "a name on the box": box(attrs="title='You waive all claims'"),

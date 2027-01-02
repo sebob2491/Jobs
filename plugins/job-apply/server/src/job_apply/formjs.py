@@ -2942,7 +2942,9 @@ BOX_TERMS_JS = r"""
   const DOC = /terms|condition|polic|notice|agreement|arbitrat|release|waiver|consent|privacy|disclosure|statement|handbook|\brules\b|code of/ig;
   const PLACE = /\b(above|below|foregoing|preceding|following|attached|enclosed|herein|hereunder|this (page|site|website))\b/i;
   const CLOSE = /^\s*(close( dialog)?|cancel|decline|agree|i agree|accept|i accept|ok|okay|done|got it|\u00d7|\u2715|x)?\s*$/i;
-  const wordy = (x) => (x.getAttribute('title') || '').trim().split(/\s+/).length > 12;
+  // (a tooltip's or a name's words that only say what a link or a button does)
+  const DOES = new RegExp('^(opens?|view|read|show)( (the|our|these|this|terms|conditions|and|of|use|privacy|notice|policy'
+    + '|link|in|a|an|new|window|tab|dialog|popup|modal))+$');
   const BLOCK = 'address, article, aside, blockquote, button, caption, dd, details, dialog, div, dl, dt, fieldset, '
     + 'figure, footer, h1, h2, h3, h4, h5, h6, header, label, legend, li, main, nav, ol, p, pre, section, summary, '
     + 'table, tbody, td, tfoot, th, thead, tr, ul';
@@ -2987,8 +2989,6 @@ BOX_TERMS_JS = r"""
   let missing = links.length > 1 || PLACE.test(label);
   const found = new Set();
   let names = '', unlinked = label;
-  // (words the label keeps in a tooltip were never shown)
-  if (mine.some((l) => [l, ...l.querySelectorAll('[title]')].some(wordy))) missing = true;
   const titles = (d) => [d, ...d.querySelectorAll(windows)].map((w) => w.getAttribute('aria-label'))
     .concat(d.querySelector('h1, h2, h3, h4, .modal-title')?.textContent).map(plain);
   const held = (s) => (' ' + plain(label) + ' ').includes(' ' + s + ' ');
@@ -3062,7 +3062,7 @@ BOX_TERMS_JS = r"""
     const body = inner.length === 1 ? inner[0] : d;
     for (const x of [d, ...d.querySelectorAll('*')]) {
       const within = body.contains(x);
-      if (unread(x, within) || within && closedOff(x) || !within && wordy(x)) missing = true;
+      if (unread(x, within) || within && closedOff(x)) missing = true;
       if (x.matches('input:not([type=hidden]), select, textarea') && (within
         || !(x.matches('[type=button], [type=submit], [type=reset]') && CLOSE.test(x.value)))) missing = true;
       // (any picture too: the text's sum has neither it nor its words)
@@ -3083,19 +3083,18 @@ BOX_TERMS_JS = r"""
         missing = true;
     }
     const said = words(body);
-    // (a tooltip or a name among the terms, or on the box, that says what their text doesn't)
-    const all = ' ' + plain(label + ' ' + said) + ' ';
-    for (const x of [el, body, ...body.querySelectorAll('[title], [aria-label]')]) {
-      if (x === body && body === d) continue;  // (the window's own name is its title)
-      for (const at of ['title', 'aria-label']) {
-        const s = plain(x.getAttribute(at));
-        if (s && !all.includes(' ' + s + ' ')) missing = true;
-      }
-    }
     if (said.split(/\s+/).filter(Boolean).length < 30) missing = true;
     parts.push(said.replace(/[ \t]+/g, ' ').replace(/\n[ \n]*/g, '\n').replace(/^[ \n]+|[ \n]+$/g, ''));
     markup.push(body.outerHTML);
   }
+  // (a tooltip, a name or a picture's words, on the box, its label, its link, the window or in it, that says what the
+  // label and the terms don't: it is in none of the sums)
+  const all = ' ' + plain(label + ' ' + parts.join(' ')) + ' ';
+  for (const top of [el, ...mine, ...links, ...found]) for (const x of [top, ...top.querySelectorAll('*')])
+    for (const at of ['title', 'aria-label', 'aria-description', 'alt']) {
+      const s = plain(x.getAttribute(at));
+      if (s && !all.includes(' ' + s + ' ') && !CLOSE.test(x.getAttribute(at)) && !DOES.test(s)) missing = true;
+    }
   return {label: mine.length ? mine.map(words).join(' ') : label, windows: parts, html: markup.join(''), links: to, missing,
     part: unnamed};
 }
