@@ -46,7 +46,9 @@ a shorter line elsewhere, or not having been read.
   are never in a log, an alert, a report or the run history). An application whose resume didn't go in where it
   asks for one (the profile naming one), whose jobs were gone past without, or whose page says more of it follows
   (its step's number, its own list of steps) is not called filled at all: a stop of its own, which the desk never
-  sends. Nor is one that applies by chat (a chat's own input box, no name of theirs on any page, and no box to type in
+  sends. For the resume that takes a resume's own box or a required "Add Resume", with no resume's file named on a
+  page; and a card for a missing resume or jobs stops a job once: after the person goes on from it, it waits ready,
+  what is missing listed to look at. Nor is one that applies by chat (a chat's own input box, no name of theirs on any page, and no box to type in
   or add a file to beside it), or one where their name went on no page the desk saw and whose button only may send: the
   desk isn't sure it is the whole application, and asks the questions it left on the card. The desk never types into a
   chat's input box. What holds one:
