@@ -103,7 +103,7 @@ async def leaves_the_yes(applier, r):
     ("signs", [], "there may be pages before it"), ("contact", [], "job alerts"),
     ("upload&lists=taylor-other-resume.pdf", [], "taylor-other-resume.pdf"),
     # (a resume the site kept from an earlier application, said by whose it is and not by its file's name)
-    ("keeps", [], "\u201cSam Rivera\u2019s Resume (pdf)\u201d, a file the site kept from before"),
+    ("keeps", [], "it holds a resume from an earlier visit (\u201cSam Rivera\u2019s Resume (pdf)\u201d)"),
     ("nameless", [], "a question with choices was left empty, and the desk couldn't read what it asks"),
 ])
 def test_whats_on_a_page_of_it_holds_it(srv, plan, then, said):
@@ -155,7 +155,8 @@ def test_a_cover_letter_put_in_is_no_resume(srv, monkeypatch, tmp_path):
     monkeypatch.setattr(config.Profile, "load", staticmethod(with_letter))
     r, sent = goes_through(srv, "covers")
     assert [a["value"] for a in r.went_in.answers.values() if a["kind"] == "file"] == ["letter.pdf"], r.log
-    assert r.status == "ready" and sent is None and "a file the site kept from before" in " ".join(r.look_at), r.look_at
+    assert r.status == "ready" and sent is None, r.look_at
+    assert "it holds a resume from an earlier visit" in " ".join(r.look_at), r.look_at
 
 
 def test_a_starred_question_beside_its_choices_is_asked_before_it_goes(srv):

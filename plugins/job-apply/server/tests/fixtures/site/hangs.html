@@ -1,0 +1,13 @@
+<!doctype html><title>Application - Example Market</title>
+<h1>Apply: Technician</h1>
+<p>Example Market application form. Fill in your details below.</p>
+<form><label>First Name <input name="first" required></label><button type="submit">Submit Application</button></form>
+<script>
+// "?once": the page answers no script the first time it's opened; "?always": every time
+const n = Number(localStorage.getItem('hangs') || 0) + 1;
+localStorage.setItem('hangs', n);
+// (The desk writes a query "?once=", so by what it begins with)
+if (location.search.startsWith('?always') || (location.search.startsWith('?once') && n === 1)) {
+  addEventListener("load", () => setTimeout(() => { while (true) {} }, 50));
+}
+</script>

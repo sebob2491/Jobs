@@ -66,6 +66,9 @@ class TabsMixin:
         if not getattr(tab, "_ja_watched", False):
             tab._ja_watched = True  # type: ignore[attr-defined]
             tab.on("popup", lambda popup: self._on_popup(tab, popup))
+            # (a page gone to is a new page: a tab found hung is read with the whole wait again)
+            tab.on("framenavigated",
+                   lambda frame: browser._HUNG_TABS.discard(tab) if frame == tab.main_frame else None)
             tab.on("close", lambda _: self._closed(tab))
             tab.on("crash", lambda _: self._crashed.add(tab))  # (kept once closed: it crashed first)
             tab.on("request", lambda request: _note_sent(tab, request))
@@ -124,6 +127,7 @@ class TabsMixin:
             else:
                 live = [p for p in self._ctx.pages if not p.is_closed()]
                 self._page = live[-1] if live else await self._ctx.new_page()
+        browser._READING.set(self._page)
         self._acts[self._page] = self._acts.get(self._page, 0) + 1  # (the tools at work in it: Browser.acts)
         return self._page
 

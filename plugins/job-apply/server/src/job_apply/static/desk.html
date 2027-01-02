@@ -4376,7 +4376,7 @@ function wentFill(runs) {
 // so it's under Working on, not Needs you, and in no count or alert (B1)
 const reading = (r) => r.status === "needs_you" && r.mail_wait === "reading";
 // The stops whose card may say to apply in the person's own browser (the site keeps turning the desk's browser away)
-const OWN_BROWSER = new Set(["try_later", "site_error", "site_went_wrong", "site_down", "blank_page", "page_not_loaded",
+const OWN_BROWSER = new Set(["try_later", "site_error", "site_went_wrong", "site_down", "blank_page", "page_not_loaded", "page_hung",
   "site_unreachable", "site_blocks"]);
 
 function allRuns() {

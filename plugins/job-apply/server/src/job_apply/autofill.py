@@ -61,7 +61,8 @@ _PLACEHOLDER_VALUES = re.compile(
     r"^([-\u2013\u2014]+\s*)?((please )?(select|choose|pick)( one| an? (option|item|value|answer|response|state|"
     r"country|year|month))?( (state|country|year|month|from (the )?list|below))?( \.\.\.|\.\.\.|…)?|"
     r"|(please )?make a selection|none selected|no selection)(\s*[-\u2013\u2014]+)?$|"
-    r"^([-\u2013\u2014]+|mm/dd/yyyy|mm/yyyy)$",  # "No Selection": SuccessFactors' empty dropdowns
+    r"^([-\u2013\u2014]+|mm/dd/yyyy|mm/yyyy)$|"  # "No Selection": SuccessFactors' empty dropdowns
+    r"^(country|dial(l?ing)?|calling) code$",  # (Oracle's phone code list, nothing picked yet)
     re.I,
 )
 # whole words: "Yuma, AZ", "Yearly" and "Yesterday" aren't a yes
@@ -1247,11 +1248,46 @@ def canonical_country(country: Any) -> str:
     return n
 
 
+# A choice of a list of country codes: its dial code first or last, and a country's name (letters) or nothing
+_CODE_CHOICE = re.compile(r"(?:\(?\+\s?\d{1,4}\)?[\s:-]*(?P<after>[^\d+]*)|"
+                          r"(?P<before>[^\d+]*?)[\s:-]*\(?\+\s?\d{1,4}\)?)")
+_PHONE_KIND = re.compile(r"\b(?:home|work|mobile|cell\w*|phone|fax|office|business|primary|other|pager|landline)\b",
+                         re.I)
+
+
+def _a_code_list(field: dict) -> bool:
+    """A list of phones' country codes: on its "Country code" placeholder, or every choice a country's name with its
+    code or a bare code ("Home +1" is neither), where any names a country at all one the desk knows."""
+    options = [str(o) for o in field.get("options") or [] if not is_empty_value(o)]
+    return bool(re.fullmatch(r"(?:country|dial(?:l?ing)?|calling) code", str(field.get("value") or "").strip(), re.I)) \
+        or bool(options) and _codes_of_countries(options)
+
+
+def _codes_of_countries(options: list[str]) -> bool:
+    found = [_CODE_CHOICE.fullmatch(o.strip()) for o in options]
+    names = [norm(m["after"] or m["before"] or "") for m in found if m]
+    if len(names) < len(options) or any(_PHONE_KIND.search(n) for n in names):
+        return False
+    said = [n for n in names if len(n) > 2]  # ("+1 CA": a country's two letters)
+    return not said or any(n in _US_NAMES or _OTHER_COUNTRIES.search(n) for n in said)
+
+
 def _phone_code(prof: Profile, job: dict) -> str | None:
     # Workday-style pickers list "United States of America (+1)", "Canada (+1)", ...
-    code = prof.get("personal.phone_country_code", "+1")
+    # Asked, never guessed: where the profile names no country and no code (or only a code several countries share),
+    # or the saved phone's own "+44" isn't the code
+    saved = str(prof.get("personal.phone_country_code") or "").strip()
     country = prof.get("personal.address.country", "")
-    return f"{canonical_country(country)} ({code})" if country else code
+    digits = re.sub(r"\D", "", saved or "+1")
+    written = str(prof.get("personal.phone") or "").strip()
+    if written.startswith("+") and not re.sub(r"\D", "", written).startswith(digits):
+        return None
+    # (a phone of another country's than the address: its code alone says which, "+52" in the United States)
+    if not country or digits != "1" and norm(country) in {*_US_NAMES, "canada"}:
+        return saved if saved and digits not in _SHARED_CODES else None
+    if not saved and norm(country) not in {*_US_NAMES, "canada"}:
+        return canonical_country(country)  # (by its name alone: a list of bare codes is asked, never "+1")
+    return f"{canonical_country(country)} ({saved or '+1'})"
 
 
 # The words an employer's name may end in that don't make it another employer's ("Intel Corporation" is Intel's)
@@ -6425,6 +6461,10 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         # Country Code): the profile's phone, without its dial code where the site asks for the national number
         national = field["autocomplete"] != "tel"
         ans = Answer(_phone(prof, job, "phone number without country code" if national else "phone number"), "phone")
+    if ans is not None and ans.rule == "phone" and kind in ("select", "listbox", "combobox") \
+            and _a_code_list(field):
+        # (Oracle's list of country codes, labelled "Phone Number" as the number's box beside it is)
+        ans = Answer(_phone_code(prof, job), "phone_code")
     if ans is None or ans.value is None or ans.value == "":
         return None
 
@@ -7247,10 +7287,23 @@ def _own_website(value: Any, options: list[str], job: dict) -> str | None:
         # (one that says no more than the employer's own, beside another's website; else only where no other is)
         others = [o for o in options if o not in nobodys and _WEBSITE.search(o)]
         sites = [o for o in nobodys if _OWN_SITE.fullmatch(norm(o))] or ([] if others else nobodys)
+    if not sites:
+        # ("EMS Website" for Example Market Stores: its initials and website words, where they can be no other site's)
+        bare = re.sub(r"(?: (?:inc|incorporated|corp|corporation|co|company|llc|ltd|plc))+$", "",
+                      re.sub(r"^the ", "", norm(job.get("company"))))
+        initials = "".join(w[0] for w in bare.split() if w not in {"of", "and", "the"})
+        if len(initials) >= 3 and initials not in _NOT_INITIALS:
+            sites = [o for o in options
+                     if re.fullmatch(rf"(?:the )?{initials} (?:web ?site|careers? (?:site|page|web ?site))", norm(o))]
     if not sites:  # no website among them, but the employer itself (ASML's "ASML", nightly live check Oct 11)
         # (its whole name, never a word of it: "Texas" isn't Texas Instruments)
         sites = [o for o in options if norm(o) in names]
     return sites[0] if len(sites) == 1 else None
+
+
+# Three letters that are a job board's short form or a word too: never read as an employer's initials (and two letters
+# are never read so: "LI", "CB", "ZR" and "GD" are job boards, "IN" a word)
+_NOT_INITIALS = {"zip", "job", "web", "gov", "usa"}
 
 
 # Employers' first words that are everyday or places' words too: an answer that has one doesn't name the employer
@@ -7376,6 +7429,17 @@ def keeps_the_pick(prof: Profile, label: str, box: dict) -> bool:
     """Is a card's answer one this application must be given as picked: any how-heard one, which the general answer,
     or another employer's rules for picks, would otherwise be read instead of?"""
     return _asks_how_heard(label, listed=True)
+
+
+def heard_as_saved(prof: Profile, label: str, shown: str, job: dict | None) -> bool:
+    """Is what a how-did-you-hear box shows the very choice of the person's saved answer (their general one, or one
+    they picked before), or the employer's own website where that's the answer? Never a choice that only holds its
+    words ("Former employee referral" for "Employee referral", "LinkedIn Recruiter" for "LinkedIn")."""
+    general = _general_heard(prof)
+    if not general or not _asks_how_heard(label, listed=True):
+        return False
+    return any(norm(shown) == norm(said) for said in [general, *heard_wordings(prof, label, job)]) \
+        or _own_website(general, [shown], job or {}) is not None
 
 
 def heard_wordings(prof: Profile, label: str, job: dict | None) -> list[str]:
@@ -7884,11 +7948,15 @@ def _with_context(fields: list[dict]) -> list[dict]:
 def unset_choice(f: dict) -> bool:
     """A list still on its own first choice, where that says nothing is chosen: Taleo's "Not Specified" (Kforce's
     Closest Metropolitan City: Country, State/Province and Region, live run 10, Oct 2026), read as answered. A
-    "Not Specified" picked further down a list (a self-identification's decline) is an answer."""
+    "Not Specified" picked further down a list (a self-identification's decline) is an answer. And a required list of
+    any kind that shows it and that the page still marks wrong: the page says nothing is chosen there."""
     options = f.get("options") or []
     value = norm(f.get("value"))
-    return f.get("kind") == "select" and bool(options) and value in ("not specified", "unspecified") \
-        and norm(options[0]) == value
+    if value not in ("not specified", "unspecified"):
+        return False
+    if f.get("invalid") and f.get("required") and f.get("kind") in ("select", "listbox", "combobox"):
+        return True
+    return f.get("kind") == "select" and bool(options) and norm(options[0]) == value
 
 
 def site_default(f: dict) -> bool:
@@ -8616,6 +8684,7 @@ def plan_autofill(fields: list[dict], prof: Profile, job: dict | None = None, ov
     _phone_of_another_kind(fields, to_fill, needs_input, prof, job, file_inputs)
     _declined_by_box(fields, to_fill, needs_input)
     _none_above(fields, to_fill, needs_input)
+    _na_after_a_no(fields, to_fill, needs_input, prof, job, file_inputs)
     needs_input.sort(key=lambda f: not f.get("required"))
     # (and the boxes it leaves empty on purpose, neither filled nor asked: a current job's end date, a box that reads
     # the resume beside the one that attaches it; the desk's check for required boxes left empty passes them by)
@@ -8625,6 +8694,74 @@ def plan_autofill(fields: list[dict], prof: Profile, job: dict | None = None, ov
     return {"to_fill": to_fill, "needs_input": needs_input, "already_filled": already,
             **({"judged": judged} if judged else {}), **({"presets": presets} if presets else {}),
             **({"skipped": skipped} if skipped else {})}
+
+
+# A follow-up's own words for what to enter where the answer above is No: 'If no, please enter "N/A".'
+_IF_NO_ENTER = re.compile(
+    r"\bif (?:no|not|the answer is no|you answered no)\b\s*,?\s*(?:please )?(?:enter|put|type|write|indicate|state)"
+    r"\s+[\"'\u201c\u2018]?\s*(?:n\s*/\s*a\b|not applicable\b)", re.I)
+
+
+# What a sentence of a bare follow-up begins with, and all that its sentence for a No may say
+_IF_NOT = re.compile(r"if (?:no|not|the answer is no|you answered no)\b", re.I)
+_IF_SENTENCE = re.compile(r"if (?:yes|so|no|not|the answer is (?:yes|no)|you answered (?:yes|no))\b", re.I)
+_NA_ALONE = re.compile(_IF_NO_ENTER.pattern
+                       + r"[\s\"'\u201d\u2019)]*(?:(?:here|in (?:this|the) (?:box|field|space))\s*)?", re.I)
+# What no "N/A" of the desk's is typed under: words that sign, waive or agree
+_NEVER_NA = re.compile(r"\bsign(?:s|ed|ing|ature)?\b|\binitials?\b|waiv|arbitrat|\bagree|consent|acknowledg|"
+                       r"\bcertif|\battest", re.I)
+
+
+# A follow-up to more than the question right above it, whose No may not be the whole answer ("If you answered yes to
+# either question above"; "If yes to question 1")
+_OTHER_QUESTIONS = re.compile(
+    r"\b(?:either|any|all|both|each|one or more) (?:of )?(?:the |these |those )?"
+    r"(?:\w+ )?(?:questions?|above|previous|preceding|following|items?)\b"
+    r"|\b(?:questions|items)\b|\b(?:question|item|number|no\.|#)\s*#?\d", re.I)
+
+
+def _asks_nothing_of_its_own(f: dict) -> bool:
+    """Is this box a bare follow-up: every sentence of its words one of "If yes, ..." or "If no, ..." (the No's saying
+    only what to enter), none a question or instruction of its own, none about other questions than the one above, and
+    none that signs, waives, agrees or asks an ID number?"""
+    words = " ".join(clean_label(str(f.get(k) or "")) for k in ("label", "sublabel")).strip()
+    if (_OTHER_QUESTIONS.search(words) or _NEVER_NA.search(words)
+            or _ID_NUMBER.search(words) or _asks_an_id(words) or _never_for_them(words)):
+        return False
+    said = [s for part in re.split(r"[.?!;]+", words) if (s := part.strip(" *\"'\u201c\u201d\u2018\u2019()"))]
+    return bool(said) and all(_IF_SENTENCE.match(s) and (not _IF_NOT.match(s) or _NA_ALONE.fullmatch(s))
+                              for s in said)
+
+
+def _na_after_a_no(fields: list[dict], to_fill: list[dict], needs_input: list[dict], prof: Profile,
+                   job: dict | None, file_inputs: int) -> None:
+    """A bare follow-up that says itself what to enter for No ("If yes, ... If no, please enter N/A"), with no answer
+    of its own planned, directly under a question answered No from the profile or the person, in its section: "N/A"
+    (_asks_nothing_of_its_own). Never where the No is the desk's own (a sign-up's)."""
+    filled = {x["id"]: x for x in to_fill}
+    # (a signature box that also says what to enter for a No is the person's: neither their name nor "N/A")
+    for f in fields:
+        if (put := filled.get(f["id"])) is not None and put.get("rule") == "signature" \
+                and _IF_NO_ENTER.search(f"{f.get('label') or ''} {f.get('sublabel') or ''}"):
+            to_fill.remove(put)
+            needs_input.append(_asked(f))
+    filled = {x["id"]: x for x in to_fill}
+    for above, f in zip(fields, fields[1:]):
+        if f.get("kind") not in ("text", "textarea") or f.get("disabled") or f.get("readonly") or f.get("signs") \
+                or not is_empty_value(f.get("value")) \
+                or f["id"] in filled or above.get("section") != f.get("section") \
+                or not _IF_NO_ENTER.search(f"{f.get('label') or ''} {f.get('sublabel') or ''}") \
+                or not _asks_nothing_of_its_own(f):
+            continue
+        if (put := filled.get(above["id"])) is not None:
+            if put.get("rule") == SIGN_UP_DECLINED or polarity(put.get("value")) is not False:
+                continue
+        else:  # (on the page already: a No the profile, or the person, would give it)
+            ans = resolve_field(above, prof, job, file_inputs)
+            if polarity(above.get("value")) is not False or ans is None or polarity(ans.value) is not False:
+                continue
+        needs_input[:] = [x for x in needs_input if x.get("id") != f["id"]]
+        to_fill.append({"id": f["id"], "label": f.get("label", ""), "value": "N/A", "rule": "not_applicable"})
 
 
 class _Planned(NamedTuple):
@@ -8669,7 +8806,9 @@ def _plan_field(f: dict, fields: list[dict], prof: Profile, job: dict | None, ov
     # one read with a placeholder alone, "No Selection", hasn't shown its entries yet (SuccessFactors fetches
     # them on the first open: Edwards Vacuum's veteran list, run 107), so the answer goes to the fill, which
     # waits for them: never "not one of its choices" of a list that has shown none)
-    options = (f.get("options") or [])[1:] if unset else (f.get("options") or [])
+    options = f.get("options") or []
+    if unset and options and norm(options[0]) == norm(f.get("value")):
+        options = options[1:]
     if options and all(is_empty_value(o) for o in options):
         options = []
     ans = resolve_field({**f, "options": options}, prof, job, file_inputs, unmatched=missed)

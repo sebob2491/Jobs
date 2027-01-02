@@ -38,7 +38,7 @@ from playwright.async_api import (
 
 from . import config, desk_link, tally
 from .ats import detect_ats
-from .autofill import (_NOT_THEIR_SITE, _SITE_WORDS, _own_website, asks_citizenship_status, choose_option,
+from .autofill import (_NOT_THEIR_SITE, _SITE_WORDS, _own_website, asks_citizenship_status, choose_option, unset_choice,
                        choose_place, date_form, is_empty_value, is_own_site, names_a_status, norm, parse_date,
                        picked_before, polarity, row_says, still_says)
 from .browser_blocks import BlocksMixin
@@ -130,6 +130,8 @@ _A_SIGNATURE = re.compile(r"\bsignature\b|\binitials\b", re.I)
 UNREAD_WORDS = "the page's words couldn't be read, so it can't be told what this signs"
 # s a frame's form read (EXTRACT_JS) is waited on: a page whose script has hung answers never
 READ_TIMEOUT = 20
+# s a read of a tab already found hung is given, until one answers or it goes to another page
+HUNG_READ_TIMEOUT = 2
 TOUCH_WAIT = 1.0  # seconds a frame is given to set or read the mark of the boxes the person changes (mark_touches)
 TOUCH_WORLD = "jobdesk-touch"  # the isolated world it is set in
 # Months a date picker's calendar is moved on (or back) at most to reach the day to pick: two years
@@ -183,20 +185,30 @@ class _Hung(Exception):
     """A page's script answered no read within READ_TIMEOUT (it hangs): what it holds is read as nothing."""
 
 
+# the tab the reads are of (set as the tools' tab is taken), and the tabs a read of got no answer from
+_READING: contextvars.ContextVar[Any] = contextvars.ContextVar("job_apply_reading", default=None)
+_HUNG_TABS: weakref.WeakSet = weakref.WeakSet()
+
+
 def _quiet(task: asyncio.Future) -> None:
     """A read given up on: whatever it ends with is taken, so nothing is logged as never retrieved."""
     if not task.cancelled():
         task.exception()
 
 
-async def _bounded(coro: Any, seconds: float | None = None) -> Any:
+async def _bounded(coro: Any, seconds: float | None = None, main: bool = False) -> Any:
     """A read of a page that a hung script never answers, given up after READ_TIMEOUT seconds (raises _Hung), so it
     never holds the browser's lock for good (the review of 0.3.188: the title and the page's words were still
     unbounded after the form read was bounded). Not asyncio.wait_for: on Python 3.10 it drops a cancellation that
-    comes as the read ends, and the desk's worker, told to stop, went on for ever (CI's 3.10 run of 0.3.188)."""
+    comes as the read ends, and the desk's worker, told to stop, went on for ever (CI's 3.10 run of 0.3.188).
+    A tab whose own page (`main`: its main frame's read, never an embed's) answered a whole READ_TIMEOUT read with
+    nothing is hung: its next reads are given HUNG_READ_TIMEOUT alone, so a pass of a dozen reads doesn't wait a dozen
+    times over."""
+    tab = _READING.get()
+    wait = READ_TIMEOUT if seconds is None else seconds
     task = asyncio.ensure_future(coro)
     try:
-        done, _ = await asyncio.wait({task}, timeout=READ_TIMEOUT if seconds is None else seconds)
+        done, _ = await asyncio.wait({task}, timeout=min(wait, HUNG_READ_TIMEOUT) if tab in _HUNG_TABS else wait)
     except BaseException:  # (this read's own caller cancelled: the read goes too)
         task.cancel()
         task.add_done_callback(_quiet)
@@ -204,14 +216,18 @@ async def _bounded(coro: Any, seconds: float | None = None) -> Any:
     if not done:
         task.cancel()
         task.add_done_callback(_quiet)
+        if main and tab is not None:
+            _HUNG_TABS.add(tab)
         raise _Hung()
+    if main:
+        _HUNG_TABS.discard(tab)
     return task.result()
 
 
 async def _page_title(page: Page) -> str:
     """A page's title, or "" from a page that hangs."""
     try:
-        return await _bounded(page.title())
+        return await _bounded(page.title(), main=True)
     except _Hung:
         return ""
 
@@ -1216,12 +1232,12 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         self._frame_ids.clear()
 
     # ---------------------------------------------------------------- navigation
-    async def goto(self, url: str) -> dict[str, Any]:
+    async def goto(self, url: str, timeout: int = 45000) -> dict[str, Any]:
         async with self._lock:
             page = await self.page()
             failure = ""
             try:
-                await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                await page.goto(url, wait_until="domcontentloaded", timeout=timeout)
             except PlaywrightTimeout:
                 pass
             except PlaywrightError as e:  # DNS failure, blocked host, refused connection...
@@ -1294,7 +1310,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             try:
                 # (a frame whose page has hung gives no answer: bounded, so it never holds the
                 # lock, the review of Oct 15)
-                data = await _bounded(frame.evaluate(EXTRACT_JS, prefix))
+                data = await _bounded(frame.evaluate(EXTRACT_JS, prefix), main=frame is page.main_frame)
             except _Hung:
                 if frame is page.main_frame:
                     result["hung"] = True  # (read again at once would only wait as long again: inspect stops)
@@ -1340,7 +1356,23 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             if (a["id"], a["text"]) in self.other_applies.get(page, ()):
                 a["other_job"] = True
         self._actions = {a["id"]: a for a in result["actions"]}
+        if not result.get("hung"):  # (a frame that never answers is no hung page: the page itself answered)
+            _HUNG_TABS.discard(page)
         return result
+
+    async def answers(self, page: Page) -> bool:
+        """Does the tab's own page answer a read now, given a whole READ_TIMEOUT whatever it was found to be before?
+        Asked before anything is closed or stopped for a page that hung."""
+        async with self._lock:
+            _HUNG_TABS.discard(page)
+            try:
+                await _bounded(page.evaluate("1"), READ_TIMEOUT)
+            except _Hung:
+                _HUNG_TABS.add(page)
+                return False
+            except PlaywrightError:
+                return True  # (gone elsewhere meanwhile: looked at again)
+            return True
 
     async def _mark_signed(self, page: Page, data: dict[str, Any]) -> None:
         """Each box that would sign, for the person, an agreement that gives up a right marked with what says so
@@ -1466,7 +1498,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     # (nor a date picker's: its calendar has days, not choices, and on Eightfold it opens as a
                     # dialog that holds the focus, issue #112, note 41)
                     if (f["kind"] in ("listbox", "combobox") and not f.get("options") and not f.get("disabled")
-                            and not f.get("date") and is_empty_value(f.get("value"))):
+                            and not f.get("date") and (is_empty_value(f.get("value")) or unset_choice(f))):
                         f["options"] = await self._read_listbox_options(page, f)
                         self._fields[f["id"]] = f
             return {"url": page.url, "title": await _page_title(page), **data}
@@ -1479,7 +1511,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 if frame is not page.main_frame and _MEDIA_FRAME.match(frame.url):
                     continue
                 try:
-                    t = await _bounded(frame.evaluate(VISIBLE_TEXT_JS))
+                    t = await _bounded(frame.evaluate(VISIBLE_TEXT_JS), main=frame is page.main_frame)
                 except (PlaywrightError, _Hung):
                     continue
                 if t:
@@ -1753,6 +1785,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                                     "dialogs": []}
             urls: dict[str, str] = {}  # (each frame's own address, by its ids' prefix: as _extract's frame_urls)
             parts, challenge = [], False
+            _READING.set(tab)
             for frame in tab.frames:
                 if frame.is_detached() or frame is not tab.main_frame and (not frame.url or frame.url == "about:blank"
                                                                            or _MEDIA_FRAME.match(frame.url)):
@@ -2087,18 +2120,18 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             for i, frame in enumerate(f for f in page.frames if not f.is_detached()):
                 name = "page.html" if frame is page.main_frame else f"frame-{i}.html"
                 try:
-                    html = await frame.content()
+                    html = await _bounded(frame.content(), main=frame is page.main_frame)
                     secret = secret or bool(_SECRET_BOX.search(html))
                     (dest / name).write_text(_without_passwords(html), encoding="utf-8")
                     frames.append({"file": name, "url": frame.url})
-                except PlaywrightError:
+                except (PlaywrightError, _Hung):
                     continue
             try:
                 if not secret:  # (never a picture of an account's security answer)
                     (dest / "screenshot.jpg").write_bytes(
-                        await page.screenshot(type="jpeg", quality=60, full_page=True)
+                        await _bounded(page.screenshot(type="jpeg", quality=60, full_page=True))
                     )
-            except PlaywrightError:
+            except (PlaywrightError, _Hung):
                 pass
             meta = {"url": page.url, "title": await _page_title(page), "note": note, "frames": frames,
                     "details": details, **data}

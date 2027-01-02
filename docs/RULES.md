@@ -442,7 +442,10 @@ a shorter line elsewhere, or not having been read.
   experience: coursework is not a degree. Where the profile supports the answer, the desk
   answers by itself (as automatic as possible: the owner's call, Oct 21; e.g. "Can you provide
   proof of U.S. citizenship?" from `us_citizen`); it asks only what the profile can't say, and
-  never overstates.
+  never overstates. A box that says what to enter for a No ('If yes, ... If no, please enter "N/A"'), directly under
+  a question answered No from the profile or the person, in the same section, that asks nothing of its own, gets that
+  "N/A" (`autofill._na_after_a_no`); never where it speaks of other questions than that one, a signature, a waiver, an agreement or an ID number, and never under the
+  desk's own No to a sign-up.
   - The person's own name, phone, email and address never go into a box the page says is someone else's
     (`formjs.WHOSE_JS`, which gives the box that part's name as its section). Two things say so, and nothing else does:
     - a heading, a legend or a bold or plain line whose name, before any note on it, is one of a short list
@@ -505,7 +508,7 @@ a shorter line elsewhere, or not having been read.
     without its mark, an exact choice of it under its own pattern counts as it. So does one written into `answers.yaml` by hand (`how did you hear`: no question, employer or mark, and no pattern the desk makes; `autofill._hand_written_heard`). An own-site pick is kept as "[employer] …" and read as this employer's site only under a general
     answer of the company's site. A newer pick never replaces or drops another employer's, or an unmarked one: they
     stay in the entry's `earlier`, each listed on Your answers with its own Change and Forget. A site is the
-    employer's only by its whole name, alias or initials and website words, with nothing left over
+    employer's only by its whole name, alias or initials (three or more) and website words, with nothing left over
     (`autofill.is_own_site`). "Any shift" ticks a list's Weekend only after a Yes to working weekends and no No to open
     availability, and asks where one choice is wanted;
   - a job's number and a bare follow-up ("If yes, please explain") are for that application alone, never kept;

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _asks_how_heard, _degree_words, _employer_key, _entry_slot,
+                       heard_as_saved,
                        _may_be_employer, _partial_study, _with_context, another_persons, anothers_section,
                        choose_option, clean_label, degree_key, entry_date, entry_dates, held_job_of,
                        is_decline, is_empty_value,
@@ -50,6 +51,7 @@ SAID = {
     "degree": "{label} shows {shows}, and your profile gives no degree at that school",
     "row_unnamed": "a row of the form (its {label} filled in) says neither whose job nor which school it is",
     "resume": "{label} holds {shows}, a file the site kept from before",
+    "earlier_resume": "it holds a resume from an earlier visit{why}. Check it's the right one",
     "which_file": "the page doesn't say which file is in {label}, or whether one is",
     "listed_file": "{label} lists {shows}, and the desk can't tell that it's the resume to send",
     "file_words": "the page says \u201c{why}\u201d by {label}, so the desk can't tell that your resume is in",
@@ -973,6 +975,9 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
             continue
         same = shows_the_profiles(placed.get(i, f), prof, job, files, {placed[i]["section"]} if i in placed else set())
         if same or same is None and _ticks_for_the_jobs_still_held(f, matched, prof):
+            continue
+        # (the desk's own words for the saved answer, kept on the site from its earlier visit)
+        if put is None and heard_as_saved(prof, str(f.get("label") or ""), _text(value), job):
             continue
         if left_so and put is not None:  # (the site's own words for what went in, or another answer in its place)
             if same is False or not _in_other_words(f, put.shown, put.given):
@@ -2887,6 +2892,25 @@ def kept_resume(text: str) -> str:
     return next((m[0].strip() for line in (text or "").splitlines() if (m := _KEPT_RESUME.search(line[:300]))), "")
 
 
+_RESUME_REMOVE = re.compile(r"remove (?:the |your |my )?(?:resume|r\u00e9sum\u00e9|cv|curriculum vitae)", re.I)
+
+
+def _removes_resume(data: dict[str, Any]) -> bool:
+    """Is there a "Remove Resume" button to press: a resume is in."""
+    return any(not a.get("disabled") and _RESUME_REMOVE.fullmatch(" ".join(str(a.get("text") or "").split()))
+               for a in data.get("actions") or [] if isinstance(a, dict))
+
+
+def held_resume(data: dict[str, Any], text: str) -> str | None:
+    """The resume the page says it holds already (a "Remove Resume" button, or kept_resume's words): its file's name
+    where the page gives one, "" where it doesn't; None where it holds none."""
+    kept = kept_resume(text)
+    if not kept and not _removes_resume(data):
+        return None
+    named = _FILE_NAMED.search(text or "")
+    return named[0] if named else kept
+
+
 def _shown(data: dict[str, Any], text: str) -> str:
     """A page's words and its boxes' answers, without email and web addresses: "sam.rivera@example.com" in a job alerts
     box isn't Sam Rivera's name on an application."""
@@ -2923,7 +2947,7 @@ def resume_asked(data: dict[str, Any], text: str) -> bool | None:
         or any(_ADD_RESUME.search(w) and len(w) <= 60 for w in words)
     if not asked:
         return None
-    return any(not is_empty_value(f.get("value")) for f in (named_so or files))
+    return _removes_resume(data) or any(not is_empty_value(f.get("value")) for f in (named_so or files))
 
 
 def resume_must(data: dict[str, Any]) -> bool:

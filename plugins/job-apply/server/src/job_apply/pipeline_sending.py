@@ -28,7 +28,8 @@ from .browser import EVERY_WORD, SAVED_DRAW_WAIT
 from .browser_hands import Hands
 from .never import _never_for_them
 from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, folded_from_resume, its_file,
-                           kept_resume, named, other_files, own_files, page_findings, profile_values, resume_asked,
+                           held_resume, kept_resume, named, other_files, own_files, page_findings, profile_values,
+                           resume_asked,
                            resume_must, resume_named,
                            sending_certifies, stand_in, _shows)
 
@@ -233,6 +234,7 @@ class LookedOver:
     resume_named: bool = False  # a page named a resume's file
     by_heading: str = ""  # a resume box one of its pages had only as a heading, by its label (_by_its_heading)
     resume_put: bool = False  # the desk put this job's resume in itself (the site may say it holds one ever after)
+    no_resume: set[str] = field(default_factory=set)  # the pages that showed a resume box with nothing in it
     # What the resume the desk put in was made of, where it's one the desk made (render.made_of); "" for one of theirs
     made_of: str = ""
 
@@ -240,6 +242,7 @@ class LookedOver:
         """The same, for the application opened afresh: what was found stands until that page is looked at again. A site
         that kept the draft goes on from the step it had reached, and never shows the ones before."""
         self.just_opened, self.went_on = True, None
+        self.no_resume.clear()
         self.afresh = list(self.steps)
         self.seen.clear()
         self.came.clear()
@@ -366,7 +369,7 @@ def _put_a_resume_in(run: Run, prof: config.Profile, job: dict[str, Any]) -> boo
 
 
 # The Looks that say an answer or a file is nobody's, or that there is none
-NOBODYS = {"no_source", "resume", "unnamed"}
+NOBODYS = {"no_source", "resume", "earlier_resume", "unnamed"}
 # Those that say what to look at in a resume box read from its heading: always one of them (_by_its_heading)
 OF_A_HEADING = {"check_file", "which_file", "listed_file", "file_words", "file_refused"}
 
@@ -430,6 +433,7 @@ class SendingMixin:
                     over.resume_must = over.resume_must or not wants and resume_must(data)
                     over.resume_asked, over.resume_in = True, over.resume_in or wants
                     if not wants:
+                        over.no_resume.add(step)
                         over.resume_step = pipeline._page_name(data)
             elif page == "account":  # (what the desk ticked there goes by the account's rules: as the page came)
                 came = []
@@ -448,18 +452,28 @@ class SendingMixin:
                     | {str(value) for value, _, _ in over.hand.values()} \
                     | {str(f["which_file"][0]) for f in fields if f.get("which_file")} \
                     | {str(put.given) for put in run.went_in.put_in.values() if put is not None}
+                over.resume_put = over.resume_put or _put_a_resume_in(run, prof, job)
+                # (a resume the page held before this run's own upload, or the person's)
+                held = None if over.resume_put else held_resume(data, text)
+                if held and any(held in str(value) for value, _, _ in over.hand.values()):
+                    held = None
+                # (none there before, and the person has been in the tab since: they attached it themselves)
+                if held is not None and step in over.no_resume and (run.hands_on or run.in_their_hands):
+                    held, over.resume_in = None, True
                 words += [Look("resume", "Resume", file, page=name) for file in other_files(
                               text, own_files(prof, job), str(prof.full_name).split())
-                          if not any(file in value for value in shown)]
+                          if file != held and not any(file in value for value in shown)]
                 # (said in the site's words, not by a file's name: the desk's own only where it put one in for this job)
                 if folded_count := folded_from_resume(text):
                     words.append(Look("folded", why=str(folded_count), page=name))
-                over.resume_put = over.resume_put or _put_a_resume_in(run, prof, job)
-                if (kept := kept_resume(text)) and not over.resume_put:
-                    words.append(Look("resume", "Resume", kept, page=name))
+                if held is not None:
+                    over.resume_in = True
+                    words.append(Look("earlier_resume", "Resume", why=f" (\u201c{held}\u201d)" if held else "",
+                                      page=name))
                 elif over.resume_put:  # (and the one it kept, seen before the desk's own went in its place)
                     over.looks = {k: look for k, look in over.looks.items()
-                                  if not (k[0] == "words" and look.code == "resume" and kept_resume(look.shows))}
+                                  if not (k[0] == "words" and (look.code == "earlier_resume" or look.code == "resume"
+                                                               and kept_resume(look.shows)))}
             if page == "application" and data.get("loading_window"):
                 found["loading"] = Look("loading")
             folded = {k[1] for k in over.looks if k[0] == step} - {*here, "unread", "loading"}
@@ -470,7 +484,8 @@ class SendingMixin:
                 over.noted = True
                 note_found(self.srv, run.job_id)
         except Exception:
-            logging.getLogger(__name__).warning("job %s: a page wasn't looked over before it's sent", run.job_id,
+            sends = " before it's sent" if page == "application" and not data.get("hung") else ""
+            logging.getLogger(__name__).warning("job %s: a page wasn't looked over%s", run.job_id, sends,
                                                 exc_info=True)
             over.seen.pop(step, None)
             over.put(step, here, {"unread": Look("unread", page=name)}, [],
