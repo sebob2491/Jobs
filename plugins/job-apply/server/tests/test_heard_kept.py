@@ -28,7 +28,7 @@ def test_another_source_still_is(shown):
 
 @pytest.mark.parametrize("options,want", [
     (["EMS Website", "Indeed", "LinkedIn"], "EMS Website"),
-    (["EMS Website", "Company Website"], "Company Website"),
+    (["EMS Website", "Company Website"], "EMS Website"),  # (the one that names the employer)
     (["ZZ Website", "Indeed"], None),
 ])
 def test_the_employers_initials_and_website_is_its_own_site(options, want):
