@@ -43,7 +43,15 @@ a shorter line elsewhere, or not having been read.
   "Submit for me" sends only an application the desk looked over, each page as it left it and the last one again right
   before the press, and found nothing on for the person to look at; any other waits for the person's own Submit, which
   none of this holds back, with what to look at listed on its card (`review_check.py`, `pipeline_sending.py`; its answers
-  are never in a log, an alert, a report or the run history). What holds one:
+  are never in a log, an alert, a report or the run history). An application whose resume didn't go in where it
+  asks for one (the profile naming one), whose jobs were gone past without, or whose page says more of it follows
+  (its step's number, its own list of steps) is not called filled at all: a stop of its own, which the desk never
+  sends. For the resume that takes a resume's own box or a required "Add Resume", with no resume's file named on a
+  page; and a card for a missing resume or jobs stops a job once: after the person goes on from it, it waits ready,
+  what is missing listed to look at. Nor is one that applies by chat (a chat's own input box, no name of theirs on any page, and no box to type in
+  or add a file to beside it), or one where their name went on no page the desk saw and whose button only may send: the
+  desk isn't sure it is the whole application, and asks the questions it left on the card. The desk never types into a
+  chat's input box. What holds one:
   - a required answer that came neither from the profile nor from the person (the desk's own No to a sign-up, under
     "Saying No to a sign-up", is the one exception), or one the person has since changed in the profile or taken back;
     what they changed in the desk's window themselves is theirs;
@@ -59,6 +67,8 @@ a shorter line elsewhere, or not having been read.
     took can't be told for sure);
   - anything it agrees to that the desk never agrees to: a consent ticked on the page, given by applying, or said by the
     button; and, with `accept_notices` off, a Submit that certifies the answers for them;
+  - a required list still greyed once the one before it was picked (the site may grey it for good: it is not counted
+    as left empty, and the person's Submit goes);
   - a question the desk couldn't read, a resume the site kept from before, or a window still loading over the page;
   - a page of it the desk didn't see or couldn't read (a draft opened past its first pages, steps the site went past, one
     begun before the desk restarted), a dialog over it, or a way into an application still on it.

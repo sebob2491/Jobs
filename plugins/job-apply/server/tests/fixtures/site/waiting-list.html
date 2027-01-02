@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Apply | Example Co</title>
+<!-- A whole application with a list that waits on the one before it, required and greyed. ?never: its choices never
+     come, though the country is picked. ?nopick: the list before it has nothing picked. ?steps: its Next draws a
+     second step in its place, under the same heading. -->
+<h1>Apply at Example Co</h1>
+<form onsubmit="event.preventDefault(); localStorage.setItem('sent', 1 + Number(localStorage.getItem('sent') || 0)); document.body.innerHTML = '<h1>Thank you for applying</h1>'">
+  <p><label for="fn">First Name *</label><input id="fn" required></p>
+  <p><label for="ln">Last Name *</label><input id="ln" required></p>
+  <p><label for="em">Email *</label><input id="em" type="email" required></p>
+  <p><label for="co">Country</label><select id="co"><option value="">Select...</option><option selected>United States</option></select></p>
+  <p><label for="st">Region *</label><select id="st" required disabled><option value="">Select...</option></select></p>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  if (new URLSearchParams(location.search).has('nopick')) document.getElementById('co').selectedIndex = 0;
+  if (new URLSearchParams(location.search).has('steps')) {
+    const form = document.querySelector('form'), send = form.querySelector('button'), rows = form.querySelectorAll('p');
+    const next = Object.assign(document.createElement('button'), {type: 'button', textContent: 'Next'});
+    send.replaceWith(next);
+    next.onclick = () => {
+      rows.forEach((p) => p.remove());
+      form.insertAdjacentHTML('afterbegin', '<p><label for="ph">Phone *</label><input id="ph" type="tel" required></p>');
+      next.replaceWith(send);
+    };
+  }
+</script>

@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Apply | Example Co</title>
+<!-- A hiring chatbot's page as Phenom draws one: the bot's name for a heading, a few Yes/No questions, the chat's own
+     input box, and a "Next" the page doesn't say another step follows. ?nochat: no chat box. ?form: an ordinary
+     application with the chat helper in a corner, whose button reads Submit. -->
+<h1 id="h">Olivia</h1>
+<div data-ph-id="apply">
+<form onsubmit="event.preventDefault(); sent()">
+  <div id="names"></div>
+  <fieldset><legend>Are you legally authorized to work in the United States? *</legend>
+    <label><input type="radio" name="team" value="y" required> Yes</label>
+    <label><input type="radio" name="team" value="n"> No</label></fieldset>
+  <fieldset><legend>Do you keep a tidy bench?</legend>
+    <label><input type="radio" name="bench" value="y"> Yes</label>
+    <label><input type="radio" name="bench" value="n"> No</label></fieldset>
+  <p id="way"><button type="button" id="phff-next-button" class="phff-btn" onclick="sent()">Next</button></p>
+</form>
+</div>
+<div id="chat" style="position: fixed; right: 0; bottom: 0">
+  <label for="say">Chatbot User Input Box With Send Button</label><input id="say" type="text">
+</div>
+<script>
+  const has = (word) => new URLSearchParams(location.search).has(word);
+  function sent() {
+    localStorage.setItem('sent', 1 + Number(localStorage.getItem('sent') || 0));
+    document.body.innerHTML = '<h1>Thank you for applying</h1>';
+  }
+  if (has('nochat')) document.getElementById('chat').remove();
+  if (has('form')) {
+    document.getElementById('h').textContent = 'Apply at Example Co';
+    document.querySelector('[data-ph-id]').removeAttribute('data-ph-id');
+    document.getElementById('names').innerHTML = '<p><label for="fn">First Name *</label><input id="fn" required></p>'
+      + '<p><label for="ln">Last Name *</label><input id="ln" required></p>'
+      + '<p><label for="em">Email *</label><input id="em" type="email" required></p>';
+    document.querySelectorAll('fieldset').forEach((f) => f.remove());
+    document.getElementById('way').innerHTML = '<button type="submit">Submit</button>';
+  }
+</script>

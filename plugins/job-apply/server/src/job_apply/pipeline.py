@@ -16,6 +16,7 @@ front) and carries on by itself once the page moves past it, or when they choose
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextlib
 import errno
@@ -135,6 +136,8 @@ LEFT_SIGN_IN_SETTLE = 3  # seconds before a sign-in page that led elsewhere is t
 ACCOUNT_DRAW_WAIT = 4  # for the application below a Create Account form to be drawn (Qorvo's)
 # and on a job system that isn't SuccessFactors, whose alone draws one there, how long the page stays quiet instead
 ACCOUNT_QUIET_WAIT = 1
+DEPENDENT_WAIT = 10  # for a greyed required list to load once the list before it is picked (_had_their_time)
+LOADING_LAYER_WAIT = 60  # for a loading layer over the form to go, before anything is decided (Applier._veiled)
 LOADING_WAIT = 20  # for a window that says the site is loading to go, before the page is looked over
 # seconds between the looks of the waits above (a page's change, its step, a sign-in settling, an account made: half
 # this for a change and an emailing step's answer, a quarter for a new tab). The tests look more often (conftest's
@@ -1342,6 +1345,8 @@ class WentIn:
     words: Counter[str] = field(default_factory=Counter)
     # the boxes of a step the person's Carry on went on from with what the desk filled in gone: said on the ready card
     emptied: dict[tuple[Any, ...], list[Look]] = field(default_factory=dict)
+    # a page's required lists still greyed once the one before each was picked (Applier._had_their_time): to look at
+    greyed: dict[tuple[Any, ...], list[Look]] = field(default_factory=dict)
     declined: bool = False  # the desk gave a No of its own to a sign-up (settings.decline_sign_ups)
 
     def still_in(self, data: dict[str, Any]) -> None:
@@ -1457,7 +1462,8 @@ STOP_CODES = frozenset({
     "verify_pending", "account_form_more", "account_step_failed", "sign_in_refused", "reset_failed",
     "reset_pending",
     # the send
-    "your_submit", "submit_not_allowed", "account_as_you_apply", "review_errors", "not_submitted", "submit_failed",
+    "your_submit", "submit_not_allowed", "account_as_you_apply", "review_errors", "not_ready",
+    "not_submitted", "submit_failed",
     "check_submit", "restarted",
 })
 # The stops where a box may be fixed by hand, so the desk may offer to remember the fix (Applier.corrections). Never a
@@ -1466,8 +1472,8 @@ CORRECTABLE = frozenset({"questions", "box_refused_answer", "box_not_filled", "r
                          "degree_list", "profile_gap"})
 # The stops whose page's boxes are the application's, where what the person puts in one is told (Applier.hear): never a
 # bot check, a CAPTCHA, a sign-in, an emailed code or an account's page
-HEARD = CORRECTABLE | {"button_greyed", "no_step_button", "upload_not_kept", "not_submitted", "your_submit",
-                       "skill_theirs"}
+HEARD = CORRECTABLE | {"not_ready", "button_greyed", "no_step_button", "upload_not_kept", "not_submitted",
+                       "your_submit", "skill_theirs"}
 # The kinds of box a fix is read from (never a tick box, a file or a password): a choice, or a count typed in a
 # one-line box (never a paragraph's box: Applier._fix_offer)
 _CORRECTED_CHOICES = frozenset({"select", "radio_group", "combobox", "listbox"})
@@ -1864,6 +1870,7 @@ class Run:
     changed_since: str = ""  # its posting isn't what it was when they picked it (still_posted): what it now shows
     change_ok: bool = False  # ... and they pressed Carry on
     hands_on: bool = False  # the person pressed Resume on it: what they did in the browser is never reloaded away
+    lack_told: list[str] = field(default_factory=list)  # "resume", "work": said lacking on a not_ready card
     tab_touched: bool = False  # they did what its stop waited on in its tab, and the desk went on by itself
     # a taken job filled again (after a restart, or a closed browser) is held for the person's Submit: why
     # (_HELD_AGAIN_SAYS); and its one more try, when it's due, and whether it has had it
@@ -2276,7 +2283,7 @@ class Run:
         return self.repeat_stop and self.watched()
 
     def public(self) -> dict[str, Any]:
-        return {**{k: v for k, v in self.__dict__.items()
+        out = {**{k: v for k, v in self.__dict__.items()
                    if k not in ("page", "tab_mark", "tab_boxes", "tab_changed", "code_wrong_since",
                                 "session_ends", "desk_at", "desk_code", "code_refused_at", "code_said", "mail_wants",
                                 "cut_in", "tab_url",
@@ -2349,6 +2356,7 @@ class Run:
                 "code": self.code if self.status == "needs_you" else "",  # (a stop's alone: never one gone by)
                 # (an offer to remember a fix, while the job is still the person's to finish: Applier.corrections)
                 "remember_offers": [] if self.status in OFFERS_GONE else list(self.remember_offers)}
+        return {**out, "questions": [_in_plain_words(q) for q in out.get("questions") or []]}
 
     def at_a_step(self) -> bool:
         """Does it wait on a page whose button may be a mere step's (review_check's "may_send"), not its review page?"""
@@ -7874,6 +7882,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 # or with a step's number, one of it with words alone: _look_over)
                 await self._look_over(run, data, "account" if kind != "page" else "words" if step_numbers(data)
                                       or not run.went_in.over.just_opened else "posting")
+            # (one where nothing was pressed and no form is up is left to the wait and reload below)
+            if kind != "bot_check" and data.get("veiled") and (ps.pressed or kind == "form"):
+                if await self._veiled(run, data) is _Then.AGAIN:
+                    continue
+                return
             then = await self._off_to_the_list(run, ps, lap)
             if then is _Then.STOP:
                 return
@@ -8681,6 +8694,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # on since, or one it took for optional. The page filled once more (once a step); then the person's, on the
         # card. Never one the profile's plan leaves empty on purpose (a current job's end date: autofill's "skipped")
         skipped = {str(i) for i in result.get("skipped") or []}
+        lap.data = await self._had_their_time(run, lap.data)
         run.skipped_on = (_step_page(lap.data), frozenset(skipped))
         empty = [f for f in _left_empty(lap.data) if str(f.get("id")) not in skipped]
         if empty and _step_page(lap.data) not in ps.rechecked:
@@ -9183,6 +9197,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     await self._wait_for_step_change(lap.key, STEP_SAVE_WAIT):
                 return _Then.AGAIN
         if lap.kind == "form" and tries[-3:] == [lap.key] * 3:
+            if lap.data.get("veiled"):
+                return _Then.AGAIN
             # the same step button pressed three times on the same step: Cornerstone's (Matheson's,
             # under load, Oct 10) redraws its page a little after each press, so no single press
             # looked like a stall, and the desk pressed Next fifteen times
@@ -9512,6 +9528,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         code="page_not_loaded")
             return _Then.STOP
         if greyed:
+            if data.get("veiled"):
+                return _Then.AGAIN
             said = "; ".join(e for e in data.get("errors") or [] if _errorish(e))[:300] \
                 or _unanswered(data)
             form = _screening_button(data)
@@ -9806,6 +9824,29 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         "reload the page in the desk's browser window (later, if it's still so), then press Carry on.",
                         code="site_went_wrong")
             return _Then.STOP
+        # (a box for job news may have read as a form on the posting's page as it was opened)
+        if not ps.pressed and (run.opened_fresh or not run.seen_form) and not run.pressed_before \
+                and _names_it_alone(run.title, data, text) \
+                and _names_it_alone(run.title, data, full := full or await srv.page_text(40000)) \
+                and len(full.split()) - await srv.browser.banner_words() < _FEW_WORDS:
+            # a posting drawn without its job: its tab's title names it, and only the site's menu, banner and footer
+            # are there, no Apply (Phenom's, the owner's report, Jan 2: the card said to press the page's Next).
+            # Reloaded once (a box of the site's own kept the reload above from it), then said
+            if (run.opened_fresh and not run.start_reloaded and not run.hands_on and not run.load_reloaded
+                    and not run.refreshed and not ps.sign_ins and not ps.agreed and not ps.dismissed
+                    and run.page is not None):
+                run.start_reloaded = True
+                self._log(run, f"{_whose(run, data)} page came up without the job, so I reloaded it")
+                with contextlib.suppress(Exception), tally.part("answer"):
+                    await run.page.reload(wait_until="load")
+                return _Then.AGAIN
+            await self._bring_forward(run)
+            again = ", even after I reloaded it" if run.start_reloaded else ""
+            self._pause(run, "stuck", f"{_cap(_whose(run, data))} page for this job came up without the job{again}: "
+                        "no description and no way to apply, so the posting may have closed. Look at it in the "
+                        "desk's browser window: if it's gone, press Skip job; if the job is there after a reload, "
+                        "press Carry on.", code="posting_closed")
+            return _Then.STOP
         if run.seen_form and not _app_fields(data) and (turned := _ended_notice(data, text)):
             # inside the application, nothing left to fill and no step button, and the site's own words that it has
             # ended over the answers (Dutch Bros', after the screening questions): never a step the desk could press, so
@@ -9845,6 +9886,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             await self._screening_pause(run, data, form, also)
             return _Then.STOP
         pressed = (run.learned_press or {}).get("button", "")
+        if not sent and _applies_by_chat(data, run.went_in.over):
+            self._pause(run, "stuck", _CHAT_SAYS, self._boxes_asked(run, data, _open_questions(data)), code="not_ready")
+            return _Then.STOP
         self._pause(run, "check_submit" if sent else "stuck",
                     f"I pressed \u201c{pressed}\u201d, as you did here before, and "
                     + (f"the page now says \u201c{said}\u201d" if said else "the page after it shows no further step "
@@ -10053,6 +10097,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             problems = _flagged(clicked)
             if not problems:
                 now = (await self._look(text=False))[0]
+                if now.get("veiled") and not _flagged(now):
+                    return _Then.AGAIN
                 problems = _flagged(now) or [  # a Next greyed out until a resume is attached, say
                     f"\u201c{a['text'].strip()}\u201d is greyed out, so the site still wants something (a file, "
                     "say, or a box to tick)" for a in _greyed_step(now)[:1]]
@@ -10648,6 +10694,29 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     "do. When the site brings you back to the application, press Carry on here.", code="assessment")
         self._watch(run, data)
 
+    async def _veiled(self, run: Run, data: dict[str, Any]) -> _Then:
+        """A loading layer over the page (formjs's veiled): nothing is decided, and nothing pressed, until it goes.
+        AGAIN once it has, the page read again; STOP where it stays, said as a page still loading or hung, never as a
+        site that wants something (a greyed Next under its spinner was: a Phenom step, the owner's report, Jan 2)."""
+        async def gone() -> bool:
+            now, _ = await self._look(text=False)
+            return not now.get("veiled")
+
+        self._log(run, f"{_whose(run, data)} page shows a loading layer, so I'm waiting for it to go")
+        with tally.part("answer"):
+            lifted = await self._until(LOADING_LAYER_WAIT, WAIT_STEP, gone)
+        if lifted:
+            await asyncio.sleep(INDICATOR_GONE_SETTLE)  # (what it held back is drawn a moment after)
+            return _Then.AGAIN
+        await self._bring_forward(run)
+        if run.may_resend:  # (whether it went in comes first: its card never says to reload it)
+            self._said_maybe_sent(run)
+            return _Then.STOP
+        self._pause(run, "stuck", f"{_cap(_whose(run, data))} page is still loading, or has hung: a loading layer has "
+                    f"stayed over it, so I pressed nothing more. {_RELOAD_IT}", code="page_not_loaded")
+        run.no_retry = True  # (never opened again by itself: the press that began this would be made twice)
+        return _Then.STOP
+
     @tally.timed("answer")
     async def _wait_for_step(self, seconds: float, before: dict[str, Any]) -> bool:
         """Wait for a form still being drawn: its step button enabled, or more boxes to fill, or
@@ -11136,6 +11205,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                            and str(f.get("value") or "").strip() != typed_as[str(f.get("id"))]]
         if (hands := await self._hear(run)) is not None and (lost or not hands.done):
             await self._desk_done(run, data)
+        data = await self._had_their_time(run, data)
         await self._filled(run, data, text, changed, ats, job, hands)
 
     async def _filled(self, run: Run, data: dict[str, Any], text: str, changed: list[str], ats: str,
@@ -11157,6 +11227,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if own.in_their_hands() == "theirs":
                 await self._hands_off(run, own, time.monotonic())
                 return
+        if await self._not_ready_yet(run, data, looks):
+            return
         if ats in config.HUMAN_SUBMIT_ONLY:
             srv._mark_ready(job, f"filled on {ATS_NAMES.get(ats, ats)} by the Job Desk")
             system, site = ATS_NAMES.get(ats, ats), _site(run, data)
@@ -11189,6 +11261,87 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.reason += f" {_SETTINGS_WAIT}"
         self._log(run, "checked the review page: no required box is left empty, and it shows no error")
         self._log(run, "reached the review page")
+
+    async def _not_ready_yet(self, run: Run, data: dict[str, Any], looks: list[Look]) -> bool:
+        """A filled page that is no application ready to be sent, whoever would send it: its resume didn't go in, the
+        person's jobs aren't on it, or it says that more of the application follows (the owner's report, Jan 2: an
+        Oracle review page with one answer in was called filled, and a first page of several). Said as a stop of its
+        own, never "Filled": what is missing, where to add it, Carry on, or their own Submit in the page. Not watched
+        (a stop at a Submit). True when it paused."""
+        over, codes = run.went_in.over, {look.code: look for look in looks}
+        lacking: list[str] = []
+        # (what was said on a card the person has since gone on from isn't a stop again: they may have added it on a
+        # step the desk doesn't see again; the thing to look at stays, which Submit for me and autopilot hold)
+        told = run.lack_told if run.hands_on else []
+        said_now: set[str] = set()
+        if "no_resume" in codes and over.resume_must and not over.resume_named and "resume" not in told:
+            said_now.add("resume")
+            step = f" (add it on the \u201c{over.resume_step}\u201d step)" if over.resume_step else ""
+            lacking.append(f"your resume didn't go in{step or ' (add it on the step that asks for it)'}")
+        if "entries_left_out" in codes and "work" in over.left_out and "work" not in told:
+            said_now.add("work")
+            # (the card's own words for it, less its "or send it without them": here it isn't ready without)
+            lacking.append(codes["entries_left_out"].why.split(", or send ")[0])
+        if more := await self._more_to_come(data):
+            lacking.append(f"{more}, and the desk found no way on that it may press")
+        chat = _applies_by_chat(data, over)
+        # (no name of theirs on any page, and a button the site doesn't say sends or goes on: a chatbot's questions, or
+        # any other part of an application, was called ready with a Submit)
+        unsure = "no_name" in codes and "may_send" in codes
+        if not lacking and not chat and not unsure:
+            return False
+        what = "Add what's missing there, or go on to the next step," if more else "Add what's missing there"
+        before = ("Submit was pressed for this job before and no confirmation showed, so it may have gone through: "
+                  "check your email or the site first. " if run.pressed_before else "")
+        if unsure and not chat:
+            if not lacking:
+                what = "Look at it"
+            button = " ".join(str((its_submit(data) or {}).get("text") or "").split())
+            lacking.append("the desk isn't sure this is the whole application: your name isn't on any page of it the "
+                           f"desk saw, and \u201c{_short(button)}\u201d may send it")
+        run.lack_told = sorted(said_now.union(run.lack_told))
+        await self._bring_forward(run)
+        said = (_CHAT_SAYS if chat else
+                f"Not ready yet: {'; '.join(lacking)}. {what.rstrip(',')} in the desk's browser window, then press "
+                "Carry on. Or finish it and press Submit in that window yourself.")
+        # (on a page like these, a question the desk can't answer is the person's to be asked, never left as optional)
+        questions = self._boxes_asked(run, data, _open_questions(data)) if chat or unsure else None
+        self._pause(run, "stuck", before + said, questions, code="not_ready")
+        return True
+
+    async def _more_to_come(self, data: dict[str, Any]) -> str:
+        """What on this page says that more of the application follows it ("" for nothing): its step's number short of
+        the last, in a heading or its words, or its own list of steps with one still to come (not a "Submit" or a
+        "Confirmation" after its review)."""
+        button = its_submit(data)
+        if button is not None and button.get("sends") == "last":
+            return ""
+        words, left = "", None
+        with contextlib.suppress(Exception):
+            words = await self.srv.browser.all_words(PAGE_WORDS)
+        headings = [str(h) for h in data.get("headings") or []]
+        # (the page's words say it only on a line that is the step's name, never in a sentence about how they hire,
+        # and only where they name one step: a progress bar's list names every one of them. Of a page's own sections,
+        # headed "Section 1 of 2" and "Section 2 of 2", the highest)
+        lines = {(m[1], m[2]) for line in words.splitlines() if (m := _STEP_LINE.match(line.strip()))}
+        reached: dict[int, int] = {}
+        for m in [m for h in headings for pattern in (_WHICH_STEP, _STEP_OF) for m in pattern.finditer(h)]:
+            reached[int(m[2])] = max(int(m[1]), reached.get(int(m[2]), 0))
+        if len(lines) == 1:
+            at, of = next(iter(lines))
+            reached.setdefault(int(of), int(at))
+        for of, at in reached.items():
+            if at < of:
+                return f"this page says it is step {at} of {of}"
+        if any(_REVIEWS.search(h) for h in headings):
+            return ""
+        with contextlib.suppress(Exception):
+            states = [state for _, state in bar] if (bar := await self.srv.browser.steps_bar()) else []
+            left = ([name for name, _ in bar[states.index("current") + 1:]] if "current" in states else
+                    await self.srv.browser.steps_left(str(button["id"])) if button is not None else None)
+        names = [n for n in left or []
+                 if not (_ONCE_SENT.match(n) or _SENDING_STEP.match(n) or _NOT_A_BOX_STEP.search(n))]
+        return f"its own steps show \u201c{_short(names[0])}\u201d still to come" if names else ""
 
     def _call_ready(self, run: Run, data: dict[str, Any], sends: bool) -> None:
         """The application is filled and waits on its review page for the person's Submit, with what they should know
@@ -11285,6 +11438,27 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     "application. Then press Carry on here, and the desk goes on with your application.",
                     code="profile_dialog")
 
+    async def _had_their_time(self, run: Run, data: dict[str, Any]) -> dict[str, Any]:
+        """A required list greyed until the one before it is picked: given its time to load. The page as read once it
+        has, or as it stands. One still greyed may be greyed for good, with nothing anyone could pick ("State" after a
+        country with none): no box left empty, but a thing to look at before the application goes (Submit for me holds
+        it; the person's own Submit works)."""
+        latest = data
+
+        async def loaded() -> bool:
+            nonlocal latest
+            latest = _rowed(await self.srv.inspect_form(include_dropdown_options=False))
+            return not _waiting_lists(latest)
+
+        if _waiting_lists(data):
+            with tally.part("answer"):
+                await self._until(DEPENDENT_WAIT, WAIT_STEP, loaded)
+        # (by its boxes too: a site may draw its next step in place, under the same heading)
+        boxes = frozenset(str(f.get("label") or "") for f in latest.get("fields") or [])
+        run.went_in.greyed[_step_page(latest), boxes] = [
+            Look("greyed", clean_label(f.get("label") or ""), page=_page_name(latest)) for f in _waiting_lists(latest)]
+        return latest
+
     def _unready(self, run: Run, data: dict[str, Any], changed: list[str] | None = None) -> bool:
         """The check before a job is called filled, on its review page (or a one-page form at its Submit): the page as
         read, every frame the form is in, for required boxes still empty (_left_empty) and for what the page itself
@@ -11321,11 +11495,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self.srv.browser.stay_in(run.page)
         press.held = ""
         data = _rowed(await self.srv.inspect_form(include_dropdown_options=False))
+        if data.get("veiled"):  # (a loading layer came up since the first look: nothing is pressed through it)
+            if await self._veiled(run, data) is _Then.STOP:
+                return False
+            data = _rowed(await self.srv.inspect_form(include_dropdown_options=False))
         if press.in_their_hands() == "theirs":  # (pressed meanwhile: the page is what that led to)
             await self._hands_off(run, press, time.monotonic())
             return False
         if await self._before_the_application(run, data):
             return False
+        data = await self._had_their_time(run, data)
         if empty := [f.get("label") or "a field" for f in _left_empty(data)]:
             self._pause(run, "stuck", "Not submitted: required fields are still empty (" + ", ".join(empty[:5])
                         + "). Fill them in the desk's browser window, then press Carry on.", code="review_errors")
@@ -11333,6 +11512,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         looks = await self._to_look_at(run, data)
         if looks and press.in_their_hands() == "theirs":  # (pressed during the look: it found the page that led to)
             await self._hands_off(run, press, time.monotonic())
+            return False
+        if run.status not in ("skipped", "submitted") and await self._not_ready_yet(run, data, looks):
             return False
         if looks and run.status not in ("skipped", "submitted"):
             self._log(run, f"not sent, to look at first: {looks_said(looks)}")
@@ -11820,7 +12001,8 @@ def _pending(result: dict[str, Any], once_failed: dict[str, dict[str, Any]],
     pending += [{"label": f.get("label") or "", "kind": f.get("kind") or ("combobox" if f.get("options") else "text"),
                  "required": True, "error": f.get("error"),
                  **({"options": f["options"]} if f.get("options") else {}),
-                 **{k: f[k] for k in ("section", "sublabel", "role", "group") if f.get(k)}, **asked_with(f, ()),
+                 **{k: f[k] for k in ("section", "sublabel", "role", "group", "multiple")
+                    if f.get(k)}, **asked_with(f, ()),
                  **turned_down(f),
                  "id": f["id"]}
                 for f in result["failed"] if f.get("required", True)]
@@ -13043,6 +13225,45 @@ def _empty_required(data: dict[str, Any]) -> list[dict[str, Any]]:
             and f.get("kind") != "password" and is_empty_value(f.get("value"))]
 
 
+_CHAT_SAYS = ("Not ready yet: this employer applies by chat. Finish it in the desk's browser window, answering the "
+              "chat there yourself (the desk never types into it), then press Carry on.")
+
+
+def _applies_by_chat(data: dict[str, Any], over: Any) -> bool:
+    """Is a chat the way to apply on this page: its own input box (formjs: `chat`), no name of the person's on any
+    page, and no box beside it that an application's own form has (anything typed, or a file)? A chat helper in a corner
+    of an ordinary application is not this."""
+    fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
+    return not over.named and any(f.get("chat") for f in fields) and not any(
+        f.get("kind") not in _CHOICE_KINDS for f in fields if not f.get("aside"))
+
+
+def _open_questions(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The questions a page still shows with no answer, as a card asks them: one the site doesn't require is marked
+    optional, the person's to leave."""
+    return [{**asked_with(f, _QUESTION_KEYS), "required": bool(f.get("required")),
+             **({} if f.get("required") else {"optional": True})} for f in _application_boxes(data)
+            if not (f.get("aside") or f.get("disabled") or f.get("readonly") or _page_chrome(f))
+            and f.get("kind") not in ("file", "password", "checkbox") and clean_label(f.get("label") or "")
+            and (is_empty_value(f.get("value")) or unset_choice(f))]
+
+
+def _waiting_lists(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The required lists a page shows greyed and empty though the list before each is picked."""
+    found: list[dict[str, Any]] = []
+    picked = False
+    for f in data.get("fields") or []:
+        if f.get("kind") not in ("select", "listbox", "combobox") or f.get("aside"):
+            continue
+        empty = is_empty_value(f.get("value")) or unset_choice(f)
+        if f.get("disabled"):
+            if f.get("required") and empty and picked:
+                found.append(f)
+        else:
+            picked = not empty
+    return found
+
+
 def _left_empty(data: dict[str, Any]) -> list[dict[str, Any]]:
     """The application's required boxes a page still has empty, as the desk checks before a step's Next and before
     it calls a job ready (the owner's notes 47, 48, 50 and 51, Oct 20: "Ready to submit", and a Save and Continue
@@ -13051,7 +13272,8 @@ def _left_empty(data: dict[str, Any]) -> list[dict[str, Any]]:
     the browser's own validity (`missing`); empty as autofill reads it (a list on its placeholder, a group with nothing
     chosen, a box to tick unticked, a file box with no file in it or named beside it); and one holding what the
     browser's own rules for it refuse (`bad`). Never a box not drawn (the reader reads none: a hidden one, a section
-    folded shut), greyed, read-only (a text box), the page's own language list, a sign-up's beside the application
+    folded shut), greyed (a required list greyed for good is only looked at: Applier._had_their_time), read-only (a text
+    box), the page's own language list, a sign-up's beside the application
     (_application_boxes), a password's, nor a file box drawn nowhere (`unseen`)."""
     return [f for f in _application_boxes(data)
             if (f.get("required") or f.get("missing")) and not f.get("aside") and not _page_chrome(f)
@@ -14217,8 +14439,14 @@ _ONLY_IT_ASKS = re.compile(r"r[e\u00e9]sum[e\u00e9]|\bcv\b|authori[sz]ed to work
 # reached there: a step's Next or Continue on one never does. (Phenom's says it for itself, step by step: PHFF_JS)
 _SUBMITS_LAST = frozenset({"workday", "oracle_hcm", "successfactors", "eightfold", "ukg", "csod", "brassring",
                            "jobvite", "applicantstack", "neogov", "greenhouse", "lever"})
+# A step of a progress bar that is only the send itself
+_SENDING_STEP = re.compile(r"^\W*\d*\W*(?:review (?:and|&) )?(?:submit|send)(?: (?:your )?application)?\W*$", re.I)
 # Where a page says which of its steps it is ("Step 2 of 4", "Section 1/3"); never a list's "Page 1 of 9"
 _WHICH_STEP = re.compile(r"\b(?:step|section|part)\s+(\d{1,2})\s*(?:of|/)\s*(\d{1,2})\b", re.I)
+# A line of a page's words that is the name of the step it's on ("current step 1 of 3", "Step 2 of 4: Work history")
+_STEP_LINE = re.compile(r"^(?:current )?step (\d{1,2}) of (\d{1,2})(?:\s*[:|.\u2013\u2014-]\s*[^.!?]{0,60})?$", re.I)
+# A stage of the hiring, or what has happened to the application: no page of boxes still to come
+_NOT_A_BOX_STEP = re.compile(r"\b(?:interviews?|assessment|offer|hired|submitted|received|sent)\b", re.I)
 # A step of a progress bar that comes after the application went in
 _ONCE_SENT = re.compile(r"^\W*\d*\W*(?:all )?(?:done|complete[d]?|finish(?:ed)?|confirmation|submitted|success|"
                         r"thank(?:s| you).*)\W*$", re.I)
@@ -14437,6 +14665,23 @@ def _turned_away_page(data: dict[str, Any], text: str) -> str:
             and not data.get("headings") and len(words) <= 80):
         return title
     return ""
+
+
+# Fewer words than this outside a page's header, menus and footer: nothing of a job is on it
+_FEW_WORDS = 30
+_GREETS = re.compile(r"\b(?:welcome|returning|sign(?:ed)? ?in|log(?:ged)? ?in)\b", re.I)
+
+
+def _names_it_alone(job_title: str, data: dict[str, Any], text: str) -> bool:
+    """A page whose tab's title names the job and whose words never do, with no way in and no box of an application
+    to fill: a posting that came up without its job. Never one with a window open on it, or whose words greet or ask
+    the person (a welcome page's, a sign-in's)."""
+    title = norm(job_title)
+    return bool(title and title in norm(data.get("title") or "") and title not in norm(text)
+                and not _GREETS.search(text) and not any(not d.get("cookie") for d in data.get("dialogs") or [])
+                and not any(_action_in(a) for a in data.get("actions") or [])
+                and len(boxes := _app_fields(data)) <= 1 and not any(f.get("required") or f.get("kind") == "file"
+                                                                     for f in boxes))
 
 
 def _nothing_drawn(data: dict[str, Any], text: str, job_title: str = "") -> bool:
@@ -15378,8 +15623,33 @@ def _rowed(data: dict[str, Any]) -> dict[str, Any]:
 
 
 # What a box read on the page is asked with on the card
-_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "role", "twin", "row_text",
+_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "multiple", "role", "twin", "row_text",
                   "skill_row", "site_adds", "take_out")
+
+
+# An error as the browser raises it for a choice it couldn't find, and any error's own type before its words
+_NO_SUCH_CHOICE = re.compile(r"^(?:\w+: )?(.+?) doesn't match any (?:option|suggestion)(?:: (\[.*\]|None))?$", re.S)
+_ERROR_TYPE = re.compile(r"^(?:[A-Z]\w*)?(?:Error|Exception|Timeout): ")
+
+
+def _in_plain_words(q: dict[str, Any]) -> dict[str, Any]:
+    """A card's question, its error said for the person: never an error's type or a list as Python writes it ("...
+    (ValueError: ['Nights'] doesn't match any option: [...])" showed on one). Its choices are the box's own."""
+    error = str(q.get("error") or "")
+    if not error:
+        return q
+    m = _NO_SUCH_CHOICE.match(error)
+    if m is None:
+        return {**q, "error": _ERROR_TYPE.sub("", error)}
+    given, choices = m[1], []
+    with contextlib.suppress(ValueError, SyntaxError):
+        value = ast.literal_eval(given)
+        given = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+    with contextlib.suppress(ValueError, SyntaxError):
+        choices = [str(o) for o in ast.literal_eval(m[2] or "[]") or []]
+    options = q.get("options") or choices
+    return {**q, **({"options": options} if options else {}), "error": f"the site's list has no \u201c{given}\u201d: "
+            + ("pick from its choices" if options else "give one of the site's own choices")}
 
 
 def _more_boxes_said(questions: list[dict[str, Any]]) -> str:
