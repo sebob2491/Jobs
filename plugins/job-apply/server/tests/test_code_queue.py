@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 
 import pytest
 from conftest import open_desk, person_browser
@@ -423,8 +424,7 @@ def test_a_job_that_lands_on_a_code_page_by_surprise_never_loses_its_code_to_an_
     _shared_once_there(monkeypatch)
     (fab,) = _jobs(srv, "Example Fab")
     litho, pages = _own_site(srv, "litho", there + "?code")
-    with open(fixture_url("site/verify-email.html").removeprefix("file://"), encoding="utf-8") as f:
-        pages[there] = f.read()
+    pages[there] = (Path(__file__).parent / "fixtures" / "site" / "verify-email.html").read_text(encoding="utf-8")
     applier = Applier(srv)
     applier.jobs_at_once, applier.dont_wait = at_once, False
 

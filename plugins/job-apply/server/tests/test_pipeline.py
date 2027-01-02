@@ -13860,7 +13860,8 @@ def test_an_emailed_code_is_read_only_from_its_own_mail_and_its_own_site(srv, mo
 
     earlier, later = run(go())
     assert asked[later.paused_at][:2] == (None, pipeline.SHARED_LOOK_BACK)  # a few seconds, not two minutes
-    assert asked[earlier.paused_at][:2] == (later.paused_at, pipeline.mailbox.LOOK_BACK)
+    assert asked[earlier.paused_at][:2] == (
+        later.paused_at - pipeline.CODE_SENT_BEFORE, pipeline.mailbox.LOOK_BACK)
     own_link = asked[later.paused_at][2]
     assert own_link("https://careers.acme-fab.example/activate?t=1")
     assert own_link("https://jobs.acme-fab.example/confirm?t=1")  # the employer's own site
@@ -14542,7 +14543,7 @@ def test_a_window_searched_up_to_another_jobs_wait_isnt_closed_once_that_job_sto
         return ask, first, given, ask.public()["query"]
 
     ask, first, given, renewed = run(go())
-    assert first.endswith(f" before:{int(now - 150)}"), first
+    assert first.endswith(f" before:{int(now - 150 - pipeline.CODE_SENT_BEFORE)}"), first
     assert not given[0] and not ask.closed, given
     assert renewed.endswith(f" before:{int(now - 100 - pipeline.STEP_CLOCK_SKEW)}"), renewed
 
