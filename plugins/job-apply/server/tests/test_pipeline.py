@@ -8,6 +8,7 @@ import json
 import re
 import threading
 import time
+from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode, urlparse
 
@@ -1862,7 +1863,9 @@ def test_what_went_in_names_the_files_cuts_a_long_answer_short_and_says_what_was
     r = run(go())
     assert r.status == "ready", (r.status, r.reason, r.log)
     went = json.loads(json.dumps(r.public()))["went_in"]
-    assert went["files"] == [{"label": "Resume", "name": "resume.pdf"}], went["files"]
+    # (no name kept of the file the person picked: its day alone)
+    assert went["files"] == [{"label": "Resume", "name": "resume.pdf", "picked": "",
+                              "day": date.today().isoformat()}], went["files"]
     answers = {a["label"]: a["value"] for a in went["answers"]}
     assert answers["First Name"] == "Sam" and answers["Email"] == "sam.rivera@example.com", answers
     long = answers["Tell us about your equipment experience"]
@@ -2922,7 +2925,7 @@ def test_with_accept_notices_the_desk_agrees_to_an_ai_notice_and_an_attestation(
     assert went["agreed"][0] == f"agreed to Example Corp's notice “{NOTICE}”", went["agreed"]
     assert len(went["agreed"]) == 2 and went["agreed"][1].startswith("picked “I Agree” for “Terms and Conditions"), \
         went["agreed"]
-    assert went["files"] == [{"label": "Resume", "name": "resume.pdf"}], went["files"]
+    assert [(f["label"], f["name"]) for f in went["files"]] == [("Resume", "resume.pdf")], went["files"]
     assert {(a["label"], a["value"]) for a in went["answers"]} >= {("First name", "Sam"),
                                                                    ("Country of Residence", "United States")}, went
     # and each kept in the words its rules read (Run.agreed, for the live check's audit: T2), never shown

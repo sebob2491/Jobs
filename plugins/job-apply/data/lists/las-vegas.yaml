@@ -168,6 +168,7 @@ companies:
     nv_sites: Las Vegas (HQ)
     confidence: high          # live check, Oct 2026: Senior Oracle Developer and an HR systems analyst in Las Vegas
     search: {oracle: {host: ebtw.fa.us2.oraclecloud.com, site: CX_1}}
+    mail_domains: [swgas.com]  # its own site's; a code's mail from it not seen yet
   - name: Las Vegas Valley Water District
     careers_url: https://www.lvvwd.com/jobs/jobs.html
     aliases: [LVVWD]          # what its questions call it
