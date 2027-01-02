@@ -54,7 +54,7 @@ from .formjs import (ACTED_JS, ALL_WORDS_JS, BOX_TERMS_JS, CAPTCHA_OVER_JS, CARD
                      PRESS_ONCE_JS, PRESS_ONLY_AS_JS, QUIET_JS,
                      SITE_WORDS_JS, WORKDAY_PARTS_JS, NEAR_BOX_JS, STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS,
                      TOUCH_MARK_JS,
-                     TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
+                     TICKED_JS, TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
                      WORKDAY_PROMPT_JS, Unopened)
 from .review_check import _is_own, going_on_agrees, might_sign, sending_takes, signs_away, unfilled_signature
 
@@ -1903,6 +1903,20 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             if got.get("exceptionDetails") or (got.get("result") or {}).get("value") is not False:
                 return True
         return False
+
+    async def pressed_boxes(self, tab: Page) -> set[str]:
+        """The ids of the tick boxes the person pressed (the box or its label, not a link in it) since mark_touches."""
+        async with self._lock:
+            if (mark := self._touch_marks.get(tab)) is None:
+                return set()
+            out: set[str] = set()
+            for context in mark[2].values():
+                with contextlib.suppress(Exception):  # (a frame that doesn't answer adds none)
+                    got = await _bounded(mark[0].send("Runtime.evaluate", {
+                        "expression": TICKED_JS, "contextId": context, "returnByValue": True}), TOUCH_WAIT)
+                    ids = (got.get("result") or {}).get("value")
+                    out |= {i for i in ids if isinstance(i, str) and i} if isinstance(ids, list) else set()
+            return out
 
     async def touched(self, tab: Page) -> set[str] | None:
         """The ids of the boxes the person changed by hand since mark_touches (as peek's fields have them), or None

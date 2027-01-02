@@ -75,7 +75,8 @@ UNREAD = {
     "a script among the terms": win(TERMS + "<script>1</script>"),
     "a style among the terms": win(TERMS + "<style>p{display:none}</style>"),
     "a picture in the label": page("", WHOLE + " <img src=t.png width=300 height=200>"),
-    "words in a tooltip": page("", WHOLE + " <span title='The rest is that you give up every claim'>(i)</span>"),
+    "words in a tooltip": page("", WHOLE + " <span title='The rest is that you give up every claim you "
+                               "have now or may ever have'>(i)</span>"),
     "href beside a window of that title": page("", LINK.format("full.pdf"), window()),
     "a title that only holds the link's words": page(
         "", "I agree with the <a href='#'>Terms</a>", window(title="Terms of the Program")),
@@ -94,7 +95,8 @@ UNREAD = {
 
 @pytest.mark.parametrize("what", sorted(UNREAD))
 def test_what_cannot_be_read_leaves_the_box_to_the_person(srv, what):
-    assert read(srv, UNREAD[what])["missing"], what
+    got = read(srv, UNREAD[what])
+    assert got["missing"] or got["part"], what  # (part: offered only where those very words are on the read list)
 
 
 READ = {

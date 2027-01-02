@@ -3733,7 +3733,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         try:
             heard = run.status == "needs_you" and run.code in HEARD or run.status == "ready" and bool(run.look_at)
             run.cards_open = heard or run.status in ("needs_you", "ready") and run.seen_form
-            if not heard or run.page is None or self.srv.browser.lost(run.page):
+            # (and where the desk ticked a box from memory: whether the person has pressed it since, hear)
+            ticks = bool(run.from_terms) and run.status in ("needs_you", "ready")
+            if not (heard or ticks) or run.page is None or self.srv.browser.lost(run.page):
                 return
             if not self._corrections_on():  # (nothing kept nor offered: only whether they were at its job cards)
                 await _bounded(self.srv.browser.mark_touches(run.page), CORRECTIONS_WAIT)
@@ -3779,6 +3781,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 or self.srv.browser.lost(run.page):
             return
         try:
+            # (a box the desk ticked from memory that they have pressed since is their own tick: never unticked)
+            if run.from_terms and (run.left_page is None
+                                   or self.srv.browser.acts(run.page) == run.left_page["acts"]):
+                for box in await _bounded(self.srv.browser.pressed_boxes(run.page), CORRECTIONS_WAIT):
+                    run.from_terms.pop(box, None)
             if run.left_page is not None:
                 await _bounded(self._heard(run, run.page, run.left_page), CORRECTIONS_WAIT)
             elif self.srv.browser.marked(run.page):  # (before the listening is let go: _drop_mark)
@@ -6581,6 +6588,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         isn't, and on the step they pressed Submit for."""
         if run.step_theirs and run.step_theirs == _this_step(data):
             return "", ""
+        if run.terms_forgotten:  # (a box the desk ticked may still be ticked on an earlier page)
+            return "what may send this one is yours to press, as the desk stopped over terms it had ticked", ""
         if run.by == "autopilot":
             held = self._left_to_them(run)
         else:
@@ -9059,6 +9068,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 run.pass_presses = len(ps.pressed)
                 return then
         run.did("pressed", lap.action)
+        if run.from_terms and await self._terms_forgotten(run):
+            return _Then.STOP
         run.went_in.over.going_on(lap.data)
         before = run.maybe
         if lap.kind == "form" or run.seen_form:  # (never the way in on a posting)
@@ -9383,6 +9394,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 if run.seen_form and ((then := await self._theirs_first(run, data, agree, False)) is not _Then.ON
                                       or (then := await self._at_the_press(run, data, follows)) is not _Then.ON):
                     return then
+                if run.from_terms and await self._terms_forgotten(run):
+                    return _Then.STOP
                 run.did("pressed", agree)
                 before = run.maybe
                 if run.seen_form:  # (an attestation's page may be the last step)
@@ -9675,6 +9688,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return then
         if (then := await self._at_the_press(run, data, follows)) is not _Then.ON:
             return then if then is _Then.STOP else None  # (theirs to press by now, as above)
+        if run.from_terms and await self._terms_forgotten(run):
+            return _Then.STOP
         run.went_in.over.keep_asked(data)
         before, been = _step_place(data), {(k[0], k[1], k[4]) for k in ps.pressed if len(k) > 4}
         run.did("pressed", button)
@@ -10581,6 +10596,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 then := await self._theirs_first(run, data, agree, False)) is not _Then.ON:
             return "started" if then is _Then.AGAIN else "paused"
         if allowed and agree is not None and heading not in agreed:
+            if run.from_terms and await self._terms_forgotten(run):
+                return "paused"
             before = run.maybe
             if sends:
                 if (then := await self._at_the_press(run, data, follows)) is not _Then.ON:
@@ -10860,6 +10877,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             whole = (not got["missing"]
                      and (norm(said) in norm(f"{said_label}\n{terms}") or agreements.for_texts(said)))
             covers = agreements.known(sums) if whole else None
+            # (a label that names more than its link does: only where it's on the read list, which holds its words)
+            whole = whole and (not got.get("part") or covers is not None)
             kept = agreements.find(place, sha) if covers is not None else None
             if kept is not None and str(q["id"]) not in run.terms_ticked:
                 run.terms_ticked.add(str(q["id"]))
@@ -10891,10 +10910,27 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         return out, ticked
 
     async def _terms_forgotten(self, run: Run) -> bool:
-        """The recheck before a send: did the person have the desk forget terms it ticked on this job from memory?
-        Then it isn't sent: the box is unticked and asked about again where it still stands, and else the send waits
-        for their own Submit."""
-        gone = [box for box, (place, sha) in run.from_terms.items() if agreements.find(place, sha) is None]
+        """The recheck before any press that may send, of the terms the desk ticked on this job from memory. It isn't
+        sent where the person had the desk forget them, where the box still stands and its terms read otherwise now,
+        or where what they agreed to can't be read just now: the box is unticked and asked about again where it
+        still stands, and else what may send this job waits for their own Submit."""
+        gone, why = [], ""
+        for box, (place, sha) in list(run.from_terms.items()):
+            try:
+                if agreements.find(place, sha, strict=True) is None:
+                    gone.append(box)
+                    why = "You had me forget terms I had ticked on this job"
+                    continue
+            except OSError:
+                gone.append(box)
+                why = "I couldn't read the file of terms you agreed to just now"
+                continue
+            if box in await self.srv.browser.still_there([box]):
+                got = await self.srv.browser.box_terms(box)
+                sums = agreements.digests(str(got["label"]), got["html"], got["links"])
+                if got["missing"] or agreements.fingerprint(sums) != sha:
+                    gone.append(box)
+                    why = "The terms changed since the desk ticked them"
         if not gone:
             return False
         unticked = True
@@ -10904,7 +10940,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             result = await self.srv.fill_form([{"id": box, "value": False}])
             unticked = any(r.get("ok") for r in result.get("results") or []) and unticked
         run.terms_forgotten = True
-        said = "You had me forget terms I had ticked on this job, so I didn't submit it."
+        said = f"{why}, so I didn't submit it."
         self._log(run, said)
         if unticked:
             self._pause(run, "stuck", f"{said} The box is unticked again: press Carry on and I'll ask you.",
@@ -11347,7 +11383,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if await self._terms_forgotten(run):
             return
         if not by_person and run.terms_forgotten:
-            return self._waits_for_submit(run, "You had me forget terms I ticked here: it waits for your Submit.")
+            return self._waits_for_submit(run, "I stopped over terms I ticked here before: it waits for your Submit.")
         # (a step before the application, one that makes a profile on the site or asks the email alone: no application
         # to send there, so never pressed, for the person's own Submit too; the desk's own reads the page for it as it
         # looks it over: _last_looked_over)

@@ -47,8 +47,8 @@ def listed(srv, tmp_path, monkeypatch):
     path, entries = tmp_path / "known_terms.yaml", []
     monkeypatch.setattr(agreements, "KNOWN", path)
 
-    def add(**query):
-        got = read_box(srv, address(**query))
+    def add(page=FIXTURE, **query):
+        got = read_box(srv, address(page, **query))
         assert not got["missing"], got
         entries.append({**agreements.digests(got["label"], got["html"], got["links"]), "covers": COVERS,
                         "read": "2027-01-02"})

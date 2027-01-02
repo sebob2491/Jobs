@@ -67,8 +67,12 @@ def known(got: dict[str, str]) -> list[str] | None:
         entries = yaml.safe_load(KNOWN.read_text(encoding="utf-8")) or []
         for e in entries:
             if all(e.get(k) == got[k] for k in _PARTS) and e.get("read"):
-                return [str(line) for line in e.get("covers") or []]
-    except (OSError, ValueError, TypeError, AttributeError, yaml.YAMLError):
+                covers = e.get("covers")  # (an entry that doesn't say what its text holds is no entry)
+                if not (isinstance(covers, list) and covers and all(isinstance(line, str) for line in covers)):
+                    return None
+                "".join(covers).encode()
+                return list(covers)
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError, yaml.YAMLError):
         pass
     return None
 
@@ -82,16 +86,23 @@ def _valid(e: Any) -> bool:
     if not (isinstance(e, dict) and all(isinstance(e.get(k), str) and e[k] for k in _KEYS)):
         return False
     try:
+        "".join(e[k] for k in _KEYS).encode()  # (a lone surrogate: an id of it couldn't be made)
         datetime.date.fromisoformat(e["on"])
     except ValueError:
         return False
     return True
 
 
-def _read() -> list[dict[str, str]]:
+def _read(strict: bool = False) -> list[dict[str, str]]:
+    """The entries kept. A file that can't be opened just now (another program has it: Windows) counts as none, except
+    with `strict`, which raises OSError: a write over it would lose every other entry."""
     try:
         got = json.loads((config.home() / FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError as e:
+        if strict and not isinstance(e, FileNotFoundError):
+            raise
+        return []
+    except (ValueError, RecursionError):
         return []
     return [{k: e[k] for k in _KEYS} for e in got if _valid(e)] if isinstance(got, list) else []
 
@@ -111,11 +122,11 @@ def add(place: str, employer: str, label: str, sha: str) -> None:
     if not _valid(entry):
         return
     with _LOCK:
-        _write([e for e in _read() if entry_id(e) != entry_id(entry)] + [entry])
+        _write([e for e in _read(strict=True) if entry_id(e) != entry_id(entry)] + [entry])
 
 
-def find(place: str, sha: str) -> dict[str, str] | None:
-    return next((e for e in _read() if e["place"] == place and e["sha"] == sha), None)
+def find(place: str, sha: str, strict: bool = False) -> dict[str, str] | None:
+    return next((e for e in _read(strict) if e["place"] == place and e["sha"] == sha), None)
 
 
 def changed_since(place: str, label: str) -> str:
@@ -130,7 +141,7 @@ def listed() -> list[dict[str, str]]:
 
 def forget(which: str) -> bool:
     with _LOCK:
-        entries = _read()
+        entries = _read(strict=True)
         left = [e for e in entries if entry_id(e) != which]
         if len(left) == len(entries):
             return False

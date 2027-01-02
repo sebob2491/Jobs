@@ -3633,6 +3633,11 @@ class Desk:
         each hold only the rows answered): a save holding none of the account form's security answers keeps those an
         earlier save gave, where a card, which sends every question it shows, sets them anew."""
         answers, problem = self._told_apart(run, answers)
+        # (a box the desk ticked from memory, answered on a card since, is the person's: never unticked after)
+        answered = {question_key(str(a.get("label") or "")) for a in answers if a.get("value") not in (None, "")}
+        for q in run.questions:
+            if question_key(q.get("label") or "") in answered:
+                run.from_terms.pop(str(q.get("id")), None)
         # (an answer sent as "use it" for a suggested one: its value is the offer's, taken here, never the page's; one
         # with no offer refuses the whole answer before anything is filled)
         # (and only while the job is at the questions stop the offer was made for, the question on its card: a stale
