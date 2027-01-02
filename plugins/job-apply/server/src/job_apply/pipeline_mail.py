@@ -107,6 +107,7 @@ class MailAsk:
 PASSED_SAYS = {"unread": "no code could be read in it", "spent": "its code was already used or turned down",
                "other": "its subject names another employer",
                "later": "it came after another application's own email step, so it may be that one's",
+               "account": "its words are about another kind of account (a customer's or a bank's sign-in, say)",
                "unsigned": "it was in Spam, and couldn't be shown to really be from that sender"}
 # Services that send mail for anyone: never one employer's own, beside pipeline._PUBLIC_MAIL
 _BULK_MAIL = {"sendgrid.net", "amazonses.com", "mailgun.org", "mandrillapp.com", "sparkpostmail.com", "mailchimp.com",
@@ -251,6 +252,21 @@ class MailMixin:
                     pass
             run.employer_mail = frozenset(found)
         return {d for d in allowed | run.employer_mail if d}
+
+    def _own_mail(self, run: Run, senders: set[str]) -> frozenset[str]:
+        """Which of a job's senders are the employer's own or one the person gave, not the job system's: the system's
+        mail wins over theirs, and theirs about another kind of account isn't used (mailbox.search's `own`)."""
+        job = self.srv.tracker().get(run.job_id, with_description=False) or {}
+        system: set[str] = set()
+        for u in (run.url, job.get("url"), job.get("apply_url")):
+            if not u:
+                continue
+            system |= mailbox.ATS_MAIL_DOMAINS.get(detect_ats(u), set())
+            if tenant := re.fullmatch(r"([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com", host_of(u)):
+                system.add(f"workday.{tenant.group(1)}.com")
+            if shared_system(u) is not None:
+                system.add(mailbox.site_domain(urlparse(u).hostname or ""))
+        return frozenset(d for d in senders if not _under(d, system))
 
     def mail_from_shown(self, run: Run) -> tuple[list[str], str]:
         """For the card of a job waiting for an emailed code the desk looks for: the domains it looks for mail from, and
@@ -435,8 +451,10 @@ class MailMixin:
         # re-checks of jobs at once)
         # (a reset's email from when the desk asked for it: an older one is an earlier reset's, or the clocks apart)
         asked = run.reset_at if want == "reset" and run.reset_at else run.paused_at
-        more: dict[str, Any] = {}
+        more: dict[str, Any] = {"passed": run.mail_passed}
         if want == "code":
+            if own_mail := self._own_mail(run, senders):
+                more["own"] = own_mail
             if floor > asked - look_back:
                 asked, look_back = floor, 0
             if following:
@@ -468,14 +486,14 @@ class MailMixin:
                     before = bound if before is None else min(before, bound)
             if login is not None:
                 found = await asyncio.to_thread(mailbox.search, *login, asked, senders, want, own_link, before,
-                                                look_back, others=others_mail, passed=run.mail_passed, **more)
+                                                look_back, others=others_mail, **more)
             elif handed is None:  # asked of Claude: read at a look after Claude hands its Gmail's messages back
                 self._ask_claude(run, want, senders, asked - look_back, before)
                 return
             else:  # the messages Claude read in Gmail for it, by the inbox's own checks (off the event loop, as those)
                 mails, handed.mails = handed.mails or [], None
                 found = await asyncio.to_thread(mailbox.pick, mails, asked, senders, want, own_link, before, look_back,
-                                                others=others_mail, passed=run.mail_passed, **more)
+                                                others=others_mail, **more)
                 # (the window, closed by that step, looked at whole by a search that ended there, a minute after it
                 # ended: nothing more can come in it, so asking again would only be Claude's turns for nothing)
                 if (found is None and bound is not None and handed.given_before is not None and handed.given_at

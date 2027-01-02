@@ -12,7 +12,7 @@ from test_inbox_turn import ORACLE, _message, _own_senders, _waits, desk  # noqa
 from conftest import browser_available, open_desk, person_browser
 from test_pipeline import run
 
-from job_apply import pipeline
+from job_apply import mailbox, pipeline
 from job_apply.desk import Desk
 
 EMPLOYER = "Example Fab"
@@ -129,3 +129,72 @@ def test_the_card_keeps_what_is_typed_and_takes_it(desk, job_apply_home):
 
     run(go())
     assert "examplefab.com" in a._mail_senders(r)
+
+
+# ------------------------------------------- the employer's own domain, which may mail its customers codes too
+BANK = "Your code is 771204. Use it to sign in to your account."
+SYSTEM = "Your verification code is 482913"
+
+
+def _two(desk, job_apply_home, theirs, system=SYSTEM):
+    """A job at an Oracle employer with its own domain listed: Oracle's own mail, then a newer one from that domain."""
+    _own_senders(job_apply_home, Example_Fab="examplefab.com")
+    r = desk.job(ORACLE, EMPLOYER)
+    _waits(desk.applier, r)
+    if system:
+        desk.mail.append(_message("oracle.com", system, at=r.paused_at + 1,
+                                  subject="Example Fab Confirm Your Identity"))
+    desk.mail.append(_message("examplefab.com", theirs, at=r.paused_at + 9, subject="Your code"))
+    return r
+
+
+@pytest.mark.parametrize("theirs", [BANK, "Your verification code for your application is 771204"])
+def test_the_job_systems_mail_wins_over_a_newer_one_from_the_employers_own_domain(desk, job_apply_home, theirs):
+    r = _two(desk, job_apply_home, theirs)
+    run(desk.applier._check_mail(r))
+    assert desk.used == [(EMPLOYER, "482913")]
+
+
+def test_a_turned_down_system_code_gives_way_to_the_employers_own(desk, job_apply_home, monkeypatch):
+    r = _two(desk, job_apply_home, "Your verification code for your application is 771204")
+    monkeypatch.setattr(pipeline, "_CODES_REFUSED", {pipeline._code_mark("482913")})
+    monkeypatch.setattr(pipeline, "_code_spent", lambda job_id, sender, value, at: value == "482913")
+    run(desk.applier._check_mail(r))
+    assert desk.used == [(EMPLOYER, "771204")]
+
+
+@pytest.mark.parametrize("words", [BANK, "Guest rewards: your one-time code is 771204",
+                                   "Your billing verification code is 771204",
+                                   "Use code 771204 to log in to your Example Fab Online account"])
+def test_another_kind_of_accounts_code_is_passed_over_and_said(desk, job_apply_home, words):
+    a, r = desk.applier, _two(desk, job_apply_home, words, system="")
+    run(a._check_mail(r))
+    assert desk.used == []
+    why = a.mail_from_shown(r)[1]
+    assert "another kind of account" in why and "771204" not in why and "Your code" not in why
+
+
+@pytest.mark.parametrize("subject, words", [
+    ("Example Fab Confirm Your Identity", "Your code is 771204"),
+    ("Confirm Your Identity", "Your code is 771204. Sign in to your account to finish your job application."),
+    ("Your code", "Sign in to your candidate account. Your verification code is 771204"),
+])
+def test_a_jobs_own_code_from_that_domain_still_goes_in(desk, job_apply_home, subject, words):
+    r = _two(desk, job_apply_home, words, system="")
+    desk.mail[0].subject = subject
+    run(desk.applier._check_mail(r))
+    assert desk.used == [(EMPLOYER, "771204")]
+
+
+@pytest.mark.parametrize("found_in_spam", [True, False])
+def test_the_inbox_looks_in_spam_for_the_systems_before_taking_the_employers(monkeypatch, found_in_spam):
+    theirs = mailbox.Found("code", "771204", "examplefab.com", 1000.0)
+    ours = mailbox.Found("code", "482913", "oracle.com", 900.0)
+    monkeypatch.setattr(mailbox, "connect", lambda *a: (None, "imap.example.com"))
+    monkeypatch.setattr(mailbox, "logout", lambda box: None)
+    monkeypatch.setattr(mailbox, "junk_folder", lambda box: "Spam")
+    monkeypatch.setattr(mailbox, "_scan", lambda box, folder, *a, **k:
+                        theirs if folder == "INBOX" else (ours if found_in_spam else None))
+    got = mailbox.search("someone@example.com", "pw", 0, {"oracle.com", "examplefab.com"}, "code",
+                         own={"examplefab.com"})
+    assert got.value == ("482913" if found_in_spam else "771204")
