@@ -193,6 +193,10 @@ button.primary:hover, .btn.primary:hover, a.button.primary:hover { background: v
 .btn.danger { color: var(--bad); border-color: var(--bad); }
 a.button:not([href]) { opacity: .5; cursor: default; }
 /* a button that reads as a link, in a line of words or beside a card's buttons */
+.skillblock { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0 0 10px; min-width: 0; }
+.skillblock legend { font-weight: 600; padding: 0 4px; }
+.skillblock details { margin: 8px 0 0; }
+.skillblock summary { cursor: pointer; }
 button.link { display: inline; height: auto; padding: 0; border: 0; border-radius: 4px; background: none;
   box-shadow: none; color: var(--link); font-size: inherit; white-space: normal; text-align: left; }
 button.link:hover { background: none; text-decoration: underline; }
@@ -704,12 +708,12 @@ details summary:hover { text-decoration: underline; }
 .looks-more { margin: 0 0 10px; }
 .looks-more summary { cursor: pointer; }
 /* a card's "What went in": what the desk put into the application, to check at a glance */
-details.went { padding: 2px 0 8px; border-top: 0; }
+details.went, details.stoppage { padding: 2px 0 8px; border-top: 0; }
 .went-body h4 { font-size: 12px; margin: 10px 0 4px; color: var(--text); }
 .went-body dl { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 3px 10px; margin: 0; }
 .went-body dt { overflow-wrap: anywhere; }
 .went-body dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
-.went-body ul { margin: 0; padding-left: 16px; overflow-wrap: anywhere; }
+.went-body ul, .went-body ol { margin: 0; padding-left: 16px; overflow-wrap: anywhere; }
 .went-body li { margin: 2px 0; }
 details.handoff { padding: 2px 0 8px; border-top: 0; }
 .handoff-body h4 { font-size: 12px; margin: 10px 0 4px; color: var(--text); }
@@ -2311,7 +2315,9 @@ function patch(container, entries) {
     let el = existing.get(key);
     let refocus = "";  // (a control focused in an entry drawn again: the same control in the new one gets the focus)
     let refocusElse = "";  // (or, with none such, this one)
+    let was = null;
     if (el && el.dataset.html !== html) {
+      was = skillKept(el);
       const f = document.activeElement;
       const name = f && f !== el && el.contains(f) ? f.getAttributeNames().find((n) => n.startsWith("data-")) : "";
       if (name) refocus = `[${name}="${CSS.escape(f.getAttribute(name))}"]`;
@@ -2332,6 +2338,7 @@ function patch(container, entries) {
       el = t.content.firstElementChild;
       el.dataset.key = key;
       el.dataset.html = html;
+      skillPutBack(el, was);
     }
     existing.delete(key);
     const ref = prev ? prev.nextSibling : container.firstChild;
@@ -2341,6 +2348,8 @@ function patch(container, entries) {
       container.insertBefore(el, ref);
       if (held && document.activeElement !== held) held.focus({preventScroll: true});
     }
+    for (const box of el.querySelectorAll("[data-mail-domain]"))  // (typed, then the card drawn again: kept)
+      if (!box.value && mailTyped.has(box.dataset.mailDomain)) box.value = mailTyped.get(box.dataset.mailDomain);
     if (refocus) {
       const again = el.querySelector(refocus) || (refocusElse ? el.querySelector(refocusElse) : null);
       // (a control inside a <details> had the focus with it open, as a menu's choice: open again, or it can't take it)
@@ -3453,6 +3462,33 @@ document.addEventListener("change", (e) => {
 
 // Enter in a card's one-line box would submit its form, which reloads the page: its own button sends the answers
 document.addEventListener("submit", (e) => { if (e.target.matches?.("form[data-answer]")) e.preventDefault(); });
+// "It came from ..." on a card waiting for an emailed code; what's typed is kept over the card's redraws
+const mailTyped = new Map();
+document.addEventListener("input", (e) => {
+  const box = e.target.closest?.("[data-mail-domain]");
+  if (box) mailTyped.set(box.dataset.mailDomain, box.value);
+});
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest?.("form[data-mail-form]");
+  if (!form) return;
+  e.preventDefault();
+  const job = form.dataset.mailForm, domain = form.querySelector("input").value;
+  try {
+    const out = await api(`/api/job/${job}/mail_from`, {domain});
+    mailTyped.delete(job);
+    form.reset();
+    toast(out.note);
+  } catch (err) { toast(err.message || "That wasn't kept."); }
+});
+
+document.addEventListener("click", async (e) => {
+  const button = e.target.closest?.("[data-mail-forget]");
+  if (!button) return;
+  try {
+    const out = await api(`/api/job/${button.dataset.job}/mail_forget`, {domain: button.dataset.mailForget});
+    toast(out.note);
+  } catch (err) { toast(err.message || "That wasn't removed."); }
+});
 
 // Suggested answers (similar.py): a question the desk found to mean the same as one the person answered before has
 // `similar` in its run. The earlier question and the person's answer come only from /api/similar, asked once per
@@ -4007,6 +4043,61 @@ function wentPanel(r) {
   return `<details class="went" data-went="${Number(r.job_id)}"${ready ? " data-went-ready" : ""}><summary>What went in${said ? ` (${said})` : ""}</summary></details>`;
 }
 
+// "The page it stopped on" (a stopped job's card): its headings, errors and boxes, as the desk read them, fetched from
+// /api/page only when the fold is opened, never part of the polled state, drawn as text alone. It holds no answer
+const pageOpen = new Set();
+const pagePanel = (r) => r.status === "needs_you" && !r.left_at_restart
+  ? `<details class="stoppage" data-page="${Number(r.job_id)}" data-stop="${Number(r.paused_at) || 0}"><summary>The page it stopped on</summary></details>` : "";
+async function pageFill(panel) {
+  const job = panel.dataset.page;
+  let got, problem = "";
+  try { got = await api(`/api/page/${job}`); } catch (e) { problem = e.message || "Couldn't load it."; }
+  const body = document.createElement("div");
+  body.className = "went-body";
+  const add = (parent, tag, text) => {
+    const el = document.createElement(tag);
+    if (text !== undefined) el.textContent = String(text);
+    parent.appendChild(el);
+    return el;
+  };
+  const list = (title, lines) => {
+    if (!lines.length) return;
+    add(body, "h4", title);
+    const ul = add(body, "ul");
+    for (const line of lines) add(ul, "li", line);
+  };
+  if (problem || got.unread) add(body, "p", problem || got.unread);
+  else {
+    if (got.note) add(body, "p", got.note);
+    list("Headings", got.headings);
+    list("Errors the site shows", got.errors);
+    if (got.loading) add(body, "p", "The page was still loading when the desk read it: some of it may be missing.");
+    add(body, "h4", "Boxes");
+    if (!got.boxes.length) add(body, "p", "The desk read no boxes on it.");
+    const ol = add(body, "ol");
+    for (const b of got.boxes) {
+      const li = add(ol, "li");
+      add(li, "b", b.question);
+      const about = [b.kind, b.required ? "required" : "optional", b.state,
+        ...(b.choices ? [b.choices.length ? `choices: ${b.choices.join("; ")}` : "choices not read"] : []),
+        ...(b.mine ? [b.mine] : []), ...(b.asked ? ["asked on this card"] : [])];
+      add(li, "div", about.join(" \u00b7 "));
+    }
+  }
+  panel.querySelector(".went-body")?.remove();
+  panel.appendChild(body);
+}
+document.addEventListener("toggle", (e) => {
+  const panel = e.target;
+  if (!(panel instanceof HTMLDetailsElement) || !panel.dataset.page) return;
+  if (panel.open) { pageOpen.add(panel.dataset.page); pageFill(panel); }
+  else pageOpen.delete(panel.dataset.page);
+}, true);
+function pageSync() {
+  for (const panel of document.querySelectorAll("details[data-page]"))
+    if (pageOpen.has(panel.dataset.page) && !panel.open) panel.open = true;
+}
+
 // "Your details to copy" (a stopped job's card, under the line that offers the posting in the person's own browser):
 // fetched from /api/handoff only when the panel is opened, never part of the polled state, and drawn as text alone
 function handoffPanel(r) {
@@ -4394,7 +4485,7 @@ function turnsSaid(list) {
 // in the state), and Change, which asks it as ever. Set on the cards as they are, never written in their HTML, so what
 // is being typed stays: a box the person is in, or has typed in, is never folded away
 const beforeChange = new Map();  // (a question whose Change was pressed: its job, stop and place, and its answer)
-const firstBox = (card) => card && [...card.querySelectorAll("[data-body] [data-q]")].find((el) => !el.closest("[data-asked][hidden]"));
+const firstBox = (card) => card && [...card.querySelectorAll("[data-body] [data-q]")].find((el) => !el.closest("[data-asked][hidden], [data-skill-rows-list]:not([open])"));
 function beforeSync(runs = allRuns()) {
   const stops = new Set();
   for (const form of document.querySelectorAll("form[data-answer]")) {
@@ -4461,6 +4552,84 @@ document.addEventListener("toggle", (e) => {
 const ROW_ICON = {questions: ["i-ask", "indigo"], sign_in: ["i-key", "amber"], email_code: ["i-mail", "amber"],
   bot_check: ["i-shield", "gray"], tailor: ["i-file", "gray"], cover_letter: ["i-pen", "indigo"],
   maybe_duplicate: ["i-alert", "amber"], posting_changed: ["i-alert", "amber"]};
+// (whose mail the desk looks for while a job waits for an emailed code, and where the person says theirs came from)
+const mailSenders = (r) => r.status === "needs_you" && (r.mail_from || []).length
+  ? `<div data-mail-senders><p class="small">The desk looks for mail from ${esc(r.mail_from.join(", "))}. A code from any other address isn't read.</p>${(r.mail_named || []).map((d) => `<p class="small">You added ${esc(d)}. <button class="btn sm" type="button" data-mail-forget="${esc(d)}" data-job="${r.job_id}">Remove</button></p>`).join("")}${r.mail_passed ? `<p class="small">${esc(r.mail_passed)}</p>` : ""}<form data-mail-form="${r.job_id}"><label class="small">It came from <input data-mail-domain="${r.job_id}" placeholder="example.com" autocomplete="off" spellcheck="false" maxlength="100"></label> <button class="btn sm" type="submit">Look again</button></form></div>` : "";
+// Many skill rows are one block (skill_block, in the run): what it says, a choice for all still unanswered, the rows
+// that look like jobs or school said apart, and every row folded under it, each answerable on its own. The block's
+// buttons only set the rows' lists: nothing goes to the site until the person sends the card
+const SKILL_OUT = "Not one of my skills: take it out";
+function askedHtml(r, qs, asked) {
+  const b = r.skill_block;
+  if (!b) return asked.join("");
+  const inside = new Set([...b.rows, ...b.history]);
+  const first = Math.min(...inside);
+  const act = (kind, value, rows, words) =>
+    `<button type="button" class="btn" data-skill-set="${esc(value)}" data-skill-kind="${kind}" data-skill-rows="${rows.join()}">${esc(words)}</button>`;
+  const fold = (rows, words, kind) => `<details data-skill-rows-list data-skill-fold="${kind}"><summary>${esc(words)}</summary>${rows.map((i) => asked[i]).join("")}</details>`;
+  const named = (rows) => rows.map((i) => `“${esc(qs[i].skill_row)}”`).join(", ");
+  // (the rows a take-out button marks, said before it's pressed: a long list under a fold)
+  const which = (rows, kind) => !rows.length ? "" : rows.length > 8
+    ? `<details data-skill-fold="${kind}"><summary>Which ${rows.length} it takes out</summary><p class="small">${named(rows)}</p></details>`
+    : `<p class="small">It takes out ${named(rows)}.</p>`;
+  const block = `<fieldset class="skillblock" data-skillblock><legend>${esc(b.said)}</legend>
+    ${b.levels.length ? `<p class="small">${esc(b.levels_said)}:</p><p>${b.levels.map((l) => act("level", l, b.rows, l)).join(" ")}</p>` : ""}
+    ${b.unlisted.length ? `<p>${act("out", SKILL_OUT, b.unlisted, `${b.unlisted_said} (${b.unlisted.length})`)}</p>${which(b.unlisted, "unlisted")}` : ""}
+    ${b.history.length ? `<p>${esc(b.history_said)}: ${named(b.history)}</p>
+      ${b.history_out.length ? `<p>${act("out", SKILL_OUT, b.history_out, b.history_out_said)}</p>` : ""}
+      ${fold(b.history, `Those rows, one by one (${b.history.length})`, "history")}` : ""}
+    ${b.unlisted.length + b.history_out.length >= 10 ? `<p class="small">Taking out many rows takes a few minutes.</p>` : ""}
+    <p class="small" role="status" data-skill-did></p>
+    ${b.rows.length ? fold(b.rows, `${b.history.length ? "The other" : "All"} ${b.rows.length}, one by one`, "rows") : ""}
+  </fieldset>`;
+  return asked.map((html, i) => i === first ? block : inside.has(i) ? "" : html).join("");
+}
+document.addEventListener("click", (e) => {
+  const press = e.target.closest?.("[data-skill-set]");
+  if (!press) return;
+  const block = press.closest("[data-skillblock]"), value = press.dataset.skillSet;
+  let n = 0;
+  const out = [];
+  for (const i of press.dataset.skillRows.split(",")) {
+    const ask = block.querySelector(`[data-asked="${i}"]`), box = ask && !ask.hidden && ask.querySelector("select[data-q]");
+    // (never over a choice made row by row; a level never over a row marked to be taken out)
+    if (!box || box.value && !box.dataset.bulk || press.dataset.skillKind === "level" && box.value === SKILL_OUT) continue;
+    if (![...box.options].some((o) => o.value === value)) continue;
+    box.value = value;
+    box.dataset.bulk = "1";
+    box.dispatchEvent(new Event("input", {bubbles: true}));
+    n += 1;
+    const name = press.dataset.skillKind === "out" && ask.dataset.skillName;
+    if (name) out.push(`“${name}”`);
+  }
+  block.querySelector("[data-skill-did]").textContent =
+    `${n} row${n === 1 ? "" : "s"} set to “${value}”${out.length ? `: ${out.join(", ")}` : ""}. Nothing goes to the site until you press Save and carry on.`;
+});
+document.addEventListener("change", (e) => { if (e.isTrusted && e.target.dataset?.bulk) delete e.target.dataset.bulk; });
+// A card with a block drawn anew (a skill added in Settings changes what its buttons take out) keeps what was chosen in
+// the block, its open folds and its line: each box found by its question (data-q), never by its place
+function skillKept(el) {
+  const block = el.querySelector("[data-skillblock]");
+  if (!block) return null;
+  return {values: [...block.querySelectorAll("[data-q]")].map((b) => [b.dataset.q, b.value, b.dataset.bulk]),
+    open: [...block.querySelectorAll("details[open][data-skill-fold]")].map((d) => d.dataset.skillFold),
+    did: block.querySelector("[data-skill-did]").textContent};
+}
+function skillPutBack(el, was) {
+  const block = was && el.querySelector("[data-skillblock]");
+  if (!block) return;
+  const boxes = [...block.querySelectorAll("[data-q]")];
+  for (const [q, value, bulk] of was.values) {
+    const at = boxes.findIndex((b) => b?.dataset.q === q);
+    if (at < 0) continue;
+    boxes[at].value = value;
+    if (bulk) boxes[at].dataset.bulk = bulk;
+    boxes[at] = null;  // (two rows of one name: each its own, in order)
+  }
+  for (const d of block.querySelectorAll("details[data-skill-fold]")) d.open = was.open.includes(d.dataset.skillFold);
+  block.querySelector("[data-skill-did]").textContent = was.did;
+}
+
 function taskCard(r, list) {
   const [said, cls] = runPill(r);
   // (its emailed code or link, asked of Claude in the chat: read through the Gmail connector, typed in by the desk)
@@ -4471,7 +4640,7 @@ function taskCard(r, list) {
     ? `<p class="small" data-mail-wait="${esc(r.mail_wait)}">${esc(r.mail_said)}</p>` : "";
   const qs = r.status === "needs_you" ? r.questions || [] : [];
   const repeated = new Set(qs.map((q) => q.label).filter((l, i, all) => all.indexOf(l) !== i));
-  const form = qs.length ? `<form data-answer="${r.job_id}"><details class="before" data-before="${r.job_id}" hidden><summary></summary><ul></ul></details>${qs.map((q, i) => `<div class="asked" data-asked="${i}">${question(r.job_id, q, i, repeated.has(q.label), r.need === "questions" ? r.company : "")}</div>`).join("")}</form>` : "";
+  const form = qs.length ? `<form data-answer="${r.job_id}"><details class="before" data-before="${r.job_id}" hidden><summary></summary><ul></ul></details>${askedHtml(r, qs, qs.map((q, i) => `<div class="asked" data-asked="${i}"${q.skill_row ? ` data-skill-name="${esc(q.skill_row)}"` : ""}>${question(r.job_id, q, i, repeated.has(q.label), r.need === "questions" ? r.company : "")}</div>`))}</form>` : "";
   let before = form;
   // (the first cover letter written, for the person's say: its text, drawn as text, above its buttons)
   if (r.status === "needs_you" && !r.left_at_restart && !form && r.need === "cover_letter")
@@ -4529,7 +4698,7 @@ function taskCard(r, list) {
   const wayOut = (checked || turnedAway) && webUrl(r.posting)
     ? `<p class="small" data-own-browser>${ownLine}</p>${handoffPanel(r)}` : "";
   const first = firstOne ? `<p class="first-one" data-first-one="${id}">${FIRST_SAYS}</p>` : "";
-  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${first}${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}${mailOffer(r)}</div>`;
+  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${first}${wayOut}${mailWait}${mailSenders(r)}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${pagePanel(r)}${before}${actions}${mailOffer(r)}</div>`;
   const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.row_text || q.after ? `${q.label} ${q.row_text || q.after}` : q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}` + (firstOne ? ":first" : "");
   return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}"${r.watching ? ` data-watching="1"` : ""} data-task="${id}" role="group">${row}${body}</div>`};
 }
@@ -4682,6 +4851,7 @@ function renderSide() {
   const arrived = passStep(counted, going);
   renderPass(counted, done);
   wentFill(runs);
+  pageSync();
   applyOpen();
   foldNeeds();
   moreApply();
@@ -4718,7 +4888,7 @@ function workCard(r) {
     <div class="head"><b>${esc(r.title)}</b>${pickedSaid(r)}<span>${esc(r.company)}</span>${since}</div>
     <div class="steps" aria-hidden="true">${STEPS.map((_, i) => `<i class="${i < at ? "done" : i === at ? "now" : ""}"></i>`).join("")}</div>
     <div class="steplabels">${STEPS.map((s, i) => `<span${i === at ? ` class="on" aria-current="step"` : ""}>${s}</span>`).join("")}</div>
-    ${reading(r) ? `<p class="small" data-reading>${esc(r.mail_said)}</p>` : ""}
+    ${reading(r) ? `<p class="small" data-reading>${esc(r.mail_said)}</p>${mailSenders(r)}` : ""}
     <ul class="log">${logLines(r, 4)}</ul>${learnedLine(r)}${offerLines(r)}${changedLine(r)}${jobButtons(r, reading(r) ? ["show"] : [])}</div>`};
 }
 let queueOpen = false;  // (the jobs waiting their turn: open or closed, as the person left it)
@@ -5085,6 +5255,7 @@ function rememberedRow(a, i) {
   const shown = !a.private || rememberedShown.has(a.id);
   const words = a.private ? rememberedShown.get(a.id) || "" : answerWords(a.answer);
   const at = (a.at ? `<p class="s">Only at ${esc(a.at)}</p>` : "")
+    + (a.picked !== undefined ? `<p class="s">${a.picked ? `Picked at ${esc(a.picked)}` : "Picked at an employer not recorded"}</p>` : "")
     + (a.matched ? `<p class="s">Matched to: \u201c${esc(a.matched)}\u201d</p>` : "");
   let value, acts;
   if (rememberedEdit && rememberedEdit.id === a.id) {

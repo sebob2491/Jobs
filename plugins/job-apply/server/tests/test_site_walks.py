@@ -135,7 +135,8 @@ class FakeAts:
         await srv.browser.page()
         await srv.browser._ctx.route(origin + "/**", handler)
 
-    def search(self, address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None):
+    def search(self, address, password, since, senders, want, allowed_link, before=None, look_back=120,
+               others=None, **more):
         """mailbox.search over the fake inbox, as the real one reads the person's: the newest mail of the kind wanted
         (a link only where allowed_link takes it), from an allowed sender, come in the window asked about, and not
         another employer's (`others`, by its sender's domain and subject)."""

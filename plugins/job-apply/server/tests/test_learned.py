@@ -1325,3 +1325,18 @@ def test_an_employers_name_that_isnt_one_is_left_out_and_a_long_one_cut(job_appl
     rows[0]["employer"] = ["not", "a", "name"]
     path.write_text(json.dumps(rows), encoding="utf-8")
     assert "employer" not in learned.all()[0]
+
+
+def test_a_learned_way_on_is_pressed_on_a_page_that_offers_a_tax_credit_assessment_too(srv, job_apply_home, quick,
+                                                                                        tmp_path):
+    url = site(tmp_path / "acme", extra="<button type='button'>Take Tax Credit Assessment</button>")
+    seed(srv, url)
+    a = Applier(srv)
+
+    async def body(a):
+        r = a.enqueue(job_at(srv, url)["id"])
+        await settle(r, False)
+        return r
+
+    r = over(a, body)
+    assert r.status == "ready" and any("as you did here" in line for line in r.log), (r.code, r.log[-5:])
