@@ -245,15 +245,22 @@ def _note_status(tab: Page, response: Any) -> None:
     """The HTTP status the tab's own page last came with (its main frame's document, not a picture's or a frame's):
     kept on the tab for doc_status. And when a call to the page's own site came back 429 (too many requests: Workday's,
     Oracle's and SuccessFactors' pages ask their servers from inside the page): kept for limited_at. Never a 403 there
-    (often only "not signed in"), nor another site's."""
+    (often only "not signed in"), nor another site's. Each is kept with when it came (status_at, answered_at,
+    loaded_since): an answer from before a pass is not one of that pass's."""
     for entry in _sent(tab):
         if entry[1] is response.request or entry[1] == response.request:
             entry[2] = "refused" if 400 <= response.status < 500 else "took"
     with contextlib.suppress(Exception):
         if response.request.is_navigation_request() and response.frame == tab.main_frame:
             tab._ja_status = response.status  # type: ignore[attr-defined]
+            tab._ja_status_at = time.monotonic()  # type: ignore[attr-defined]
+            docs = [*getattr(tab, "_ja_docs", ()), (time.monotonic(), response.url, response.status)]
+            tab._ja_docs = docs[-_SENT_KEPT:]  # type: ignore[attr-defined]
         elif response.status == 429 and _same_site(response.url, tab.url):
             tab._ja_limited = time.monotonic()  # type: ignore[attr-defined]
+        elif (response.status < 400 and response.request.resource_type in ("xhr", "fetch")
+                and _same_site(response.url, tab.url)):
+            tab._ja_answered = time.monotonic()  # type: ignore[attr-defined]
 
 
 # What the page's site was sent lately, a tab's newest ones kept (_note_sent)
@@ -379,6 +386,25 @@ def limited_at(tab: Any) -> float:
     """When (time.monotonic()) a call the tab's page made to its own site last came back 429; 0 when none has."""
     at = getattr(tab, "_ja_limited", 0.0) if tab is not None else 0.0
     return at if isinstance(at, float) else 0.0
+
+
+def status_at(tab: Any) -> float:
+    """When (time.monotonic()) the document doc_status speaks of came; 0 where it isn't known."""
+    at = getattr(tab, "_ja_status_at", 0.0) if tab is not None else 0.0
+    return at if isinstance(at, float) else 0.0
+
+
+def answered_at(tab: Any) -> float:
+    """When (time.monotonic()) a call the tab's page made to its own site was last answered well; 0 when none has."""
+    at = getattr(tab, "_ja_answered", 0.0) if tab is not None else 0.0
+    return at if isinstance(at, float) else 0.0
+
+
+def loaded_since(tab: Any, at: float) -> list[str]:
+    """The addresses the tab's own document came from since `at` (time.monotonic()), a redirect's on the way too,
+    each answered without an error."""
+    docs = getattr(tab, "_ja_docs", None) if tab is not None else None
+    return [url for came, url, status in docs if came >= at and status < 400] if isinstance(docs, list) else []
 
 
 def doc_status(tab: Any) -> int:

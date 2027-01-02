@@ -3952,7 +3952,10 @@ class Desk:
             and not (run.pressed_before or run.looks_sent or run.seen_sent)
 
     def _carry(self, run: Any) -> bool:
-        """Send a waiting job on by itself, once a stop: False where it was marked finished or skipped meanwhile."""
+        """Send a waiting job on by itself, once a stop: False where it was marked finished or skipped meanwhile, and
+        for a begun one while its server is left alone (its card stays; a queued one would lose it)."""
+        if run.started and self.applier.server_wait(run):
+            return False
         run.rechecked = run.paused_at
         said = ("you have a resume now, so it carries on by itself" if run.wants_resume else
                 "every question on its card is answered now, so it carries on by itself")

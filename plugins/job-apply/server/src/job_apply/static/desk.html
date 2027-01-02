@@ -2257,6 +2257,7 @@ const STOP_WORDS = {questions: ["question card", "question cards"], sign_in: ["s
   cover_letter: ["first cover letter to check", "first cover letters to check"],
   maybe_duplicate: ["job that may be one already begun", "jobs that may be ones already begun"],
   posting_changed: ["posting that has changed", "postings that have changed"],
+  server_limit: ["site that had too many requests", "sites that had too many requests"],
   other: ["other stop", "other stops"]};
 const stopWords = (kind, n) => (STOP_WORDS[kind] || [String(kind).replace(/_/g, " "), String(kind).replace(/_/g, " ")])[n === 1 ? 0 : 1];
 const ENDED_WORDS = {ready: "at its review page", submitted: "sent by the desk", failed: "failed", skipped: "skipped",
@@ -2433,6 +2434,7 @@ const NEED_PILL = {
   questions: "Questions", sign_in: "Sign in", email_code: "Emailed code", stuck: "Stuck", submit_failed: "Stuck",
   your_submit: "Your Submit", check_submit: "Check if it went in", tailor: "Waiting for a resume", restarted: "Restarted",
   maybe_duplicate: "Already begun?", cover_letter: "Cover letter to check", posting_changed: "Posting changed",
+  server_limit: "Too many requests",
 };
 const needPill = (r) => stopMark(r) ? [stopMark(r), "warn"]
   : r.went_on ? ["Waiting for you", "warn"]
@@ -3921,6 +3923,7 @@ const LEFT_WORDS = {
   far_unknown: () => "distance not known", pay: () => "pays under your least",
   resting: () => "the site turned the desk away", employer_week: () => "enough sent there this week",
   walled: () => "the site often checks for robots", new_employer: () => "employer just added",
+  server_limit: () => "the site has had too many requests",
 };
 // The one control that changes a reason, where there is one: Openings' own settings
 function leftControl(code, s) {
@@ -4046,7 +4049,7 @@ function cardActs(r, form) {
   if (r.need === "tailor") return {main: "usual_resume", next: "", more: tail("skip")};
   if (r.need === "cover_letter") return {main: "letter_ok", next: "letters_off", more: tail("skip")};
   if (r.need === "maybe_duplicate") return {main: "apply_anyway", next: "skip", more: tail()};
-  if (r.need === "posting_changed") return {main: "resume", next: "skip", more: tail("open_posting")};
+  if (r.need === "posting_changed" || r.need === "server_limit") return {main: "resume", next: "skip", more: tail("open_posting")};
   // (its tab came to say the application went in after what the person did there: their press marks it applied; its
   // words name Carry on for if it didn't, so Carry on is its next)
   if (r.looks_sent) return {main: "looks_sent", next: "resume", more: tail("show", "skip")};
@@ -4620,7 +4623,8 @@ document.addEventListener("toggle", (e) => {
 // draw) and never holds a running clock (tickClocks writes the wait into its data-since)
 const ROW_ICON = {questions: ["i-ask", "indigo"], sign_in: ["i-key", "amber"], email_code: ["i-mail", "amber"],
   bot_check: ["i-shield", "gray"], tailor: ["i-file", "gray"], cover_letter: ["i-pen", "indigo"],
-  maybe_duplicate: ["i-alert", "amber"], posting_changed: ["i-alert", "amber"]};
+  maybe_duplicate: ["i-alert", "amber"], posting_changed: ["i-alert", "amber"],
+  server_limit: ["i-alert", "amber"]};
 // (whose mail the desk looks for while a job waits for an emailed code, and where the person says theirs came from)
 const mailSenders = (r) => r.status === "needs_you" && (r.mail_from || []).length
   ? `<div data-mail-senders><p class="small">The desk looks for mail from ${esc(r.mail_from.join(", "))}. A code from any other address isn't read.</p>${(r.mail_named || []).map((d) => `<p class="small">You added ${esc(d)}. <button class="btn sm" type="button" data-mail-forget="${esc(d)}" data-job="${r.job_id}">Remove</button></p>`).join("")}${r.mail_passed ? `<p class="small">${esc(r.mail_passed)}</p>` : ""}<form data-mail-form="${r.job_id}"><label class="small">It came from <input data-mail-domain="${r.job_id}" placeholder="example.com" autocomplete="off" spellcheck="false" maxlength="100"></label> <button class="btn sm" type="submit">Look again</button></form></div>` : "";
@@ -4729,6 +4733,7 @@ function taskCard(r, list) {
   else if (r.no_resume) [icon, tint, act] = ["i-file", "red", plan.main];
   else if (r.need === "questions" || qs.some((q) => !q.before)) [icon, tint, open, focus] = ["i-ask", "indigo", "Answer", true];
   else if (r.need === "restarted" || r.left_at_restart) [icon, tint, act] = ["i-refresh", "gray", "resume"];
+  else if (r.need === "server_limit") [icon, tint, act] = [...ROW_ICON[r.need], "resume"];
   else if (["sign_in", "email_code", "bot_check"].includes(r.need)) [icon, tint, act] = [...ROW_ICON[r.need], "show"];
   else if (r.need === "tailor") [icon, tint, act] = [...ROW_ICON.tailor, "usual_resume"];
   else if (r.need === "cover_letter") [icon, tint, open] = [...ROW_ICON.cover_letter, "Read it"];
@@ -5161,12 +5166,14 @@ function nextStep() {
       button: many(n, "Show it", "Show the first"), act: "next-show", job: list[0].job};
   }
   const lined = runs.filter((r) => r.status === "queued"), working = runs.filter((r) => r.status === "running" || reading(r));
-  const held = heldAmong(lined).length, filling = lined.length - held + working.length;
+  const held = heldAmong(lined).length, limited = serverHeld(lined).length;
+  const filling = lined.length - held - limited + working.length;
   if (state.paused && lined.length) return {said: `The queue is paused with ${lined.length} waiting.`, button: "Carry on with the queue", act: "resume"};
   const yours = held ? `${held} of yours ${held === 1 ? "is" : "are"} held since the restart.` : "";
   const carry = yours ? {button: "Carry on with the queue", act: "resume"} : {};
   if (filling) return {said: `The desk is filling ${many(filling, "1 application", filling + " applications")}. ${yours || "Nothing needs you right now."}`, ...carry};
   if (yours) return {said: yours, ...carry};
+  if (limited) return {said: `${many(limited, "1 application is", limited + " applications are")} waiting: the site said it had too many requests. The queue says until when.`};
   if (sr.status === "running") return {said: "The desk is looking for jobs. Nothing needs you right now."};
   const listings = state.listings || [];
   if (!listings.length) return {said: sr.status === "failed" ? "The last search didn't finish." : sr.at ? "The last search found no openings." : "You haven't looked for jobs yet.",
@@ -5178,6 +5185,9 @@ function nextStep() {
 // Queued jobs that wait for the person's Carry on since a restart, while others go
 const heldAmong = (queued) => queued.filter((r) => (state.held_jobs || []).includes(r.job_id));
 const heldSaid = (n) => n ? `${n} held since the restart` : "";
+// Queued, but left alone because its server said "too many requests" (its row says until when): not being filled
+const serverHeld = (queued) => queued.filter((r) => !(state.held_jobs || []).includes(r.job_id)
+  && (r.reason || "").startsWith("Waiting: this server "));
 function renderNext() {
   // (the welcome's own Set up is the one button a first run shows: Next would say the same again)
   if (welcoming()) { $("next").hidden = true; return; }
@@ -6500,7 +6510,8 @@ function renderMenu() {
   const atOnce = `${(state.settings || {}).jobs_at_once || 1} at a time`;
   const [said, more] = state.paused ? ["Paused", waiting ? `${waiting} waiting` : "Nothing waiting"]
     : filling ? [`Working on ${jobsSaid(filling)}`, [waiting ? `${waiting} more waiting` : "", heldSaid(held), atOnce].filter(Boolean).join(" · ")]
-    : waiting ? [`${waiting} waiting`, heldSaid(held) || state.queue_note || "Starting soon"]
+    : waiting ? [`${waiting} waiting`, heldSaid(held) || (serverHeld(lined).length === waiting
+      ? "Their site said too many requests" : state.queue_note || "Starting soon")]
     : held ? [heldSaid(held), "Press Carry on with the queue."]
     // (only Clear the queue shows: jobs held before they begin, each waiting on its card for the person)
     : ["Waiting for you", `${jobsSaid(state.clearable || 0)} not started yet`];

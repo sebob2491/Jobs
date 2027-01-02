@@ -98,7 +98,8 @@ a shorter line elsewhere, or not having been read.
   employer in 7 days, counting the person's own. It sends one only with "Submit for me" on, after the person checked a
   first one it filled and pressed "Submit, and send the next ones for me", and only where the look before a send
   (Submitting) found nothing; otherwise it waits for the person's Submit. It takes only openings from employers on the
-  lists (never one only a list update added), whose posting it has read, never one on LinkedIn or Indeed, one the
+  lists (never one only a list update added), whose posting it has read, never one on LinkedIn or Indeed, one on a server that
+  answered "too many requests" and is still left alone (Quiet browser and one wall), one the
   person added or already has, one that may be the same job as another, or one marked Not interested. It picks only
   once a search has ended (openings are listed as they come), and nothing at an employer whose site refused that
   search. A posting that has changed since waits for the person's own Carry on, whatever restarts between, and one
@@ -169,8 +170,24 @@ a shorter line elsewhere, or not having been read.
   brought up isn't). The setting hides and disguises nothing, and the browser's launch is the same either way. While a
   job waits on a bot check, no other job of that employer starts (by the employer, never a job system's shared host;
   not for a filled form's CAPTCHA before Submit; its card says so; other employers go on; once that check is passed,
-  or that job skipped or removed, the held ones may start; the person's own Carry on for a held one still goes), the
-  checks'
+  or that job skipped or removed, the held ones may start; the person's own Carry on for a held one still goes). Where
+  a server answers "too many requests" (HTTP 429 or its words, not an account's or a form's "too many attempts" or
+  "too many applications"; Workday by its numbered server, any other system by
+  its exact host), no other queued job there starts for 30 minutes; then one goes in its turn, and meeting it again
+  makes that 2 hours, then 6 hours, then the rest wait for the person, each on a card with Carry on and Skip, and
+  autopilot takes nothing there (saying so in what it left out); that last step is forgotten 7 days after the answer. A
+  page
+  that loads normally ends it (only one that came during the pass: never what a tab already showed); it is kept over a
+  restart, and no job already begun is carried on by itself into it, with one exception: one the person got past its
+  sign-in, code, check or watched stop in its tab counts as theirs to carry on, and goes there. The person's own Apply,
+  Carry on or Try now still goes at once, and the limited job itself is never tried again by itself. Their Carry on for
+  it opens its page afresh only over the site's own refusal (HTTP 429), where the tab is for certain as the stop left
+  it (no page loaded there since, no form's box on it, nothing typed, changed, sent or opened from it) and nothing may have gone by the time the limit was met (an
+  email, an account, a press that may have sent the application; kept while that stop stands, but not over a restart
+  of the desk, which keeps only a send that may have gone). Where its tab is gone, an account alone doesn't stop the
+  job being opened again: none is made twice. Otherwise it loads
+  nothing over the tab: it goes on in it as it is, or a card says what to do. A page that loads after it while its own
+  calls are still refused counts as the limit met again. The checks'
   desktop and phone notices are gathered into one ("N checks are waiting for you") once nothing else is being filled
   or can start, or 10 minutes after the first began waiting, and a check's card offers "Open the posting" in the
   person's own browser. None of this passes or avoids a check. That card, and a card the site turned the desk away from
