@@ -1542,6 +1542,11 @@ _SITE_TERMS = re.compile(r"\bterms (?:and|&) conditions(?:\b(?! of\b)|(?=(?-i:[A
 NEAR_AT_WILL = 1500  # characters either side of such a statement that are read for it
 
 
+# (and a claim about the person in a sentence of its own: the desk says none for them)
+_CLAIMS_BESIDE = re.compile(r"(?<!\bif )(?<!\bonce )(?<!\bwhen )(?<!\bshould )\bI(?: am|'m| have (?:not|never)|"
+                            r" was (?:not|never))\b", re.I)
+
+
 def at_will_alone(text: str, own: Collection[str] = (), apart: Collection[str] = ()) -> bool:
     """Do these words hold a plain at-will statement (never.says_at_will), and nothing beside it that is the person's:
     no other terms of the job anywhere (never.OTHER_JOB_TERMS: pay cut or taken back, confidentiality, inventions), and
@@ -1558,7 +1563,7 @@ def at_will_alone(text: str, own: Collection[str] = (), apart: Collection[str] =
         near.update(range(bisect.bisect_left(starts, starts[i] - NEAR_AT_WILL),
                           bisect.bisect_right(starts, starts[i] + len(said[i]) + NEAR_AT_WILL)))
     return bool(here) and not any(
-        _never_for_them(rest, only=_BESIDE_AT_WILL | {"at-will"})
+        _CLAIMS_BESIDE.search(said[n]) or _never_for_them(rest, only=_BESIDE_AT_WILL | {"at-will"})
         or _binds_to_more(_SITE_TERMS.sub("terms of use ", rest))
         for n in near if not _asked(said[n]) and not _is_a_questions(said[n], own)
         and (rest := _NOT_AGREEING.sub(" ", without_at_will(said[n]))).strip())

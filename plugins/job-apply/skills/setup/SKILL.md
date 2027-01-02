@@ -156,7 +156,8 @@ The page's setup does not ask for site passwords: with **Make my accounts** on, 
      that its information is true and complete (a Taleo "Statement of Truth", say), or their consent
      to the background check that comes with applying, noting each in the job's log. Never
      a newsletter, job alerts or a talent community, texts or automated calls, a legal
-     waiver, or the terms of their employment (an at-will acknowledgement is asked of them).
+     waiver, or the terms of their employment (a plain statement that employment is at will is agreed to;
+     one with anything more beside it is asked of them).
      It's true because every answer comes from their profile or from them. Any other dialog
      over a form waits for them, and practice mode never agrees. Ask whether that's all
      right, and write `settings.accept_notices: true` or `false` as they say (`false`: the

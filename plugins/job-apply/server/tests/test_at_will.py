@@ -31,6 +31,8 @@ PLAIN = [
     "I understand that my employment and compensation can be terminated, with or without cause, and with or without "
     "notice, at any time, at the option of either the Company or myself.",
     "Nothing in this application creates a contract of employment for any definite period.",
+    "I have read and understand that my employment with Acme Foods, LLC will remain at will.",
+    "Example Fab is an at-will employer and employment may be ended at any time.",
 ]
 # What stays the person's, each a sentence that stands beside an at-will line
 THEIRS = {
@@ -124,6 +126,12 @@ def test_a_send_that_takes_more_beside_it_still_waits(kind):
     assert review_check.applying_agrees(page, [], at_will=True), page
 
 
+@pytest.mark.parametrize("claim", ["I am legally authorized to work here.", "I have never been dismissed.",
+                                   "I am not under contract to any other employer."])
+def test_a_claim_in_a_sentence_of_its_own_beside_it_leaves_it_theirs(claim):
+    assert not review_check.at_will_alone(f"{ALBERTSONS} {claim}")
+
+
 def test_the_application_with_arbitration_beside_it_is_asked_and_not_sent(srv):
     r, sent = goes_through(srv, plan(beside=THEIRS["arbitration"]))
     assert sent is None and (r.status, r.need) == ("needs_you", "questions"), (r.reason, r.log)
@@ -138,6 +146,23 @@ def test_the_application_with_arbitration_beside_it_is_asked_and_not_sent(srv):
     "I understand that the Company may use my information for any reason or no reason during my employment.",
     "I understand employment is at will and I agree to Arbitration.",
     "MY EMPLOYMENT IS AT WILL AND I GIVE UP MY OVERTIME.",
+    *(f"I understand that {whose} at will and {more}" for whose, more in (
+        ("my employment is", "that I am legally authorized to be employed by the Company."),
+        ("my employment is", "I have not been employed by the Company prior to this application."),
+        ("my employment is", "I am not under contract to any other employer."),
+        ("my employment is", "I agree to the Employee Solutions Program."),
+        ("employment is", "I agree to the EDR Program."),
+        ("employment is", "I agree to JAMS procedures."),
+        ("employment is", "I agree to the Open Door Program."),
+        ("employment is", "I agree to the terms of the Fair Process Agreement."),
+        ("my employment is", "agree to a Credit Check."),
+        ("my employment is", "agree to Drug Screens."),
+        ("my employment is", "agree to Overtime as Company policy provided."),
+        ("my employment is", "except that I shall remain employed until the end of the school term."),
+        ("my employment is", "I agree to continue for the duration of the school term."),
+        ("my employment is", "I agree that the handbook is a contract."),
+        ("my employment is", "I shall submit to the Company's legal procedures."))),
+    "I certify that I have not been terminated by any employer, and understand that employment is at will.",
 ])
 def test_the_same_words_turned_round_are_no_plain_statement(said):
     assert not never.says_at_will(said) and never.without_at_will(said) == said
