@@ -63,6 +63,7 @@ def test_each_job_and_school_goes_in_once_and_the_application_goes(srv, fake_ats
     assert presses == {"experience": 2, "education": 1, "save": 3}, presses  # (a license's and a skill's Add: never)
     assert [(s, look) for s, _, look in stops] == [("submitted", [])], (stops, r.log)
     assert "added 2 jobs from your profile on this step" in r.log, r.log
+    assert "entries_tried" not in json.dumps(r.public())  # (the page's own state of the job: written, and without it)
 
 
 def test_going_through_the_step_again_adds_nothing_twice(srv, fake_ats, job_apply_home):  # noqa: F811

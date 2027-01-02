@@ -2146,7 +2146,7 @@ class Run:
                                 "sign_in_tries", "sign_in_key", "accounts_tried", "account_made", "account_in",
                                 "account_page", "account_finished", "verifying", "verify_resent", "mail_looks",
                                 "mail_last", "entries_short", "entries_told", "entries_ok", "entries_closed",
-                                "entries_whole",
+                                "entries_whole", "entries_tried", "entries_in", "entries_off",
                                 "take_out", "took_out", "row_pressed", "rows_left", "skill_words",
                                 "account_answers", "past_places", "ends_looked", "form_at", "left_wrong",
                                 "employer_mail", "others_mail", "went_in", "left_page", "begun_before",
