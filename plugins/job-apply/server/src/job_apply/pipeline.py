@@ -327,8 +327,8 @@ PUT_AWAY_CODES = frozenset({"questions", "profile_gap", "degree_list", "box_refu
 PUT_AWAY_SAYS = (" Its tab was put away to save memory. Carry on opens it again and fills it in; if it stops there "
                  "again, finish it in its tab.")
 # (a card's words that send the person to the tab: "fill this in the desk's browser window", "reload it there")
-_TAB_SAID = re.compile(r"desk's browser|browser window|\bin (?:the|your) browser\b|\b(?:its|the|that|this) tab\b|"
-                       r"\breload|\bthere,? (?:and |then )?(?:press )?Carry on", re.I)
+_TAB_SAID = re.compile(r"\bbrowser\b|\b(?:its|the|that|this) tab\b|\breload|\bthere,? (?:and |then )?(?:press )?Carry on",
+                       re.I)
 
 
 AGREEMENT_SAID = 300  # characters of an agreement's own words said on the card that leaves it to the person
