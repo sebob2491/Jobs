@@ -2315,3 +2315,34 @@ def test_a_name_cut_at_the_sites_own_quote_is_read_whole_from_its_rows_label(srv
              "Are you a U.S. person?")):
         got = fields_of(srv, tmp_path, body)
         assert [f["label"] for f in got] == [want], (body, got)
+
+
+# a County list as a careers site may mark it required (the report: SuccessFactors' "County" and "State" boxes, marked
+# required, left empty on a page the card called filled)
+_COUNTY = '<input type="text" role="combobox" placeholder="No Selection" aria-label="County">'
+_PICKLIST = ('<div class="sfCascadingPicklist"><div class="paginatedPicklistContainer">' + _COUNTY
+             + '<button type="button">&#9662;</button></div></div>')
+_REQUIRED_MARKS = {
+    "a class": '<div><span class="required">*</span><label>County</label>' + _COUNTY + '</div>',
+    "a class that only holds the word": '<div><span class="requiredStar">*</span><label>County</label>' + _COUNTY
+                                        + '</div>',
+    "a bare star": '<div><span>*</span><label>County</label>' + _COUNTY + '</div>',
+    "a star in the label's cell": '<table><tr><td><span>*</span> <label>County</label></td><td>' + _COUNTY
+                                  + '</td></tr></table>',
+    "a class above the list's own wrappers": '<div><div><span class="required">*</span><label>County</label></div>'
+                                             '<div>' + _PICKLIST + '</div></div>',
+    "aria-required above the list's own wrappers": '<div aria-required="true"><label>County</label><div>' + _PICKLIST
+                                                   + '</div></div>',
+}
+
+
+@pytest.mark.parametrize("shape", list(_REQUIRED_MARKS))
+def test_a_required_mark_is_read_and_its_star_is_no_answer(srv, tmp_path, shape):
+    (county,) = _fields_of(srv, tmp_path, _REQUIRED_MARKS[shape])
+    assert (county["required"], county["value"]) == (True, ""), county
+
+
+@pytest.mark.parametrize("mark", ['<p><span>*</span> Required fields</p>', '<span class="requiredNote">Optional</span>'])
+def test_a_star_that_explains_stars_marks_no_box(srv, tmp_path, mark):
+    (county,) = _fields_of(srv, tmp_path, '<div>' + mark + '<label>County</label>' + _COUNTY + '</div>')
+    assert not county["required"], county

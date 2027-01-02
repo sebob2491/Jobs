@@ -978,6 +978,11 @@ EXTRACT_JS = r"""
     }
     return /\?.*[\s.]\*\s*$/.test(said);
   };
+  // A mark that is a star and nothing else, never one a note about stars stands beside ("* Required fields")
+  const STAR_ALONE = /^\s*[*✱＊∗]+\s*$/;
+  const starMark = (m) => STAR_ALONE.test(m.textContent || '') && visible(m)
+    && !NOT_REQUIRED_CLASS.test(typeof m.className === 'string' ? m.className : '')
+    && !/required|mandatory|indicates?|denotes?/i.test((m.parentElement && m.parentElement.textContent) || '');
   const isRequired = (el, label) => {
     // (and SAP's Gigya screen sets: data-required, their star a label of its own beside the question's, Edwards
     // Vacuum's "Make my profile visible to:", run 61)
@@ -993,12 +998,21 @@ EXTRACT_JS = r"""
     // a wrapper of the box's own that says so (the owner's note 48, Oct 20: "Ready to submit" with required boxes still
     // empty): aria-required on the group or field around it, its class, or a marker in it beside the box ("<span
     // class="required">*</span>" outside the label, an <abbr title="required">)
-    for (const n of ownWrappers(el)) {
+    // (a list drawn in wrappers of its own, SuccessFactors' cascading pick list: its mark is looked for from around
+    // the whole of it)
+    let whole = null;
+    for (let n = el.parentElement; n; n = n.parentElement) {
+      if (n.matches('.sfCascadingPicklist, .paginatedPicklistContainer')) whole = n;
+    }
+    for (const n of [...ownWrappers(el), ...(whole ? ownWrappers(whole) : [])]) {
       if (n.getAttribute('aria-required') === 'true' || n.getAttribute('data-required') === 'true' || requiredClass(n)) return true;
       if ([...n.querySelectorAll('abbr[title*="equired" i], [class*="required" i], [class*="mandatory" i]')]
         .some((m) => visible(m) && (!m.contains(el) && requiredClass(m) && clean(m.textContent || '').length <= 12
           && !/optional/i.test(m.textContent || '')
           || m.matches('abbr[title*="equired" i]')))) return true;
+      // (a star in an element of its own, whatever its class: "requiredStar", or none)
+      if ([...n.querySelectorAll('span, sup, em, b, i, strong, abbr, div')]
+        .some((m) => !m.contains(el) && !m.children.length && starMark(m))) return true;
     }
     // Taleo's questionnaire: "1. Are you over the age of 18? . Required" (Kforce's, live, Oct 2026)
     if (/[?.:]\s*\.?\s*required\s*$/i.test(label || '')) return true;
@@ -1163,8 +1177,9 @@ EXTRACT_JS = r"""
       if (others.length) break;
       const copy = n.cloneNode(true);
       copy.querySelectorAll('label, legend, input, [role="listbox"], [role="option"], [aria-live]').forEach((x) => x.remove());
-      const t = clean(copy.textContent);
-      if (t && t.length < 120) return t;
+      // (the box's required mark beside it is no choice: "*", "(required)")
+      const t = clean((copy.textContent || '').replace(/[*✱＊∗]+|\(required\)/gi, ' '));
+      if (t && t.length < 120 && !/^required$/i.test(t)) return t;
     }
     return '';
   };
