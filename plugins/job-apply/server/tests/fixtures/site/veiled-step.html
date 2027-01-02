@@ -2,7 +2,8 @@
 <meta charset="utf-8">
 <title>My Information | Example Co</title>
 <!-- A step of a form on a site of no known job system, filled, its Next greyed out while a dark layer with a spinner
-     lies over it. ?lifts: the layer goes after a while and Next comes on. Without it, it never does. ?side: a spinner
+     lies over it. ?lifts: the layer goes after a while and Next comes on. Without it, it never does. ?saving: the
+     layer says it is saving, and holds a button not drawn. ?side: a spinner
      in a corner only, no layer, and Next stays greyed (the site wants something). -->
 <style>
   #veil { position: fixed; inset: 0; background: rgba(0,0,0,.5); }
@@ -22,6 +23,8 @@
 <script>
   const has = (word) => new URLSearchParams(location.search).has(word);
   const next = document.getElementById('next'), veil = document.getElementById('veil');
+  if (has('saving')) veil.innerHTML = '<div style="position:absolute;top:45%;left:45%;color:#fff"><div class="spinner" style="position:static"></div>'
+    + 'Saving your application...<button hidden>Close</button></div>';
   if (has('side')) { veil.removeAttribute('id'); veil.className = 'corner'; }
   next.onclick = () => {
     localStorage.setItem('next', 1 + Number(localStorage.getItem('next') || 0));

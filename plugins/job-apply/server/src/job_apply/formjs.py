@@ -2530,7 +2530,7 @@ EXTRACT_JS = r"""
   // and a window over the page that says nothing but that the site is loading (ApplicantStack's "Loading, please wait"
   // while it reads a resume, SCREEN's, live), which may write over boxes behind it. Never a dialog with anything to
   // press or fill in it, or one that says anything else
-  const LOADING_SAID = /^(?:(?:loading|please wait|uploading|processing|parsing|reading)(?: (?:your|the) (?:resume|cv|file|application))?[\s,.!\u2026-]*)+$/i;
+  const LOADING_SAID = /^(?:(?:loading|please wait|uploading|processing|parsing|reading|saving|submitting)(?: (?:your|the) (?:resume|cv|file|application))?[\s,.!\u2026-]*)+$/i;
   // (on the screen, and modal or over the middle of the page or of the form, as openDialogs looks: never a chat's
   // corner or one off the screen)
   const covers = (el) => {
@@ -2559,14 +2559,26 @@ EXTRACT_JS = r"""
   // press or fill and no words but that it's loading. A spinner beside the form, or in a button, is none
   const SPINNING = LOADING + ', [role="progressbar"]:not([aria-valuenow]), [class*="spinner" i], [class*="loader" i], '
     + '[class*="loading" i]';
+  // (a layer lies over a box or a button of the form: a box of the page marked busy that stands in its own place,
+  // under nothing, is none)
+  const liesOver = (n) => {
+    const r = n.getBoundingClientRect();
+    return [...document.querySelectorAll('input:not([type="hidden"]), select, textarea, button, [role="button"]')]
+      .some((c) => {
+        if (n.contains(c) || !visible(c)) return false;
+        const b = c.getBoundingClientRect();
+        return b.width > 0 && b.height > 0 && b.left < r.right && b.right > r.left && b.top < r.bottom
+          && b.bottom > r.top;
+      });
+  };
   const layer = (el) => {
     for (let n = el, d = 0; n && d < 5 && n !== document.body && n !== document.documentElement; n = n.parentElement, d++) {
-      if (n.querySelector('input:not([type="hidden"]), select, textarea, button, a[href]')) return false;
+      if ([...n.querySelectorAll('input:not([type="hidden"]), select, textarea, button, a[href]')]
+        .some((c) => c.getClientRects().length > 0 && visible(c))) return false;
       const words = (n.innerText || '').replace(/\s+/g, ' ').trim();
       if (words && !LOADING_SAID.test(words)) return false;
-      const drawn = ['fixed', 'absolute'].includes(getComputedStyle(n).position)
-        || n.matches('[role="progressbar"], [aria-busy="true"]');
-      if (drawn && visible(n) && !faded(n) && covers(n)) return true;
+      const drawn = ['fixed', 'absolute'].includes(getComputedStyle(n).position);
+      if (drawn && visible(n) && !faded(n) && covers(n) && liesOver(n)) return true;
     }
     return false;
   };

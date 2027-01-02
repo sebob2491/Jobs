@@ -37,8 +37,9 @@ def test_a_loading_layer_is_waited_for_and_the_step_goes_on(srv, monkeypatch):
     assert "greyed out" not in r.reason, r.reason
 
 
-def test_a_loading_layer_that_stays_is_said_as_a_page_still_loading(srv, monkeypatch):
-    r, pressed = stopped(srv, "stays", monkeypatch, 3)
+@pytest.mark.parametrize("query", ["stays", "saving"])
+def test_a_loading_layer_that_stays_is_said_as_a_page_still_loading(srv, monkeypatch, query):
+    r, pressed = stopped(srv, query, monkeypatch, 3)
     assert (r.status, r.code, pressed) == ("needs_you", "page_not_loaded", 0), (r.reason, r.log)
     assert "still loading, or has hung" in r.reason and "Reload it" in r.reason, r.reason
     assert "wants something" not in r.reason, r.reason

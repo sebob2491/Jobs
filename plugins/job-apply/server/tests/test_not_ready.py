@@ -5,6 +5,8 @@ import pytest
 
 from test_look_over import look_over_run, quick, state, until  # noqa: F401 (a fixture)
 
+from job_apply import pipeline
+
 pytestmark = pytest.mark.usefixtures("quick")
 
 
@@ -60,3 +62,10 @@ def test_the_persons_submit_goes_from_that_ready_card(srv):
 def test_a_complete_one_page_form_is_ready_not_stopped(srv, word):
     first, r, sent = look_over_run(srv, word, page="site/one-page.html")
     assert first["status"] == "ready" or r.status == "submitted", (first, r.log)
+
+
+@pytest.mark.parametrize("word", ["sections", "process", "hiring", "sent", "busy"])
+def test_nothing_says_more_of_a_complete_form_follows(srv, word, monkeypatch):
+    monkeypatch.setattr(pipeline, "LOADING_LAYER_WAIT", 3)
+    first, r, sent = look_over_run(srv, word, page="site/one-page.html")
+    assert (r.status, sent) == ("submitted", 1), (r.reason, r.log)

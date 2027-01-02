@@ -10767,20 +10767,26 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         with contextlib.suppress(Exception):
             words = await self.srv.browser.all_words(PAGE_WORDS)
         headings = [str(h) for h in data.get("headings") or []]
-        # (its words say it only where they name one step: a progress bar's list names every one of them)
-        said = list(_STEP_OF.finditer(words))
-        for m in [*(m for h in headings for m in _WHICH_STEP.finditer(h)),
-                  *(m for h in headings for m in _STEP_OF.finditer(h)),
-                  *(said if len({(m[1], m[2]) for m in said}) == 1 else [])]:
-            if int(m[1]) < int(m[2]):
-                return f"this page says it is step {m[1]} of {m[2]}"
+        # (the page's words say it only on a line that is the step's name, never in a sentence about how they hire,
+        # and only where they name one step: a progress bar's list names every one of them. Of a page's own sections,
+        # headed "Section 1 of 2" and "Section 2 of 2", the highest)
+        lines = {(m[1], m[2]) for line in words.splitlines() if (m := _STEP_LINE.match(line.strip()))}
+        reached: dict[int, int] = {}
+        for m in [m for h in headings for pattern in (_WHICH_STEP, _STEP_OF) for m in pattern.finditer(h)]:
+            reached[int(m[2])] = max(int(m[1]), reached.get(int(m[2]), 0))
+        if len(lines) == 1:
+            at, of = next(iter(lines))
+            reached.setdefault(int(of), int(at))
+        for of, at in reached.items():
+            if at < of:
+                return f"this page says it is step {at} of {of}"
         if any(_REVIEWS.search(h) for h in headings):
             return ""
         with contextlib.suppress(Exception):
             states = [state for _, state in bar] if (bar := await self.srv.browser.steps_bar()) else []
             left = ([name for name, _ in bar[states.index("current") + 1:]] if "current" in states else
                     await self.srv.browser.steps_left(str(button["id"])) if button is not None else None)
-        names = [n for n in left or [] if not _ONCE_SENT.match(n) and not _SENDING_STEP.match(n)]
+        names = [n for n in left or [] if not (_ONCE_SENT.match(n) or _SENDING_STEP.match(n) or _NOT_A_BOX_STEP.search(n))]
         return f"its own steps show \u201c{_short(names[0])}\u201d still to come" if names else ""
 
     def _call_ready(self, run: Run, data: dict[str, Any], sends: bool) -> None:
@@ -13831,6 +13837,10 @@ _SUBMITS_LAST = frozenset({"workday", "oracle_hcm", "successfactors", "eightfold
 _SENDING_STEP = re.compile(r"^\W*\d*\W*(?:review (?:and|&) )?(?:submit|send)(?: (?:your )?application)?\W*$", re.I)
 # Where a page says which of its steps it is ("Step 2 of 4", "Section 1/3"); never a list's "Page 1 of 9"
 _WHICH_STEP = re.compile(r"\b(?:step|section|part)\s+(\d{1,2})\s*(?:of|/)\s*(\d{1,2})\b", re.I)
+# A line of a page's words that is the name of the step it's on ("current step 1 of 3", "Step 2 of 4: Work history")
+_STEP_LINE = re.compile(r"^(?:current )?step (\d{1,2}) of (\d{1,2})(?:\s*[:|.\u2013\u2014-]\s*[^.!?]{0,60})?$", re.I)
+# A stage of the hiring, or what has happened to the application: no page of boxes still to come
+_NOT_A_BOX_STEP = re.compile(r"\b(?:interviews?|assessment|offer|hired|submitted|received|sent)\b", re.I)
 # A step of a progress bar that comes after the application went in
 _ONCE_SENT = re.compile(r"^\W*\d*\W*(?:all )?(?:done|complete[d]?|finish(?:ed)?|confirmation|submitted|success|"
                         r"thank(?:s| you).*)\W*$", re.I)
