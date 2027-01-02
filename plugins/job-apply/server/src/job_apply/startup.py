@@ -3,13 +3,18 @@
 Windows only, and only the installed copy (JobDeskSetup.exe's): a value named "Job Desk" in the person's own Run key,
 holding the shortcut's command with --no-browser. Windows lists it under Startup apps, where the person can turn it off
 too; the uninstaller takes it away. Only the person's switch on the desk adds it; an update that changes the command has
-the desk's next start put it right (mend)."""
+the desk's next start put it right (mend). A second person's folder (JOB_APPLY_HOME, which a Run value can't set) has
+a value of its own, whose command names the folder (--folder): each switch starts and removes its own desk alone."""
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib
+import os
+import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
 from . import config, updates
@@ -35,11 +40,27 @@ def can() -> bool:
     return _windows() and updates.installed_copy()
 
 
+def _another_folder() -> str | None:
+    """This desk's folder, where it isn't the usual one."""
+    here, usual = (os.path.normcase(Path(p).expanduser().resolve()) for p in (config.home(), config.USUAL_HOME))
+    return None if here == usual else str(Path(os.path.abspath(config.home())))
+
+
+def name() -> str:
+    """This folder's value in the Run key: NAME for the usual folder, another's named for its folder."""
+    folder = _another_folder()
+    if folder is None:
+        return NAME
+    mark = hashlib.sha256(os.path.normcase(Path(folder).resolve()).encode("utf-8")).hexdigest()[:8]
+    return f"{NAME} ({Path(folder).name} {mark})"
+
+
 def command() -> str:
     """The installer's "Job Desk" shortcut's command, with --no-browser: the desk starts out of sight."""
     uvw = config.PLUGIN_ROOT.parent / "bin" / "uvw.exe"
+    folder = _another_folder()
     return (f'"{uvw}" run --frozen --python {PYTHON} --project "{config.PLUGIN_ROOT / "server"}" '
-            "job-apply-desk --no-browser")
+            "job-apply-desk --no-browser" + (f" --folder {subprocess.list2cmdline([folder])}" if folder else ""))
 
 
 def is_on() -> bool:
@@ -49,11 +70,11 @@ def is_on() -> bool:
     reg = _winreg()
     try:
         with reg.OpenKey(reg.HKEY_CURRENT_USER, RUN_KEY) as key:
-            reg.QueryValueEx(key, NAME)
+            reg.QueryValueEx(key, name())
     except OSError:
         return False
     with contextlib.suppress(OSError, TypeError, IndexError), reg.OpenKey(reg.HKEY_CURRENT_USER, APPROVED_KEY) as key:
-        return not reg.QueryValueEx(key, NAME)[0][0] & 1
+        return not reg.QueryValueEx(key, name())[0][0] & 1
     return True
 
 
@@ -65,8 +86,8 @@ def mend() -> None:
     reg = _winreg()
     with contextlib.suppress(OSError), reg.OpenKey(reg.HKEY_CURRENT_USER, RUN_KEY, 0,
                                                    reg.KEY_QUERY_VALUE | reg.KEY_SET_VALUE) as key:
-        if reg.QueryValueEx(key, NAME)[0] != command():
-            reg.SetValueEx(key, NAME, 0, reg.REG_SZ, command())
+        if reg.QueryValueEx(key, name())[0] != command():
+            reg.SetValueEx(key, name(), 0, reg.REG_SZ, command())
 
 
 def set_on(on: bool) -> None:
@@ -77,11 +98,11 @@ def set_on(on: bool) -> None:
     reg = _winreg()
     with reg.CreateKeyEx(reg.HKEY_CURRENT_USER, RUN_KEY, 0, reg.KEY_SET_VALUE) as key:
         if on:
-            reg.SetValueEx(key, NAME, 0, reg.REG_SZ, command())
+            reg.SetValueEx(key, name(), 0, reg.REG_SZ, command())
         else:
             with contextlib.suppress(FileNotFoundError):
-                reg.DeleteValue(key, NAME)
+                reg.DeleteValue(key, name())
     if on:
         with contextlib.suppress(OSError), reg.OpenKey(reg.HKEY_CURRENT_USER, APPROVED_KEY, 0,
                                                        reg.KEY_SET_VALUE) as key:
-            reg.DeleteValue(key, NAME)
+            reg.DeleteValue(key, name())

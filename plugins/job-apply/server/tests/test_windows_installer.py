@@ -84,6 +84,12 @@ def iss():
     return {"text": text, "setup": setup, "code": "\n".join(parts["Code"]), "defines": _defines(text), **entries}
 
 
+def test_uninstalling_takes_away_a_second_folders_start_too(iss):
+    code = iss["code"]
+    assert "RegGetValueNames(HKEY_CURRENT_USER" in code and "Pos('Job Desk (', " in code
+    assert re.search(r"usUninstall then\s+begin.*?RemoveOtherStarts\(\);", code, re.S)
+
+
 def test_the_installer_files_are_plain_ascii():
     """Windows PowerShell 5.1 reads a script without a byte-order mark as the local code page, and Inno Setup a
     script as the computer's: plain ASCII reads the same everywhere."""

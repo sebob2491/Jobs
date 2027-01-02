@@ -332,10 +332,30 @@ begin
   OpenDesk(App);
 end;
 
+{ A second desk folder's "start when I sign in" has a value of its own (startup.py), named after "Job Desk (":
+  those that start this copy are taken away with it }
+procedure RemoveOtherStarts();
+var
+  Names: TArrayOfString;
+  I: Integer;
+  Key, Value: String;
+begin
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Run';
+  if not RegGetValueNames(HKEY_CURRENT_USER, Key, Names) then
+    Exit;
+  for I := 0 to GetArrayLength(Names) - 1 do
+    if (Pos('Job Desk (', Names[I]) = 1) and RegQueryStringValue(HKEY_CURRENT_USER, Key, Names[I], Value) then
+      if Pos(Lowercase(ExpandConstant('{app}\')), Lowercase(Value)) > 0 then
+        RegDeleteValue(HKEY_CURRENT_USER, Key, Names[I]);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
+  begin
     StopDesk(ExpandConstant('{app}\plugin\setup\windows\stop-desk.ps1'));
+    RemoveOtherStarts();
+  end;
 end;
 
 { powershell -Command "& '<install.ps1>' -Yes; Read-Host ...": the window stays open once it's done, to read }
