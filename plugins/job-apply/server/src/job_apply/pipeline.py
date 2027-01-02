@@ -109,6 +109,7 @@ LEFT_SIGN_IN_SETTLE = 3  # seconds before a sign-in page that led elsewhere is t
 ACCOUNT_DRAW_WAIT = 4  # for the application below a Create Account form to be drawn (Qorvo's)
 # and on a job system that isn't SuccessFactors, whose alone draws one there, how long the page stays quiet instead
 ACCOUNT_QUIET_WAIT = 1
+LOADING_LAYER_WAIT = 60  # for a loading layer over the form to go, before anything is decided (Applier._veiled)
 LOADING_WAIT = 20  # for a window that says the site is loading to go, before the page is looked over
 # seconds between the looks of the waits above (a page's change, its step, a sign-in settling, an account made: half
 # this for a change and an emailing step's answer, a quarter for a new tab). The tests look more often (conftest's
@@ -7387,6 +7388,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 # or with a step's number, one of it with words alone: _look_over)
                 await self._look_over(run, data, "account" if kind != "page" else "words" if step_numbers(data)
                                       or not run.went_in.over.just_opened else "posting")
+            # (one where nothing was pressed and no form is up is left to the wait and reload below)
+            if kind != "bot_check" and data.get("veiled") and (ps.pressed or kind == "form"):
+                if await self._veiled(run, data) is _Then.AGAIN:
+                    continue
+                return
             then = await self._off_to_the_list(run, ps, lap)
             if then is _Then.STOP:
                 return
@@ -8679,6 +8685,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     await self._wait_for_step_change(lap.key, STEP_SAVE_WAIT):
                 return _Then.AGAIN
         if lap.kind == "form" and tries[-3:] == [lap.key] * 3:
+            if lap.data.get("veiled"):
+                return _Then.AGAIN
             # the same step button pressed three times on the same step: Cornerstone's (Matheson's,
             # under load, Oct 10) redraws its page a little after each press, so no single press
             # looked like a stall, and the desk pressed Next fifteen times
@@ -9008,6 +9016,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         code="page_not_loaded")
             return _Then.STOP
         if greyed:
+            if data.get("veiled"):
+                return _Then.AGAIN
             said = "; ".join(e for e in data.get("errors") or [] if _errorish(e))[:300] \
                 or _unanswered(data)
             form = _screening_button(data)
@@ -9544,6 +9554,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             problems = _flagged(clicked)
             if not problems:
                 now = (await self._look(text=False))[0]
+                if now.get("veiled") and not _flagged(now):
+                    return _Then.AGAIN
                 problems = _flagged(now) or [  # a Next greyed out until a resume is attached, say
                     f"\u201c{a['text'].strip()}\u201d is greyed out, so the site still wants something (a file, "
                     "say, or a box to tick)" for a in _greyed_step(now)[:1]]
@@ -10100,6 +10112,29 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     f"\u201c{button}\u201d. The application doesn't go on without it, and an assessment is yours to "
                     "do. When the site brings you back to the application, press Carry on here.", code="assessment")
         self._watch(run, data)
+
+    async def _veiled(self, run: Run, data: dict[str, Any]) -> _Then:
+        """A loading layer over the page (formjs's veiled): nothing is decided, and nothing pressed, until it goes.
+        AGAIN once it has, the page read again; STOP where it stays, said as a page still loading or hung, never as a
+        site that wants something (a greyed Next under its spinner was: a Phenom step, the owner's report, Jan 2)."""
+        async def gone() -> bool:
+            now, _ = await self._look(text=False)
+            return not now.get("veiled")
+
+        self._log(run, f"{_whose(run, data)} page shows a loading layer, so I'm waiting for it to go")
+        with tally.part("answer"):
+            lifted = await self._until(LOADING_LAYER_WAIT, WAIT_STEP, gone)
+        if lifted:
+            await asyncio.sleep(INDICATOR_GONE_SETTLE)  # (what it held back is drawn a moment after)
+            return _Then.AGAIN
+        await self._bring_forward(run)
+        if run.may_resend:  # (whether it went in comes first: its card never says to reload it)
+            self._said_maybe_sent(run)
+            return _Then.STOP
+        self._pause(run, "stuck", f"{_cap(_whose(run, data))} page is still loading, or has hung: a loading layer has "
+                    f"stayed over it, so I pressed nothing more. {_RELOAD_IT}", code="page_not_loaded")
+        run.no_retry = True  # (never opened again by itself: the press that began this would be made twice)
+        return _Then.STOP
 
     @tally.timed("answer")
     async def _wait_for_step(self, seconds: float, before: dict[str, Any]) -> bool:

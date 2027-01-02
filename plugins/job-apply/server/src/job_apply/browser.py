@@ -1245,6 +1245,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 # a loading indicator on show (Workday's dots while a step loads); not an embed's with nothing to fill
                 # (a chat widget's spinner: the review of 0.3.147)
                 result["busy"] = True
+            if data.get("veiled") and (frame is page.main_frame or data.get("fields")):
+                result["veiled"] = True  # (formjs's: a loading layer over the page or the form)
             if data.get("loading_window") and (frame is page.main_frame or data.get("fields")):
                 result["loading_window"] = True  # (formjs's: a window that says only that the site is loading)
             if data.get("empty_frame") and frame is page.main_frame:

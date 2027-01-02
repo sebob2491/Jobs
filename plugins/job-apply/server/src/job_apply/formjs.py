@@ -2533,10 +2533,28 @@ EXTRACT_JS = r"""
     .some((el) => visible(el) && !faded(el) && LOADING_SAID.test((el.innerText || '').replace(/\s+/g, ' ').trim())
       && ![...el.querySelectorAll('button, a[href], [role="button"], input:not([type="hidden"]), select, textarea')]
         .some((c) => c.getClientRects().length > 0) && covers(el));
+  // and a loading layer over the page or the form, on any site (a Phenom step's dark layer and spinner, which says
+  // nothing to assistive technology): a spinner, or a box around one, drawn over the middle, with nothing in it to
+  // press or fill and no words but that it's loading. A spinner beside the form, or in a button, is none
+  const SPINNING = LOADING + ', [role="progressbar"]:not([aria-valuenow]), [class*="spinner" i], [class*="loader" i], '
+    + '[class*="loading" i]';
+  const layer = (el) => {
+    for (let n = el, d = 0; n && d < 5 && n !== document.body && n !== document.documentElement; n = n.parentElement, d++) {
+      if (n.querySelector('input:not([type="hidden"]), select, textarea, button, a[href]')) return false;
+      const words = (n.innerText || '').replace(/\s+/g, ' ').trim();
+      if (words && !LOADING_SAID.test(words)) return false;
+      const drawn = ['fixed', 'absolute'].includes(getComputedStyle(n).position)
+        || n.matches('[role="progressbar"], [aria-busy="true"]');
+      if (drawn && visible(n) && !faded(n) && covers(n)) return true;
+    }
+    return false;
+  };
+  const veiled = [...document.querySelectorAll(SPINNING)].some((el) => visible(el) && !faded(el) && layer(el));
   /*TWINS*/
   return { fields, actions, errors, ...(PHENOM ? { phenom: true } : {}), ...(wanted.length ? { wanted } : {}), ...(notices.length ? { notices } : {}),
            ...(cardNotices.length ? { card_notices: cardNotices } : {}),
-           headings, dialogs, ...(busy ? { busy: true } : {}),
+           headings, dialogs, ...(busy || veiled ? { busy: true } : {}),
+           ...(veiled ? { veiled: true } : {}),
            ...(loadingWindow ? { loading_window: true } : {}),
            ...(empty ? { empty_frame: true } : {}), step: stepOf() };
 }
