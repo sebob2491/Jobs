@@ -1,0 +1,36 @@
+"""A job was called filled and waiting on its review page with its jobs and school not on the form and no resume in,
+and another on the first page of several. Neither is ready: a stop of its own, which nothing sends by itself."""
+
+import pytest
+
+from test_look_over import look_over_run, quick  # noqa: F401 (a fixture)
+
+pytestmark = pytest.mark.usefixtures("quick")
+
+
+def test_a_resume_asked_for_that_did_not_go_in_is_not_ready(srv):
+    first, r, sent = look_over_run(srv, "noresume")
+    assert (first["status"], first["code"], sent) == ("needs_you", "not_ready", 0), (first, r.log)
+    assert first["reason"].startswith("Not ready yet: your resume didn't go in (add it on the "), first
+    assert "then press Carry on" in first["reason"], first
+
+
+def test_jobs_that_are_not_on_the_form_are_not_ready(srv):
+    first, r, sent = look_over_run(srv, "", page="site/oracle-profile-step.html")
+    assert (first["status"], first["code"], sent) == ("needs_you", "not_ready", 0), (first, r.log)
+    assert ("your 2 jobs and your school aren't on this form: add them on its step with Experience and Education"
+            in first["reason"]), first
+    assert "or send it without" not in first["reason"], first
+
+
+@pytest.mark.parametrize("query, says", [("", "step 1 of 3"), ("list", "\u201cWork history\u201d still to come")])
+def test_a_first_page_of_several_is_not_ready(srv, query, says):
+    first, r, sent = look_over_run(srv, query, page="site/first-of-several.html")
+    assert (first["status"], first["code"], sent) == ("needs_you", "not_ready", 0), (first, r.log)
+    assert says in first["reason"], first
+
+
+@pytest.mark.parametrize("query", ["last", "last&list"])
+def test_the_last_of_its_steps_is_sent(srv, query):
+    first, r, sent = look_over_run(srv, query, page="site/first-of-several.html")
+    assert (r.status, sent) == ("submitted", 1), (r.reason, r.log)

@@ -1416,7 +1416,7 @@ STOP_CODES = frozenset({
     "verify_pending", "account_form_more", "account_step_failed", "sign_in_refused", "reset_failed",
     "reset_pending",
     # the send
-    "your_submit", "submit_not_allowed", "account_as_you_apply", "review_errors", "not_submitted", "submit_failed",
+    "your_submit", "submit_not_allowed", "account_as_you_apply", "review_errors", "not_ready", "not_submitted", "submit_failed",
     "check_submit", "restarted",
 })
 # The stops where a box may be fixed by hand, so the desk may offer to remember the fix (Applier.corrections). Never a
@@ -1425,7 +1425,7 @@ CORRECTABLE = frozenset({"questions", "box_refused_answer", "box_not_filled", "r
                          "degree_list", "profile_gap"})
 # The stops whose page's boxes are the application's, where what the person puts in one is told (Applier.hear): never a
 # bot check, a CAPTCHA, a sign-in, an emailed code or an account's page
-HEARD = CORRECTABLE | {"button_greyed", "no_step_button", "upload_not_kept", "not_submitted", "your_submit",
+HEARD = CORRECTABLE | {"not_ready", "button_greyed", "no_step_button", "upload_not_kept", "not_submitted", "your_submit",
                        "skill_theirs"}
 # The kinds of box a fix is read from (never a tick box, a file or a password): a choice, or a count typed in a
 # one-line box (never a paragraph's box: Applier._fix_offer)
@@ -10610,6 +10610,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if own.in_their_hands() == "theirs":
                 await self._hands_off(run, own, time.monotonic())
                 return
+        if await self._not_ready_yet(run, data, looks):
+            return
         if ats in config.HUMAN_SUBMIT_ONLY:
             srv._mark_ready(job, f"filled on {ATS_NAMES.get(ats, ats)} by the Job Desk")
             system, site = ATS_NAMES.get(ats, ats), _site(run, data)
@@ -10642,6 +10644,60 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.reason += f" {_SETTINGS_WAIT}"
         self._log(run, "checked the review page: no required box is left empty, and it shows no error")
         self._log(run, "reached the review page")
+
+    async def _not_ready_yet(self, run: Run, data: dict[str, Any], looks: list[Look]) -> bool:
+        """A filled page that is no application ready to be sent, whoever would send it: its resume didn't go in, the
+        person's jobs aren't on it, or it says that more of the application follows (the owner's report, Jan 2: an
+        Oracle review page with one answer in was called filled, and a first page of several). Said as a stop of its
+        own, never "Filled": what is missing, where to add it, Carry on, or their own Submit in the page. Not watched
+        (a stop at a Submit). True when it paused."""
+        over, codes = run.went_in.over, {look.code: look for look in looks}
+        lacking: list[str] = []
+        if "no_resume" in codes:
+            step = f" (add it on the \u201c{over.resume_step}\u201d step)" if over.resume_step else ""
+            lacking.append(f"your resume didn't go in{step or ' (add it on the step that asks for it)'}")
+        if "entries_left_out" in codes and "work" in over.left_out:
+            # (the card's own words for it, less its "or send it without them": here it isn't ready without)
+            lacking.append(codes["entries_left_out"].why.split(", or send ")[0])
+        if more := await self._more_to_come(data):
+            lacking.append(f"{more}, and the desk found no way on that it may press")
+        if not lacking:
+            return False
+        what = "Add what's missing there, or go on to the next step," if more else "Add what's missing there"
+        before = ("Submit was pressed for this job before and no confirmation showed, so it may have gone through: "
+                  "check your email or the site first. " if run.pressed_before else "")
+        await self._bring_forward(run)
+        self._pause(run, "stuck", f"{before}Not ready yet: {'; '.join(lacking)}. {what.rstrip(',')} in the desk's "
+                    "browser window, then press Carry on. Or finish it and press Submit in that window yourself.",
+                    code="not_ready")
+        return True
+
+    async def _more_to_come(self, data: dict[str, Any]) -> str:
+        """What on this page says that more of the application follows it ("" for nothing): its step's number short of
+        the last, in a heading or its words, or its own list of steps with one still to come (not a "Submit" or a
+        "Confirmation" after its review)."""
+        button = its_submit(data)
+        if button is not None and button.get("sends") == "last":
+            return ""
+        words, left = "", None
+        with contextlib.suppress(Exception):
+            words = await self.srv.browser.all_words(PAGE_WORDS)
+        headings = [str(h) for h in data.get("headings") or []]
+        # (its words say it only where they name one step: a progress bar's list names every one of them)
+        said = list(_STEP_OF.finditer(words))
+        for m in [*(m for h in headings for m in _WHICH_STEP.finditer(h)),
+                  *(m for h in headings for m in _STEP_OF.finditer(h)),
+                  *(said if len({(m[1], m[2]) for m in said}) == 1 else [])]:
+            if int(m[1]) < int(m[2]):
+                return f"this page says it is step {m[1]} of {m[2]}"
+        if any(_REVIEWS.search(h) for h in headings):
+            return ""
+        with contextlib.suppress(Exception):
+            states = [state for _, state in bar] if (bar := await self.srv.browser.steps_bar()) else []
+            left = ([name for name, _ in bar[states.index("current") + 1:]] if "current" in states else
+                    await self.srv.browser.steps_left(str(button["id"])) if button is not None else None)
+        names = [n for n in left or [] if not _ONCE_SENT.match(n) and not _SENDING_STEP.match(n)]
+        return f"its own steps show \u201c{_short(names[0])}\u201d still to come" if names else ""
 
     def _call_ready(self, run: Run, data: dict[str, Any], sends: bool) -> None:
         """The application is filled and waits on its review page for the person's Submit, with what they should know
@@ -10786,6 +10842,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         looks = await self._to_look_at(run, data)
         if looks and press.in_their_hands() == "theirs":  # (pressed during the look: it found the page that led to)
             await self._hands_off(run, press, time.monotonic())
+            return False
+        if run.status not in ("skipped", "submitted") and await self._not_ready_yet(run, data, looks):
             return False
         if looks and run.status not in ("skipped", "submitted"):
             self._log(run, f"not sent, to look at first: {looks_said(looks)}")
@@ -13663,6 +13721,8 @@ _ONLY_IT_ASKS = re.compile(r"r[e\u00e9]sum[e\u00e9]|\bcv\b|authori[sz]ed to work
 # reached there: a step's Next or Continue on one never does. (Phenom's says it for itself, step by step: PHFF_JS)
 _SUBMITS_LAST = frozenset({"workday", "oracle_hcm", "successfactors", "eightfold", "ukg", "csod", "brassring",
                            "jobvite", "applicantstack", "neogov", "greenhouse", "lever"})
+# A step of a progress bar that is only the send itself
+_SENDING_STEP = re.compile(r"^\W*\d*\W*(?:review (?:and|&) )?(?:submit|send)(?: (?:your )?application)?\W*$", re.I)
 # Where a page says which of its steps it is ("Step 2 of 4", "Section 1/3"); never a list's "Page 1 of 9"
 _WHICH_STEP = re.compile(r"\b(?:step|section|part)\s+(\d{1,2})\s*(?:of|/)\s*(\d{1,2})\b", re.I)
 # A step of a progress bar that comes after the application went in

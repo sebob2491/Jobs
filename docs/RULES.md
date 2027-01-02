@@ -43,7 +43,10 @@ a shorter line elsewhere, or not having been read.
   "Submit for me" sends only an application the desk looked over, each page as it left it and the last one again right
   before the press, and found nothing on for the person to look at; any other waits for the person's own Submit, which
   none of this holds back, with what to look at listed on its card (`review_check.py`, `pipeline_sending.py`; its answers
-  are never in a log, an alert, a report or the run history). What holds one:
+  are never in a log, an alert, a report or the run history). An application whose resume didn't go in where it
+  asks for one (the profile naming one), whose jobs were gone past without, or whose page says more of it follows
+  (its step's number, its own list of steps) is not called filled at all: a stop of its own, which the desk never
+  sends. What holds one:
   - a required answer that came neither from the profile nor from the person (the desk's own No to a sign-up, under
     "Saying No to a sign-up", is the one exception), or one the person has since changed in the profile or taken back;
     what they changed in the desk's window themselves is theirs;

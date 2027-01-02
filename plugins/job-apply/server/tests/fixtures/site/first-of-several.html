@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Apply | Example Co</title>
+<!-- A first page of several on a site of no known job system, whose one button reads Submit. ?list: it says so by its
+     list of steps alone, not by a number. ?last: it is the last of its steps. -->
+<h1>Apply at Example Co</h1>
+<div id="steps"></div>
+<form onsubmit="event.preventDefault(); localStorage.setItem('sent', 1 + Number(localStorage.getItem('sent') || 0)); document.body.innerHTML = '<h1>Thank you for applying</h1>'">
+  <p><label for="fn">First Name *</label><input id="fn" required></p>
+  <p><label for="ln">Last Name *</label><input id="ln" required></p>
+  <p><label for="em">Email *</label><input id="em" type="email" required></p>
+  <button type="submit">Submit</button>
+</form>
+<script>
+  const has = (word) => new URLSearchParams(location.search).has(word);
+  const names = has('last') ? ['Work history', 'Your details', 'Submit'] : ['Your details', 'Work history', 'Submit'];
+  const at = has('last') ? 1 : 0;
+  document.getElementById('steps').innerHTML = has('list')
+    ? '<ol>' + names.map((n, i) => `<li>${i === at ? `<span aria-current="step">${n}</span>` : n}</li>`).join('') + '</ol>'
+    : `<h2>Step ${has('last') ? 3 : 1} of 3</h2>`;
+</script>

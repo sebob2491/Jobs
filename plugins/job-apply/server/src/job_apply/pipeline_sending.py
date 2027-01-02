@@ -227,6 +227,7 @@ class LookedOver:
     left_out: dict[str, tuple[int, str]] = field(default_factory=dict)
     resume_asked: bool = False
     resume_in: bool = False
+    resume_step: str = ""  # the page that asked for a resume and showed none in
     by_heading: str = ""  # a resume box one of its pages had only as a heading, by its label (_by_its_heading)
     resume_put: bool = False  # the desk put this job's resume in itself (the site may say it holds one ever after)
     # What the resume the desk put in was made of, where it's one the desk made (render.made_of); "" for one of theirs
@@ -423,6 +424,8 @@ class SendingMixin:
                     _WHO.search(str(f.get("label") or "")) for f in fields if not f.get("aside"))
                 if (wants := resume_asked(data, text)) is not None:
                     over.resume_asked, over.resume_in = True, over.resume_in or wants
+                    if not wants:
+                        over.resume_step = pipeline._page_name(data)
             elif page == "account":  # (what the desk ticked there goes by the account's rules: as the page came)
                 came = []
                 for f in fields:
