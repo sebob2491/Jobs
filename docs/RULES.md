@@ -233,7 +233,7 @@ a shorter line elsewhere, or not having been read.
   That is a bare "I consent" whose words above don't name the site's terms, or "I consent to give information and
   creation of the account ..."; only with `accept_notices` too, and only where every line of the page is about making
   the account. Left out of that reading, only these, each with no word of agreeing or sharing: in the page's header,
-  foot and menus a line that is links' or buttons' whole words, the site's own name ("Example Fab Careers"), "Follow Us"
+  foot and menus a line that is links' or buttons' whole words (each six at most), the site's own name ("Example Fab Careers"), "Follow Us"
   or a short copyright line; the job title heading; and the robots' box's two sentences. A cookie line is read like any other. For this consent alone, terms only linked, any other link or closed
   fold in the form or near the box (but Sign In, Forgot password, Back to Job Posting), a link in its label, undrawn words
   of agreeing or sharing in its form and words the desk can't read leave it to the person; so does a page that says more just before the press, and the box is

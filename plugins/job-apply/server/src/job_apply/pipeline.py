@@ -72,7 +72,6 @@ from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, 
                                SendingMixin, _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit,
                                lines_said, looks_said, step_numbers, own_press, things_said)
 from .review_check import (
-    _AGREES_OR_SHARES,
     ABOUT_WHOLE,
     ACCOUNT_ITSELF,
     A_CLAUSE,
@@ -93,6 +92,7 @@ from .review_check import (
     signatures_in,
     takes_it_for_them,
     waiver_above,
+    undrawn_says,
     without_chrome,
     window_agrees,
     words_above,
@@ -10088,7 +10088,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             read = await self.srv.browser.account_page(box_id, PAGE_WORDS)
         except Exception:
             return None
-        if read is None or len(read["words"]) >= PAGE_WORDS or _AGREES_OR_SHARES.search(read["unseen"]):
+        if read is None or len(read["words"]) >= PAGE_WORDS or undrawn_says(read["unseen"]):
             return None
         words = without_chrome(read["words"] if window is None else window, read["parts"], read["title"], read["links"])
         return [line.strip() for part in (words, *apart, *read["said"]) for line in part.splitlines() if line.strip()]

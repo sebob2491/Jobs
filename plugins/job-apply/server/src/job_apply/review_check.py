@@ -1802,20 +1802,23 @@ _ACCOUNT_PAGE = re.compile(rf"\W*(?:(?:(?:current |completed )?step \d+ of \d+\s
 _AGREES_OR_SHARES = re.compile(
     r"\b(?:agree\w*|consent\w*|accept\w*|acknowledg\w*|certif\w*|authori[sz]\w*|shar(?:e[sd]?|ing)|sell\w*|"
     r"disclos\w*|provid\w*|partners?|affiliat\w*|third.part\w*|text(?:s|ed|ing)?|sms|calls?|receiv\w*|send\w*|"
-    r"market\w*|test\w*|screen\w*|check(?:ed|s)?|arbitrat\w*|waiv\w*|terms|conditions|"
+    r"market\w*|test\w*|screen\w*|check(?:ed|s)?|arbitrat\w*|waiv\w*|terms|conditions|contact\w*|"
+    r"pass(?:ed|es|ing)?|notif\w*|enrol\w*|recruiters?|agenc\w*|your (?:details|data|information)|"
     r"by (?:creating|ticking|checking|clicking|signing|registering|submitting|selecting|continuing|pressing|using))\b",
     re.I)
 # The robots' box's two sentences, and a foot's copyright line: short, and said to nobody
 _FOR_ROBOTS = re.compile(r"(?:enter website\.|this input is for robots only, do not enter if you're human\.|\s)+", re.I)
-_COPYRIGHT = re.compile(r"(?=.{1,100}$)(?!.*\byou)(?:.*\u00a9.*|.*\ball rights reserved\b.*)", re.I)
+_COPYRIGHT = re.compile(r"(?:(?:copyright\s*)?\u00a9|copyright)?\s*(?:\d{4}(?:\s*[-\u2013]\s*\d{4})?)?[,\s]*"
+                        r"(?:[^\s.]+[\s,]*){0,6}(?:(?:inc|ltd|llc|corp|co)\b)?[.,|\s]*(?:all rights reserved)?\W*", re.I)
 
 # A careers site's own name, as its header says it ("Example Fab Careers")
 _SITE_NAME = re.compile(r"(?:[A-Z0-9][\w&.'-]*\s+){1,4}(?:Careers?|Jobs)")
 
 
 def _only_links(line: str, links: Collection[str]) -> bool:
-    """Is a line nothing but whole links' or buttons' words, one after another (a menu drawn on one line)?"""
-    ends = {0}
+    """Is a line nothing but whole links' or buttons' words, one after another (a menu drawn on one line), each short
+    (a longer one is a sentence)?"""
+    links, ends = [w for w in links if len(w.split()) <= 6], {0}
     for at in range(len(line)):
         if at in ends:
             ends |= {at + 1} if line[at].isspace() else {at + len(w) for w in links if w and line.startswith(w, at)}
@@ -1827,6 +1830,14 @@ def says_nothing_agreed(words: str) -> bool:
     return not _AGREES_OR_SHARES.search(words) and all(c.isascii() for c in words if c.isalpha())
 
 
+def undrawn_says(words: str) -> bool:
+    """Do a form's undrawn words (a closed hover tip) speak of agreeing, sharing or being reached, or say a sentence
+    this can't tell of (no word of making an account in it: another language's)?"""
+    return bool(_AGREES_OR_SHARES.search(words)) or any(
+        len(mine := re.findall(r"[^\W\d_]+", s.lower())) >= 4 and not _ACCOUNT_WORDS & set(mine)
+        for s in _sentences(words))
+
+
 def without_chrome(words: str, parts: Collection[str], title: Collection[str], links: Collection[str]) -> str:
     """A page's words less the only lines of it that may be left out of only_the_account: of a header or foot (`parts`),
     a line of links' or buttons' whole words (`links`), the site's name, "Follow Us" or a copyright line; of the
@@ -1835,7 +1846,8 @@ def without_chrome(words: str, parts: Collection[str], title: Collection[str], l
 
     def passed(line: str, heading: bool) -> bool:
         return says_nothing_agreed(line.replace("\u00a9", "")) and bool(
-            heading or _only_links(line, whole) or line.lower() == "follow us" or _COPYRIGHT.fullmatch(line)
+            heading or _only_links(line, whole) or line.lower() == "follow us"
+            or re.search(r"\u00a9|copyright|all rights reserved", line, re.I) and _COPYRIGHT.fullmatch(line)
             or _SITE_NAME.fullmatch(line))
 
     for part in sorted({*parts, *title}, key=len, reverse=True):

@@ -111,6 +111,14 @@ MORE = {
     "cookie_line": "<p>We use cookies to remember your language.</p>",
     # (undrawn, inside the form: a hover "?" tip)
     "hover_tip": f'<span tabindex="0">?</span><span style="display:none">{HIDDEN}</span>',
+    "contact_tip": '<span style="display:none">We will contact you about other jobs and pass your details on.</span>',
+    "spanish_tip": '<span style="display:none">Al marcar acepta recibir ofertas.</span>',
+    "foot_link": '<footer><a href="#">We will contact you about future jobs</a></footer>',
+    "foot_link_passed": '<footer><a href="#">Your details are passed on to staffing agencies</a></footer>',
+    "foot_link_spanish": '<footer><a href="#">Con una cuenta le escribiremos sobre otros puestos</a></footer>',
+    "foot_links": '<footer><a href="#">We may contact you </a><a href="#">about future jobs</a></footer>',
+    "foot_copyright": "<footer><p>\u00a9 2026 Example. Details are passed on to staffing agencies.</p></footer>",
+    "foot_copyright_news": "<footer><p>\u00a9 2026 Example Fab. News goes to all.</p></footer>",
     "unseen_tip": '<span style="visibility:hidden">Your details are shared with our partners.</span>',
 }
 
