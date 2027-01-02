@@ -2173,8 +2173,8 @@ const profileField = (k) => {
   const gone = /^documents\.resume \(file not found: (.*)\)$/.exec(k);
   if (gone) return `your resume file (nothing is at ${gone[1]})`;
   // a transcript, reference list or certificate the profile names, whose file isn't there (never uploaded)
-  const doc = /^documents\.(transcripts|references|certificates) \(file not found: (.*)\)$/.exec(k);
-  if (doc) return `your ${{transcripts: "transcripts", references: "reference list", certificates: "certificates"}[doc[1]]} `
+  const doc = /^documents\.(cover_letter|transcripts|references|certificates) \(file not found: (.*)\)$/.exec(k);
+  if (doc) return `your ${{cover_letter: "cover letter", transcripts: "transcripts", references: "reference list", certificates: "certificates"}[doc[1]]} `
     + `file (nothing is at ${doc[2]})`;
   // (what to ask Claude for it, after a colon: only with Claude beside the desk, C7)
   const ask = (what) => state && state.standalone ? "" : `: ask Claude to "${what}"`;

@@ -2541,11 +2541,10 @@ class Desk:
         if not self._allowed(request, api=True):
             return self._forbidden()
         try:
-            named = config.Profile.load().get("documents.resume")
+            path = next(iter(config.Profile.load().document_files("resume")), None)
         except (ValueError, OSError) as e:
             return self._bad(e)
-        path = config.expand(named.strip()) if isinstance(named, str) else None
-        if path is None or not path.is_file():
+        if path is None:
             return JSONResponse({"error": "Your resume's file isn't there any more. Pick it again."}, status_code=404)
         if not await asyncio.to_thread(window.open_document, path):
             return JSONResponse({"error": "The file couldn't be opened."}, status_code=502)

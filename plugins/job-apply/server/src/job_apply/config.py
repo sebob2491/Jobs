@@ -14,10 +14,11 @@ import os
 import re
 import time
 import shutil
+import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path, PurePath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, TypeVar
 from urllib.parse import urlparse
 from urllib.request import url2pathname
@@ -154,15 +155,20 @@ def _usual_home() -> Path:
     return Path(USUAL_HOME).expanduser()
 
 
+# Macs and Windows take a folder's name in any case of letters (.Job-Apply is .job-apply there)
+NAMES_ANY_CASE = sys.platform in ("darwin", "win32")
+
+
 def _inside(path: PurePath, folder: PurePath) -> PurePath | None:
-    """Where in `folder` `path` is, as the two are written (on Windows in any case of letters, either slash, and with
-    the \\\\?\\ a long path may begin with); None outside it."""
+    """Where in `folder` `path` is, as the two are written (on a Mac and Windows in any case of letters; on Windows with
+    either slash, and with the \\\\?\\ a long path may begin with); None outside it."""
     flavour = type(path)
-    plain = [flavour(re.sub(r"^\\\\\?\\(?=[A-Za-z]:)", "", str(p))) for p in (path, folder)]
-    try:
-        return plain[0].relative_to(plain[1])
-    except ValueError:
+    plain = [flavour(re.sub(r"^\\\\\?\\(?=[A-Za-z]:)", "", str(p))).parts for p in (path, folder)]
+    any_case = NAMES_ANY_CASE or issubclass(flavour, PureWindowsPath)
+    mine, theirs = ([part.casefold() if any_case else part for part in parts] for parts in plain)
+    if mine[:len(theirs)] != theirs:
         return None
+    return flavour(*plain[0][len(theirs):])
 
 
 def _spellings(path: Path) -> list[Path]:
@@ -174,17 +180,15 @@ def _spellings(path: Path) -> list[Path]:
         return [written]
 
 
-def _beside_usual(folder: Path) -> bool:
-    """Is this the usual folder, or one named as another person's is, beside it (~/.job-apply-sam)?"""
-    usual = _usual_home()
-    return any(each.parent in _spellings(usual.parent) and each.name.lower().startswith(usual.name)
-               for each in _spellings(folder))
+def _same(folder: Path, other: Path) -> bool:
+    """Are the two one folder, however each is written or linked?"""
+    return any(_inside(a, b) == Path() for a in _spellings(folder) for b in _spellings(other))
 
 
 def _desk_folders() -> list[Path]:
-    """The desk folders in this home folder: the usual one, and each other ~/.job-apply... with a profile in it."""
+    """The desk folders in this home folder: the usual one and each other ~/.job-apply..., each with a profile in it."""
     usual = _usual_home()
-    found = [usual]
+    found = [usual] if (usual / "profile.yaml").is_file() else []
     try:
         for each in os.scandir(usual.parent):
             if each.name.lower().startswith(usual.name) and each.name != usual.name \
@@ -195,16 +199,14 @@ def _desk_folders() -> list[Path]:
     return found
 
 
-def _never_anothers(path: Path) -> Path:
-    """`path`, or, where it's in another person's desk folder here, the same place in this one's own: a profile made
-    from the template names ~/.job-apply/resume.pdf, which in a second person's folder is the first one's resume, and
-    that must never go into the second's application. Where the own place only links back to another's, a name with no
-    file at it. A desk kept anywhere else (JOB_APPLY_HOME) has nobody's beside it: its paths are as written."""
+def _never_anothers(path: Path, template: bool) -> Path:
+    """`path`, but never a file in another person's desk folder here. A profile made from the template names
+    ~/.job-apply/resume.pdf, which in a second person's folder (kept anywhere) is the first one's resume: that line alone
+    (`template`) is read as this folder's own resume.pdf.
+    Any other path into another's folder, and an own one that only links there, is a name with no file at it, so the desk says it isn't there rather than use another file."""
     own = home()
-    if not _beside_usual(own):
-        return path
     ours = _spellings(own)
-    others = [each for each in _desk_folders() if not set(_spellings(each)) & set(ours)]
+    others = [each for each in _desk_folders() if not _same(each, own)]
 
     def anothers(where: Path) -> PurePath | None:
         for spelled in _spellings(where):
@@ -215,10 +217,10 @@ def _never_anothers(path: Path) -> Path:
                     return within
         return None
 
+    if template and any(_same(each, _usual_home()) for each in others):
+        path = own / "resume.pdf"
     within = anothers(path) if others else None
-    if within is None:
-        return path
-    return own / within if anothers(own / within) is None else own / "not in this folder" / within
+    return path if within is None else own / "not in this folder" / within
 
 
 def own_file(url: str) -> bool:
@@ -235,8 +237,8 @@ def own_file(url: str) -> bool:
         if re.fullmatch(r"[A-Za-z]:", parsed.netloc):  # file://C:/Users/... (the drive read as the host)
             path = f"/{parsed.netloc}{path}"
         where = Path(url2pathname(path)).resolve()
-        return any(where == folder or folder in where.parents
-                   for folder in (each.resolve() for each in [home(), *_desk_folders()]))
+        return any(_inside(where, folder.resolve()) is not None
+                   for folder in [home(), _usual_home(), *_desk_folders()])
     except (OSError, ValueError):
         return True
 
@@ -281,12 +283,19 @@ def applications_dir() -> Path:
     return home() / "applications"
 
 
+def _from_home(folder: Path) -> str:
+    """`folder` as a profile's line names it: from the home folder (~/...) where it's in it, else the whole path."""
+    written = Path(os.path.abspath(folder))
+    within = _inside(written, Path(os.path.abspath(Path("~").expanduser())))
+    return written.as_posix() if within is None else (PurePosixPath("~") / within.as_posix()).as_posix()
+
+
 def template_resume(folder: Path) -> str:
-    """The template's documents.resume in `folder`'s profile, as its line says it: another person's folder beside the
-    usual one names its own file."""
-    if not _beside_usual(folder):
+    """The template's documents.resume in `folder`'s profile, as its line says it: every folder but the usual one names
+    its own file."""
+    if _same(folder, _usual_home()):
         return f"{USUAL_HOME}/resume.pdf"
-    named = f"~/{folder.name}/resume.pdf"
+    named = f"{_from_home(folder)}/resume.pdf"
     return named if re.fullmatch(r"~/[\w./-]+", named) else json.dumps(named, ensure_ascii=False)
 
 
@@ -301,10 +310,12 @@ def ensure_home() -> Path:
     if not profile.exists() and TEMPLATE_PROFILE.exists():
         if (resume := template_resume(h)) == template_resume(_usual_home()):
             shutil.copy(TEMPLATE_PROFILE, profile)
-        else:  # (the template names the usual folder's resume: this one names its own)
+        else:  # (the template names the usual folder: this one names its own)
             words = TEMPLATE_PROFILE.read_bytes().decode("utf-8")
-            words = words.replace(f"resume: {template_resume(_usual_home())}", f"resume: {resume}", 1)
-            profile.write_bytes(words.replace(f"{USUAL_HOME}/", f"~/{h.name}/").encode("utf-8"))
+            before, line, after = words.partition(f"resume: {template_resume(_usual_home())}")
+            own = f"{_from_home(h)}/"
+            before, after = (part.replace(f"{USUAL_HOME}/", own) for part in (before, after))
+            profile.write_bytes((before + (f"resume: {resume}" if line else "") + after).encode("utf-8"))
     return h
 
 
@@ -313,7 +324,8 @@ def expand(p: str | None) -> Path | None:
     (_never_anothers)."""
     if not p:
         return None
-    return _never_anothers(Path(os.path.expandvars(str(p))).expanduser())
+    template = str(p).strip() == f"{USUAL_HOME}/resume.pdf"
+    return _never_anothers(Path(os.path.expandvars(str(p))).expanduser(), template)
 
 
 SUBMIT_MODES = {"review", "auto", "dry_run"}
@@ -844,8 +856,8 @@ class Profile:
         without a start or end month, which Workday asks for every job (someone who doesn't
         remember an old job's months can still apply where they aren't asked); the schools
         without a degree written ("Some college (no degree)" where none was finished: Workday's
-        Degree box asks); the background questions not answered yet; and the transcripts, reference
-        list or certificates it names whose file isn't there."""
+        Degree box asks); the background questions not answered yet; and the cover letter,
+        transcripts, reference list or certificates it names whose file isn't there."""
         from .autofill import undated_jobs  # (autofill reads profiles: imported when asked)
 
         gaps = []
@@ -868,6 +880,8 @@ class Profile:
         # (and a transcript, reference list or certificate it names that isn't there: never uploaded, so said. One it
         # doesn't name isn't: most forms never ask, and the desk says the slot where one does)
         gaps += [f"documents.{slot} (file not found: {path})" for slot, path in self.missing_documents()]
+        gaps += [f"documents.cover_letter (file not found: {path})"
+                 for path in self.document_paths("cover_letter") if not path.is_file()]
         return gaps
 
     def document_paths(self, slot: str) -> list[Path]:

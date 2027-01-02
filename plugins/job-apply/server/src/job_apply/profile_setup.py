@@ -809,7 +809,7 @@ def file_said(path: Path | None) -> dict[str, str] | None:
         day = date.fromtimestamp(path.stat().st_mtime).isoformat()
         if path.parent.resolve() != config.home().resolve() or path.name not in [f"resume{k}" for k in RESUME_KINDS]:
             return {"name": path.name, "day": day, "how": "changed"}
-        with contextlib.suppress(OSError, ValueError):
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):  # (a damaged note: its day says which)
             note = json.loads(path.with_name(PICKED_NOTE).read_text(encoding="utf-8"))
             if isinstance(note, dict) and isinstance(note.get("name"), str) and note["name"] \
                     and note.get("sha256") == config.file_sha256(path):

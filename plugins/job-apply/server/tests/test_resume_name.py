@@ -129,6 +129,26 @@ def test_what_went_in_names_the_picked_file_and_a_later_pick_changes_nothing(job
     assert fill(job).went_in.public()["files"] == [{"label": "Resume", "name": "resume.pdf"}]
 
 
+@pytest.mark.parametrize("note", [{}, {"day": 3}, {"day": None}])
+def test_a_note_with_no_day_or_one_that_isnt_text_says_the_day(job_apply_home, note):
+    resume = job_apply_home / "resume.pdf"
+    _old(resume)
+    (job_apply_home / "resume.picked.json").write_text(
+        json.dumps({"name": NAME, "sha256": config.file_sha256(resume), **note}), encoding="utf-8")
+    assert profile_setup.file_said(resume) == {"name": "", "day": "2026-12-03", "how": "added"}
+
+
+def test_open_takes_the_first_of_a_list_of_resumes(srv, job_apply_home, monkeypatch):
+    opened = []
+    monkeypatch.setattr(window, "open_document", lambda path: opened.append(path) or True)
+    path = job_apply_home / "profile.yaml"
+    path.write_text(config.set_yaml_value(path.read_text(encoding="utf-8"), ("documents", "resume"),
+                                          [str(job_apply_home / "gone.pdf"), str(job_apply_home / "resume.pdf")]),
+                    encoding="utf-8")
+    assert _calls(_desk(srv), [("POST", "/api/open/resume", None)]) == [(200, {"opened": True})]
+    assert opened == [job_apply_home / "resume.pdf"]
+
+
 @pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
 def test_settings_and_the_setup_window_say_it_and_open_it(srv, job_apply_home, monkeypatch):
     opened = []

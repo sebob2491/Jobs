@@ -1,6 +1,5 @@
 """A second person's desk folder (JOB_APPLY_HOME=~/.job-apply-sam) never uses the first one's files."""
 
-import os
 import sys
 from pathlib import Path, PureWindowsPath
 
@@ -62,25 +61,43 @@ def test_with_a_resume_only_in_the_first_the_second_has_none(sam):
     assert letters.resume_source(prof) == ("", None)
 
 
+def refused(written, own):
+    """A path into another's folder: no file is found at it, in this folder or theirs."""
+    found = config.expand(written)
+    return found and own in found.parents and not found.exists()
+
+
 @pytest.mark.parametrize("slot", SLOTS)
-def test_every_document_the_profile_names_is_its_own(top, sam, slot):
-    first = top / ".job-apply" / "documents" / "x.pdf"
-    first.parent.mkdir()
-    first.write_bytes(b"%PDF-1.4 the first's")
+def test_another_path_into_the_firsts_folder_is_missing_and_said_never_swapped(top, sam, slot):
+    for folder, words in ((top / ".job-apply", b"the first's"), (sam, b"sam's")):
+        (folder / "documents").mkdir()
+        (folder / "documents" / "x.pdf").write_bytes(b"%PDF-1.4 " + words)
     made(sam, **{slot: "~/.job-apply/documents/x.pdf"})
-    assert config.Profile.load().document_files(slot) == []
-    (sam / "documents").mkdir()
-    (sam / "documents" / "x.pdf").write_bytes(b"%PDF-1.4 sam's")
-    assert config.Profile.load().document_files(slot) == [sam / "documents" / "x.pdf"]
+    prof = config.Profile.load()
+    assert prof.document_files(slot) == []
+    if slot != "resume":
+        [line] = [g for g in prof.profile_gaps() if g.startswith(f"documents.{slot} ")]
+    else:
+        [line] = [m for m in prof.missing_required() if m.startswith("documents.resume ")]
+    assert "file not found" in line and "x.pdf" in line
+
+
+def test_a_third_folders_resume_is_never_swapped_for_the_firsts(top, monkeypatch):
+    made(top / ".job-apply-backup", b"%PDF-1.4 a backup", resume="~/.job-apply-backup/resume.pdf")
+    made(top / ".job-apply", b"%PDF-1.4 the first's", resume="~/.job-apply-backup/resume.pdf")
+    assert config.Profile.load().document_files("resume") == []
+    assert [m for m in config.Profile.load().missing_required() if "documents.resume (file not found" in m]
 
 
 def test_however_the_first_folders_file_is_written(top, sam, monkeypatch):
     first, own = top / ".job-apply" / "resume.pdf", sam / "resume.pdf"
+    own.write_bytes(b"%PDF-1.4 sam's")
     monkeypatch.setenv("WHERE", str(top))
     monkeypatch.chdir(top)
+    assert config.expand(TEMPLATES) == own
     for written in (str(first), first.as_posix(), "$WHERE/.job-apply/resume.pdf",
                     "~/.job-apply-sam/../.job-apply/resume.pdf", ".job-apply/resume.pdf"):
-        assert config.expand(written) == own, written
+        assert refused(written, sam), written
     elsewhere = top / "Documents" / "mine.pdf"
     for theirs in (elsewhere, own, top / ".job-applying.pdf", top / "job-apply" / "resume.pdf"):
         assert config.expand(str(theirs)) == theirs
@@ -98,8 +115,7 @@ def test_however_windows_writes_it(top, sam):
     first = str(top / ".job-apply" / "resume.pdf")
     for written in (r"~\.job-apply\resume.pdf", r"%USERPROFILE%\.job-apply\resume.pdf", first.upper(),
                     "\\\\?\\" + first):
-        found = config.expand(written)
-        assert os.path.normcase(found) == os.path.normcase(sam / "resume.pdf"), written
+        assert refused(written, sam), written
 
 
 @pytest.mark.parametrize("written, within", [
@@ -123,7 +139,7 @@ def _link(at: Path, to: Path, folder=False):
 def test_a_link_to_the_firsts_file_is_the_firsts(top, sam):
     first = top / ".job-apply" / "resume.pdf"
     _link(top / "resume.pdf", first)
-    assert config.expand("~/resume.pdf") == sam / "resume.pdf"
+    assert refused("~/resume.pdf", sam)
     _link(sam / "resume.pdf", first)
     for written in (TEMPLATES, "~/.job-apply-sam/resume.pdf"):
         found = config.expand(written)
@@ -140,7 +156,7 @@ def test_folders_that_are_links_themselves(top, tmp_path, monkeypatch):
     monkeypatch.setenv("JOB_APPLY_HOME", str(top / ".job-apply-me"))
     assert config.expand(TEMPLATES) == top / ".job-apply" / "resume.pdf"
     monkeypatch.delenv("JOB_APPLY_HOME")
-    assert config.expand(str(there / "resume.pdf")) == top / ".job-apply" / "resume.pdf"
+    assert refused(str(there / "resume.pdf"), top / ".job-apply")
 
 
 def test_the_first_folder_is_as_it_was(top, sam, monkeypatch):
@@ -159,23 +175,54 @@ def test_the_first_folder_is_as_it_was(top, sam, monkeypatch):
 def test_the_first_never_uses_the_seconds_either(top, sam, monkeypatch):
     monkeypatch.delenv("JOB_APPLY_HOME")
     (sam / "only.pdf").write_bytes(b"%PDF-1.4 sam's")
-    assert config.expand("~/.job-apply-sam/only.pdf") == top / ".job-apply" / "only.pdf"
+    assert refused("~/.job-apply-sam/only.pdf", top / ".job-apply")
 
 
-def test_a_folder_kept_elsewhere_reads_paths_as_written(top, tmp_path, monkeypatch):
-    monkeypatch.setenv("JOB_APPLY_HOME", str(made(tmp_path / "elsewhere", resume=TEMPLATES)))
-    assert config.expand(TEMPLATES) == top / ".job-apply" / "resume.pdf"
+ELSEWHERE = ["job-apply-sam", ".jobapply-sam", "Sam/.job-apply", ".job-apply/sam", "../outside home"]
 
 
-@pytest.mark.parametrize("name", [".job-apply-sam", ".job-apply-sam b #2"])
+@pytest.mark.parametrize("name", ELSEWHERE)
+def test_a_folder_kept_anywhere_never_reads_the_firsts_resume(top, monkeypatch, name):
+    folder = made(top / name, resume=TEMPLATES)
+    monkeypatch.setenv("JOB_APPLY_HOME", str(folder))
+    assert config.Profile.load().document_files("resume") == []
+    assert refused(str(top / ".job-apply" / "resume.pdf"), folder)
+    (folder / "resume.pdf").write_bytes(b"%PDF-1.4 sam's")
+    [found] = config.Profile.load().document_files("resume")
+    assert found.resolve() == (folder / "resume.pdf").resolve()
+
+
+@pytest.mark.parametrize("name", [".job-apply-sam", ".job-apply-sam b #2", *ELSEWHERE])
 def test_a_new_folders_template_names_its_own(top, monkeypatch, name):
     folder = top / name
     monkeypatch.setenv("JOB_APPLY_HOME", str(folder))
     config.ensure_home()
-    named = Path(config.Profile.load().get("documents.resume")).expanduser()
-    assert named == folder / "resume.pdf"
+    said = config.Profile.load().get("documents.resume")
+    assert Path(said).expanduser().resolve() == (folder / "resume.pdf").resolve()
+    assert said.startswith("~/") != (name == "../outside home")
     text = (folder / "profile.yaml").read_text(encoding="utf-8")
-    assert "~/.job-apply/" not in text and "# default resume (PDF or DOCX)" in text
+    assert "~/.job-apply/r" not in text and "# default resume (PDF or DOCX)" in text
+    assert "sam/sam" not in text
+
+
+def test_moved_to_another_folder_alone_the_old_ones_files_are_still_found(top, monkeypatch):
+    old = top / ".job-apply"
+    (old / "profile.yaml").unlink()
+    (old / "cv.pdf").write_bytes(b"%PDF-1.4 mine")
+    folder = made(top / ".job-apply-2", resume="~/.job-apply/cv.pdf")
+    monkeypatch.setenv("JOB_APPLY_HOME", str(folder))
+    assert config.Profile.load().document_files("resume") == [old / "cv.pdf"]
+    made(folder, resume=TEMPLATES)
+    assert config.Profile.load().document_files("resume") == [old / "resume.pdf"]
+    assert config.own_file((old / "secrets.yaml").as_uri())
+
+
+def test_where_names_are_read_in_any_case_the_folders_are_too(top, sam, monkeypatch):
+    monkeypatch.setattr(config, "NAMES_ANY_CASE", True, raising=False)
+    assert refused("~/.Job-Apply/documents/x.pdf", sam)
+    assert config.own_file((top / ".JOB-APPLY" / "secrets.yaml").as_uri())
+    monkeypatch.setenv("JOB_APPLY_HOME", str(top / ".JOB-APPLY"))
+    assert config.expand(str(top / ".job-apply" / "resume.pdf")) == top / ".job-apply" / "resume.pdf"
 
 
 @pytest.mark.parametrize("line", ["old", "new"])
@@ -209,4 +256,6 @@ def test_the_firsts_file_is_never_uploaded(srv, top, sam):
     assert run(run(srv.browser.page()).evaluate(sent)) is None and not done["ok"]
     (sam / "resume.pdf").write_bytes(b"%PDF-1.4 sam's")
     [done] = run(srv.browser.fill([{"id": field["id"], "value": first}]))
+    assert not done["ok"]  # (still the first's, though sam has one by that name)
+    [done] = run(srv.browser.fill([{"id": field["id"], "value": TEMPLATES}]))
     assert done["ok"] and run(run(srv.browser.page()).evaluate(sent)) == "%PDF-1.4 sam's"
