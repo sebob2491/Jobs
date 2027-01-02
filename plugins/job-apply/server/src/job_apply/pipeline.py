@@ -2484,6 +2484,7 @@ class _Pass:
     reloaded: set[tuple[Any, ...]] = field(default_factory=set)
     # pages a press led to loaded again for coming up blank, by address (_nothing_drawn)
     blank_loads: dict[str, int] = field(default_factory=dict)
+    hung_answered: int = 0  # times a page found hung answered after all (Applier._page_hung)
     hung_reopened: bool = False  # a page that answered nothing was opened again in a new tab (Applier._page_hung)
     account_waited: bool = False
     sign_ins: dict[str, int] = field(default_factory=dict)  # what the saved password was used for on this pass
@@ -8006,11 +8007,26 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     "there's more, then press Carry on.", code="too_long")
 
     async def _page_hung(self, run: Run, ps: _Pass, data: dict[str, Any]) -> _Then:
-        """The page answers no script (a Workday after its sign-in): its address opened once a pass in a fresh tab, a
-        GET, so nothing a form sent is sent again; the job's own address instead after a sign-in's, an account's or a
-        reset's form. Never after a press that may have sent the application. Hung there too, it's said."""
+        """The page answers no script (a Workday after its sign-in). Only a tab this pass opened itself, with no form
+        of the application filled and nothing of the person's in it, is replaced: its address opened once a pass in a
+        fresh tab, a GET, so nothing a form sent is sent again (the job's own address instead after a sign-in's, an
+        account's or a reset's form). Every other tab is kept as it is, and said. A press of the person's own that
+        may have sent it, or one that can't be known with a form up, is asked about first."""
         srv = self.srv
         whose = _whose(run, data)
+        # (a page only slow answers here, and is looked at again: twice at most a pass)
+        if ps.hung_answered < 2 and run.page is not None and await srv.browser.answers(run.page):
+            ps.hung_answered += 1
+            return _Then.AGAIN
+        hands = self._hears.get(run.job_id)
+        if words := self._their_send(run):
+            assert hands is not None
+            await self._bring_forward(run)
+            with contextlib.suppress(_NotKept):
+                self._may_send(run, hands.on or data, words, yours=True)
+            run.maybe_sent, run.maybe_yours = words, True
+            self._said_maybe_sent(run)
+            return _Then.STOP
         if run.may_resend or run.maybe_in:
             await self._bring_forward(run)
             self._said_maybe_sent(run)
@@ -8020,6 +8036,20 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._pause(run, "stuck", f"{_cap(whose)} page stopped answering after Submit was pressed for this job. "
                         "Don't reload it: check your email or the site for a confirmation, then press \u201cI "
                         "submitted it myself\u201d if it went through.", code="check_submit")
+            return _Then.STOP
+        if run.seen_form and (hands is None or not hands.here):  # (not heard there: what was pressed isn't known)
+            await self._bring_forward(run)
+            run.pressed_before, run.thanked = True, ()  # (Submit for me never presses it)
+            self._pause(run, "check_submit", f"{_cap(whose)} page stopped answering with its form filled in, and I "
+                        "can't tell whether anything was pressed on it, so it may have gone in. Check your email or "
+                        "the site: if it did, press \u201cI submitted it myself\u201d; if it didn't, reload the page "
+                        "in the desk's browser window, then press Carry on.", code="check_submit")
+            return _Then.STOP
+        theirs = _persons_hands(run) or run.in_their_hands or hands is not None and bool(hands.acts)
+        if not ps.hung_reopened and (not run.opened_fresh or run.seen_form or theirs):
+            await self._bring_forward(run)
+            self._pause(run, "stuck", f"{_cap(whose)} page stopped answering. I've kept its tab as it is: reload the "
+                        "page there (in the desk's browser window), then press Carry on.", code="page_hung")
             return _Then.STOP
         if ps.hung_reopened:
             await self._bring_forward(run)

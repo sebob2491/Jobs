@@ -195,13 +195,14 @@ def _quiet(task: asyncio.Future) -> None:
         task.exception()
 
 
-async def _bounded(coro: Any, seconds: float | None = None) -> Any:
+async def _bounded(coro: Any, seconds: float | None = None, main: bool = False) -> Any:
     """A read of a page that a hung script never answers, given up after READ_TIMEOUT seconds (raises _Hung), so it
     never holds the browser's lock for good (the review of 0.3.188: the title and the page's words were still
     unbounded after the form read was bounded). Not asyncio.wait_for: on Python 3.10 it drops a cancellation that
     comes as the read ends, and the desk's worker, told to stop, went on for ever (CI's 3.10 run of 0.3.188).
-    A tab that answered a whole READ_TIMEOUT read with nothing is hung: its next reads are given HUNG_READ_TIMEOUT
-    alone, so a pass of a dozen reads doesn't wait a dozen times over."""
+    A tab whose own page (`main`: its main frame's read, never an embed's) answered a whole READ_TIMEOUT read with
+    nothing is hung: its next reads are given HUNG_READ_TIMEOUT alone, so a pass of a dozen reads doesn't wait a dozen
+    times over."""
     tab = _READING.get()
     wait = READ_TIMEOUT if seconds is None else seconds
     task = asyncio.ensure_future(coro)
@@ -214,10 +215,10 @@ async def _bounded(coro: Any, seconds: float | None = None) -> Any:
     if not done:
         task.cancel()
         task.add_done_callback(_quiet)
-        if seconds is None and tab is not None:
+        if main and tab is not None:
             _HUNG_TABS.add(tab)
         raise _Hung()
-    if seconds is None:
+    if main:
         _HUNG_TABS.discard(tab)
     return task.result()
 
@@ -225,7 +226,7 @@ async def _bounded(coro: Any, seconds: float | None = None) -> Any:
 async def _page_title(page: Page) -> str:
     """A page's title, or "" from a page that hangs."""
     try:
-        return await _bounded(page.title())
+        return await _bounded(page.title(), main=True)
     except _Hung:
         return ""
 
@@ -1308,7 +1309,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             try:
                 # (a frame whose page has hung gives no answer: bounded, so it never holds the
                 # lock, the review of Oct 15)
-                data = await _bounded(frame.evaluate(EXTRACT_JS, prefix))
+                data = await _bounded(frame.evaluate(EXTRACT_JS, prefix), main=frame is page.main_frame)
             except _Hung:
                 if frame is page.main_frame:
                     result["hung"] = True  # (read again at once would only wait as long again: inspect stops)
@@ -1357,6 +1358,20 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         if not result.get("hung"):  # (a frame that never answers is no hung page: the page itself answered)
             _HUNG_TABS.discard(page)
         return result
+
+    async def answers(self, page: Page) -> bool:
+        """Does the tab's own page answer a read now, given a whole READ_TIMEOUT whatever it was found to be before?
+        Asked before anything is closed or stopped for a page that hung."""
+        async with self._lock:
+            _HUNG_TABS.discard(page)
+            try:
+                await _bounded(page.evaluate("1"), READ_TIMEOUT)
+            except _Hung:
+                _HUNG_TABS.add(page)
+                return False
+            except PlaywrightError:
+                return True  # (gone elsewhere meanwhile: looked at again)
+            return True
 
     async def _mark_signed(self, page: Page, data: dict[str, Any]) -> None:
         """Each box that would sign, for the person, an agreement that gives up a right marked with what says so
@@ -1495,7 +1510,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 if frame is not page.main_frame and _MEDIA_FRAME.match(frame.url):
                     continue
                 try:
-                    t = await _bounded(frame.evaluate(VISIBLE_TEXT_JS))
+                    t = await _bounded(frame.evaluate(VISIBLE_TEXT_JS), main=frame is page.main_frame)
                 except (PlaywrightError, _Hung):
                     continue
                 if t:
