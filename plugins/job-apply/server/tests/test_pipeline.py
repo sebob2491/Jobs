@@ -20303,6 +20303,7 @@ def test_a_reset_email_is_looked_for_from_when_the_desk_asked_for_it(srv, monkey
     run(applier._check_mail(r))
     assert asked == [("reset", r.reset_at)] and r.reset_at < r.paused_at, (asked, r.mail_last)
     other.resetting = False  # (waiting on a code or a confirmation link instead)
+    r.status = "queued"  # (the first is past its wait: one employer's take turns)
     run(applier._check_mail(other))
     assert asked[1:] == [("link", other.paused_at)], asked
 
@@ -20316,6 +20317,7 @@ def test_a_reset_link_opened_once_is_never_opened_again(srv, monkeypatch):
     inbox.append(pipeline.mailbox.Found("reset", first_link, "workday.kla.com", first.reset_at + 1))
     run(applier._check_mail(first))
     assert opened == [first_link] and first.mail_done, (opened, first.mail_last)
+    first.status = "queued"  # (past its wait: one employer's take turns)
     run(applier._check_mail(second))  # the same email: its link spent, passed over
     assert opened == [first_link] and not second.mail_done and "opened already" in second.mail_last, second.mail_last
     second_link = "https://kla.wd1.myworkdayjobs.com/Search/passwordReset?token=second"
