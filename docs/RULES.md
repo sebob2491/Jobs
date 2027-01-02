@@ -273,6 +273,16 @@ a shorter line elsewhere, or not having been read.
     request's query, never wider, never `in:anywhere`), and the desk applies the same checks to them as to
     the inbox's (`mailbox.pick`) and types the code itself; Claude never sends, deletes, labels or marks mail,
     and a password reset's email is never asked of it (resets stay with the app password: the owner's call, Oct 21);
+  - an employer's jobs waiting on emailed codes take turns, as a late code can't be told from the next job's by its
+    time. The first to wait is looked for first: its code is the newest from before the next one's mail began, else
+    the first after it, but nothing that came more than 3 minutes (`CODE_LATE`) after its own began once the next
+    one's had. Where the person's Carry on sent a held job past the wait, the earlier one claims nothing that came
+    after that job's began, and that job nothing until the earlier one's 3 minutes are over: what came between is
+    neither's, and is theirs to enter. A code the site turned down is never typed again; only one from after the desk
+    typed it is used for that job, and what can't be told from a newer job's late code is left to the person. A wait
+    for a link or a password reset takes no turn. While a job waits, no other of its employer's takes a step that may
+    send a code, until the mail's window ends, its tab is lost, or 30 minutes by the clock (longer only while the person
+    is at work there);
   - never ask for a password in chat (the desk page holds them).
   - a site password is shown on the desk page only when the person presses Show or Copy there, on a desk opened on
     its own (never inside Claude); the inbox app password and the API key are never shown, and the password routes

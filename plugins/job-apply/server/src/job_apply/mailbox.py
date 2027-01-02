@@ -419,7 +419,7 @@ def _code_in(subject: str, texts: list[str]) -> str | None:
 def search(address: str, password: str, since: float, allowed: set[str], want: str,
            allowed_link: Callable[[str], bool] = lambda url: False, before: float | None = None,
            look_back: float = LOOK_BACK, others: Callable[[str, str], bool] | None = None,
-         split: float | None = None, spent: Callable[[str, str, float], bool] | None = None) -> Found | None:
+           split: float | None = None, spent: Callable[[str, str, float], bool] | None = None) -> Found | None:
     """The newest code (want="code"), confirmation link (want="link") or password reset link
     (want="reset") from an allowed
     sender that arrived after `since` (a time.time()) less `look_back`, and before `before`
