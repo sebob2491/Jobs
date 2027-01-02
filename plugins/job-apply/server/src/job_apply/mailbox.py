@@ -419,7 +419,8 @@ def _code_in(subject: str, texts: list[str]) -> str | None:
 def search(address: str, password: str, since: float, allowed: set[str], want: str,
            allowed_link: Callable[[str], bool] = lambda url: False, before: float | None = None,
            look_back: float = LOOK_BACK, others: Callable[[str, str], bool] | None = None,
-           split: float | None = None, spent: Callable[[str, str, float], bool] | None = None) -> Found | None:
+           split: float | None = None, spent: Callable[[str, str, float], bool] | None = None,
+           passed: set[str] | None = None) -> Found | None:
     """The newest code (want="code"), confirmation link (want="link") or password reset link
     (want="reset") from an allowed
     sender that arrived after `since` (a time.time()) less `look_back`, and before `before`
@@ -431,12 +432,12 @@ def search(address: str, password: str, since: float, allowed: set[str], want: s
     box, host = connect(address, password)
     try:
         args = (since, allowed, want, allowed_link, before, look_back)
-        found = _scan(box, "INBOX", *args, others=others, split=split, spent=spent)
+        found = _scan(box, "INBOX", *args, others=others, split=split, spent=spent, passed=passed)
         if found is None:
             try:
                 junk = junk_folder(box)
                 found = _scan(box, quoted(junk), *args, signed_only=True, others=others,
-                              split=split, spent=spent) if junk else None
+                              split=split, spent=spent, passed=passed) if junk else None
             except imaplib.IMAP4.error:  # a Spam folder that won't open: the inbox's answer (none) stands
                 found = None
             if found is not None:
@@ -464,7 +465,8 @@ def signed_by_sender(head: email.message.Message) -> bool:
 def _scan(box: imaplib.IMAP4, folder: str, since: float, allowed: set[str], want: str,
           allowed_link: Callable[[str], bool], before: float | None, look_back: float,
           signed_only: bool = False, others: Callable[[str, str], bool] | None = None,
-          split: float | None = None, spent: Callable[[str, str, float], bool] | None = None) -> Found | None:
+          split: float | None = None, spent: Callable[[str, str, float], bool] | None = None,
+          passed: set[str] | None = None) -> Found | None:
     """search's answer from one folder. `signed_only` (the Spam folder, where mail that only claims a
     sender ends up): only mail the mail service found really sent from its sender's domain (DMARC, or
     DKIM signed by that domain, in its Authentication-Results)."""
@@ -481,9 +483,14 @@ def _scan(box: imaplib.IMAP4, folder: str, since: float, allowed: set[str], want
     for received, mid, head in headers(box, ids, fields):
         sender = str(head.get("From") or "")
         if signed_only and not signed_by_sender(head):
+            if passed is not None and in_window(sender, "", received, since, allowed, before, look_back):
+                passed.add("unsigned")
             continue
         if in_window(sender, str(head.get("Subject") or ""), received, since, allowed, before, look_back, others):
             wanted.append((received, mid, sender))
+        else:
+            note_passed(passed, sender, str(head.get("Subject") or ""), received, since, allowed, before, look_back,
+                        others)
     for received, mid, sender in sorted(wanted, key=lambda w: by_turn(w[0], split)):
         _, parts = box.fetch(mid, "(BODY.PEEK[])")  # type: ignore[arg-type]  # imaplib takes bytes too
         raw = next((p for p in parts if isinstance(p, tuple)), None)
@@ -497,6 +504,8 @@ def _scan(box: imaplib.IMAP4, folder: str, since: float, allowed: set[str], want
             continue
         if value and not (spent is not None and spent(_found_from(sender), value, received)):
             return Found(want, value, _found_from(sender), received)
+        if passed is not None:
+            passed.add("spent" if value else "unread")
     return None
 
 
@@ -527,6 +536,19 @@ def in_window(sender: str, subject: str, received: float, since: float, allowed:
             and not (others is not None and others(_domain(sender), subject)))
 
 
+def note_passed(passed: set[str] | None, sender: str, subject: str, received: float, since: float,
+                allowed: set[str], before: float | None, look_back: float,
+                others: Callable[[str, str], bool] | None) -> None:
+    """Why a message from an allowed sender, come since the wait began, is passed over by its header: added to `passed`
+    (the card says it in words). Nothing of the message itself is kept."""
+    if passed is None or received < since - look_back or not sender_allowed(sender, allowed):
+        return
+    if before is not None and received >= before:
+        passed.add("later")
+    elif others is not None and others(_domain(sender), subject):
+        passed.add("other")
+
+
 def found_in(want: str, subject: str, texts: list[str], links: list[str],
              allowed_link: Callable[[str], bool]) -> str | None:
     """The code (want="code"), confirmation link ("link") or password reset link ("reset") in a message, by its subject,
@@ -551,10 +573,16 @@ class Mail:
 def pick(mails: list[Mail], since: float, allowed: set[str], want: str,
          allowed_link: Callable[[str], bool] = lambda url: False, before: float | None = None,
          look_back: float = LOOK_BACK, others: Callable[[str, str], bool] | None = None,
-         split: float | None = None, spent: Callable[[str, str, float], bool] | None = None) -> Found | None:
+         split: float | None = None, spent: Callable[[str, str, float], bool] | None = None,
+         passed: set[str] | None = None) -> Found | None:
     """search's answer from messages read elsewhere (the Gmail connector's, handed to the desk by Claude): the newest
     code, link or reset that passes the very checks search makes (in_window, then found_in), or None."""
-    wanted = [m for m in mails if in_window(m.sender, m.subject, m.received, since, allowed, before, look_back, others)]
+    wanted = []
+    for m in mails:
+        if in_window(m.sender, m.subject, m.received, since, allowed, before, look_back, others):
+            wanted.append(m)
+        else:
+            note_passed(passed, m.sender, m.subject, m.received, since, allowed, before, look_back, others)
     for m in sorted(wanted, key=lambda m: by_turn(m.received, split)):
         try:
             value = found_in(want, m.subject, m.texts, m.links, allowed_link)
@@ -562,6 +590,8 @@ def pick(mails: list[Mail], since: float, allowed: set[str], want: str,
             continue
         if value and not (spent is not None and spent(_found_from(m.sender), value, m.received)):
             return Found(want, value, _found_from(m.sender), m.received)
+        if passed is not None:
+            passed.add("spent" if value else "unread")
     return None
 
 

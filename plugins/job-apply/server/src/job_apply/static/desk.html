@@ -2341,6 +2341,8 @@ function patch(container, entries) {
       container.insertBefore(el, ref);
       if (held && document.activeElement !== held) held.focus({preventScroll: true});
     }
+    for (const box of el.querySelectorAll("[data-mail-domain]"))  // (typed, then the card drawn again: kept)
+      if (!box.value && mailTyped.has(box.dataset.mailDomain)) box.value = mailTyped.get(box.dataset.mailDomain);
     if (refocus) {
       const again = el.querySelector(refocus) || (refocusElse ? el.querySelector(refocusElse) : null);
       // (a control inside a <details> had the focus with it open, as a menu's choice: open again, or it can't take it)
@@ -3453,6 +3455,24 @@ document.addEventListener("change", (e) => {
 
 // Enter in a card's one-line box would submit its form, which reloads the page: its own button sends the answers
 document.addEventListener("submit", (e) => { if (e.target.matches?.("form[data-answer]")) e.preventDefault(); });
+// "It came from ..." on a card waiting for an emailed code; what's typed is kept over the card's redraws
+const mailTyped = new Map();
+document.addEventListener("input", (e) => {
+  const box = e.target.closest?.("[data-mail-domain]");
+  if (box) mailTyped.set(box.dataset.mailDomain, box.value);
+});
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest?.("form[data-mail-form]");
+  if (!form) return;
+  e.preventDefault();
+  const job = form.dataset.mailForm, domain = form.querySelector("input").value;
+  try {
+    const out = await api(`/api/job/${job}/mail_from`, {domain});
+    mailTyped.delete(job);
+    form.reset();
+    toast(out.note);
+  } catch (err) { toast(err.message || "That wasn't kept."); }
+});
 
 // Suggested answers (similar.py): a question the desk found to mean the same as one the person answered before has
 // `similar` in its run. The earlier question and the person's answer come only from /api/similar, asked once per
@@ -4461,6 +4481,9 @@ document.addEventListener("toggle", (e) => {
 const ROW_ICON = {questions: ["i-ask", "indigo"], sign_in: ["i-key", "amber"], email_code: ["i-mail", "amber"],
   bot_check: ["i-shield", "gray"], tailor: ["i-file", "gray"], cover_letter: ["i-pen", "indigo"],
   maybe_duplicate: ["i-alert", "amber"], posting_changed: ["i-alert", "amber"]};
+// (whose mail the desk looks for while a job waits for an emailed code, and where the person says theirs came from)
+const mailSenders = (r) => r.status === "needs_you" && (r.mail_from || []).length
+  ? `<div data-mail-senders><p class="small">The desk looks for mail from ${esc(r.mail_from.join(", "))}. A code from any other address isn't read.</p>${r.mail_passed ? `<p class="small">${esc(r.mail_passed)}</p>` : ""}<form data-mail-form="${r.job_id}"><label class="small">It came from <input data-mail-domain="${r.job_id}" placeholder="example.com" autocomplete="off" spellcheck="false" maxlength="100"></label> <button class="btn sm" type="submit">Look again</button></form></div>` : "";
 function taskCard(r, list) {
   const [said, cls] = runPill(r);
   // (its emailed code or link, asked of Claude in the chat: read through the Gmail connector, typed in by the desk)
@@ -4529,7 +4552,7 @@ function taskCard(r, list) {
   const wayOut = (checked || turnedAway) && webUrl(r.posting)
     ? `<p class="small" data-own-browser>${ownLine}</p>${handoffPanel(r)}` : "";
   const first = firstOne ? `<p class="first-one" data-first-one="${id}">${FIRST_SAYS}</p>` : "";
-  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${first}${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}${mailOffer(r)}</div>`;
+  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${first}${wayOut}${mailWait}${mailSenders(r)}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}${mailOffer(r)}</div>`;
   const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.row_text || q.after ? `${q.label} ${q.row_text || q.after}` : q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}` + (firstOne ? ":first" : "");
   return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}"${r.watching ? ` data-watching="1"` : ""} data-task="${id}" role="group">${row}${body}</div>`};
 }
@@ -4718,7 +4741,7 @@ function workCard(r) {
     <div class="head"><b>${esc(r.title)}</b>${pickedSaid(r)}<span>${esc(r.company)}</span>${since}</div>
     <div class="steps" aria-hidden="true">${STEPS.map((_, i) => `<i class="${i < at ? "done" : i === at ? "now" : ""}"></i>`).join("")}</div>
     <div class="steplabels">${STEPS.map((s, i) => `<span${i === at ? ` class="on" aria-current="step"` : ""}>${s}</span>`).join("")}</div>
-    ${reading(r) ? `<p class="small" data-reading>${esc(r.mail_said)}</p>` : ""}
+    ${reading(r) ? `<p class="small" data-reading>${esc(r.mail_said)}</p>${mailSenders(r)}` : ""}
     <ul class="log">${logLines(r, 4)}</ul>${learnedLine(r)}${offerLines(r)}${changedLine(r)}${jobButtons(r, reading(r) ? ["show"] : [])}</div>`};
 }
 let queueOpen = false;  // (the jobs waiting their turn: open or closed, as the person left it)

@@ -2055,6 +2055,7 @@ class Run:
     # the employer's own mail domains, from its list (looked up once), and _another_employers_mail's answer for this
     # job (False: not looked up yet): the desk's own, never in public() (a frozenset and a function aren't JSON's)
     employer_mail: frozenset[str] | None = None
+    mail_passed: set[str] = field(default_factory=set)  # why mail from an allowed sender wasn't used (PASSED_SAYS)
     others_mail: Any = False
     # what the desk's looks in the inbox came to, for the live check's LIVE_INBOX line (not the person's)
     mail_looks: int = 0
@@ -2239,7 +2240,7 @@ class Run:
                                 "entries_whole",
                                 "take_out", "took_out", "row_pressed", "rows_left", "skill_words",
                                 "account_answers", "past_places", "ends_looked", "form_at", "left_wrong",
-                                "employer_mail", "others_mail", "went_in", "left_page", "begun_before",
+                                "employer_mail", "mail_passed", "others_mail", "went_in", "left_page", "begun_before",
                                 "cards_open", "cards_by_hand",
                                 "agreed", "draft_pages",
                                 "submit_pressed",
@@ -6868,6 +6869,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.left = need == "bot_check" or lets_go
         run.mail_checked, run.mail_done, run.verifying = 0.0, False, False
         run.mail_told, run.mail_theirs, run.mail_texted, run.mail_looks = False, False, False, 0
+        run.mail_passed = set()
         run.mail_looked, run.mail_held, run.mail_held_at = 0.0, 0.0, 0.0
         run.mail_mate, run.mail_turn_at, run.mail_wants, run.tab_url = False, 0.0, "", ""
         run.tab_boxes, run.tab_changed, run.code_wrong_since, run.session_ends = {}, 0.0, 0.0, False

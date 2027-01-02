@@ -284,6 +284,13 @@ a shorter line elsewhere, or not having been read.
     for a link or a password reset takes no turn. While a job waits, no other of its employer's takes a step that may
     send a code, until the mail's window ends, its tab is lost, or 30 minutes by the clock (longer only while the person
     is at work there);
+  - a code is taken only from the job site's, its job system's and the employer's own domains. While a job waits for
+    one, its card names them and says no other address is read; a mail from one of them that wasn't used is said in
+    words, never with its code or subject. Only the person may add a domain, on that card ("It came from ..."), with
+    the page's own key: never Claude, a list update or a web page. It is kept for that employer alone
+    (`mail_from.json`), and never a public mail service's, their own address's or anything but a plain domain. The desk
+    reads no more of the inbox to find it out. A job system's shared domain named this way still goes by the subject
+    (another employer's named there is passed over);
   - never ask for a password in chat (the desk page holds them).
   - a site password is shown on the desk page only when the person presses Show or Copy there, on a desk opened on
     its own (never inside Claude); the inbox app password and the API key are never shown, and the password routes
