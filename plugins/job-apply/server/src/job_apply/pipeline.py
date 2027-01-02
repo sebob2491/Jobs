@@ -10906,8 +10906,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if _waiting_lists(data):
             with tally.part("answer"):
                 await self._until(DEPENDENT_WAIT, WAIT_STEP, loaded)
-        run.went_in.greyed[_step_page(latest)] = [Look("greyed", clean_label(f.get("label") or ""))
-                                                  for f in _waiting_lists(latest)]
+        # (by its boxes too: a site may draw its next step in place, under the same heading)
+        boxes = frozenset(str(f.get("label") or "") for f in latest.get("fields") or [])
+        run.went_in.greyed[_step_page(latest), boxes] = [
+            Look("greyed", clean_label(f.get("label") or ""), page=_page_name(latest)) for f in _waiting_lists(latest)]
         return latest
 
     def _unready(self, run: Run, data: dict[str, Any], changed: list[str] | None = None) -> bool:

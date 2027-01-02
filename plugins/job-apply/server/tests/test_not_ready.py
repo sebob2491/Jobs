@@ -83,6 +83,15 @@ def test_a_required_list_still_greyed_once_its_parent_is_picked_is_looked_at(srv
     assert (r.status, sent) == (("submitted", 1) if mine else ("ready", 0)), (r.reason, r.log)
 
 
+def test_a_greyed_list_on_a_step_before_is_still_looked_at_under_one_heading(srv, monkeypatch):
+    """Steps drawn in place under one heading were one page to the desk: the next one's empty list of greyed boxes took
+    the first one's place, and the application was sent with nothing said."""
+    monkeypatch.setattr(pipeline, "DEPENDENT_WAIT", 2, raising=False)
+    first, r, sent = look_over_run(srv, "never&steps", page="site/waiting-list.html")
+    assert (first["status"], r.status, sent) == ("ready", "ready", 0), (first, r.log)
+    assert any("Region" in line for line in first["look_at"]), first
+
+
 def test_a_greyed_list_whose_parent_is_not_picked_is_not_counted(srv, monkeypatch):
     monkeypatch.setattr(pipeline, "DEPENDENT_WAIT", 2, raising=False)
     first, r, sent = look_over_run(srv, "nopick", page="site/waiting-list.html")
