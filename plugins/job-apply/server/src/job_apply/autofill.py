@@ -3103,13 +3103,21 @@ _VISA_IS_FOR = re.compile(r"\b(?:to (?:obtain|extend|maintain)(?: or (?:obtain|e
                           r"authori[sz]ed to work)\b", re.I)
 
 
+_NOT_ONLY_A_DEFINITION = re.compile(r"\b(?:spouses?|family|dependents?|select|answer|indicate)\b", re.I)
+
+
 def _sponsorship(prof: Profile, job: dict, label: str = "") -> Any:
     """Will the person need sponsorship? Not answered when the same question also asks whether
     they're authorized ("Are you authorized … and will you require sponsorship?"), which a
     single Yes or No can't answer both halves of."""
     defined = _SPONSORSHIP_DEFINED.search(label)
     if defined and "?" not in label[defined.end():]:  # (a question after the definition is its own)
-        label = label[:defined.end()] + _VISA_IS_FOR.sub(" ", label[defined.end():])
+        after = label[defined.end():]
+        rest_of_it = _VISA_IS_FOR.sub(" ", after)
+        # (what is left out may be someone else's visa, or may say how to answer: then it's the person's to read)
+        if rest_of_it != after and _NOT_ONLY_A_DEFINITION.search(after):
+            return None
+        label = label[:defined.end()] + rest_of_it
     rest = _FOR_AUTHORIZATION.sub(" ", norm(label))
     if re.search(_AUTHORIZED, rest) or _ABLE_NOW.search(rest):
         return None

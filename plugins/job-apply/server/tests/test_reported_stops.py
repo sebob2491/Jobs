@@ -129,6 +129,11 @@ def test_a_definition_saying_what_the_visa_is_for_is_the_same_question(label):
 @pytest.mark.parametrize("label", [
     MEANS + "on your behalf. Are you authorized to work in the U.S.?",
     MEANS + "for you or your family members.",
+    MEANS + "on your behalf or your spouse's, so that you are authorized to work.",
+    MEANS + "on your behalf, to extend your work authorization. Include any dependents who need a visa.",
+    MEANS + "on your behalf, so that you are authorized to work. Select No if you will need sponsorship.",
+    MEANS + "on your behalf, to maintain your work authorization. Answer Yes if you are on OPT or CPT.",
+    MEANS + "on your behalf, to maintain your work authorization. Indicate Yes if you are on OPT.",
 ])
 def test_a_sponsorship_question_that_may_ask_something_else_is_left(label):
     assert _sponsors(label) is None
