@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Apply | Example Co</title>
+<!-- A whole one-page application, with one thing a word in the query puts on it that must not read as "not ready":
+     talent: a footer button to a talent network; kept: a resume the site says is attached; optional: a resume box said
+     to be optional; sections: two headings that count the page's own sections; process: the hiring's steps told in the
+     posting's words; hiring: a list of the hiring's stages; sent: a bar whose last step is the application sent; busy: a
+     box of the page marked busy that never stops, in its flow. -->
+<h1>Apply at Example Co</h1>
+<div id="top"></div>
+<form onsubmit="event.preventDefault(); localStorage.setItem('sent', 1 + Number(localStorage.getItem('sent') || 0)); document.body.innerHTML = '<h1>Thank you for applying</h1>'">
+  <p><label for="fn">First Name *</label><input id="fn" required></p>
+  <p><label for="ln">Last Name *</label><input id="ln" required></p>
+  <p><label for="em">Email *</label><input id="em" type="email" required></p>
+  <div id="middle"></div>
+  <button type="submit">Submit application</button>
+</form>
+<div id="bottom"></div>
+<script>
+  const word = location.search.slice(1).split(/[=&]/)[0];
+  const put = (where, html) => { document.getElementById(where).innerHTML = html; };
+  const list = (at, names) => '<ol>' + names.map((n, i) => `<li>${i === at ? `<span aria-current="step">${n}</span>` : n}</li>`).join('') + '</ol>';
+  if (word === 'talent') document.body.insertAdjacentHTML('beforeend', '<footer><button type="button">Submit your resume to our talent network</button></footer>');
+  if (word === 'kept') put('middle', '<h2>Resume</h2><p>resume.pdf is attached to your application</p><button type="button">Upload a different resume</button>');
+  if (word === 'optional') put('middle', '<p><label for="r">Resume (optional)</label><input id="r" type="file"></p>');
+  if (word === 'sections') {
+    put('top', '<h2>Section 1 of 2: Your details</h2>');
+    put('middle', '<h2>Section 2 of 2: Anything else</h2><p><label for="m">Message</label><input id="m"></p>');
+  }
+  if (word === 'process') put('top', '<p>Applying is step 1 of 3 in our hiring process: application, interview, offer.</p>');
+  if (word === 'hiring') put('top', list(0, ['Application', 'Interview', 'Offer']));
+  if (word === 'sent') put('top', list(1, ['Details', 'Review', 'Application submitted']));
+  if (word === 'busy') put('middle', '<div aria-busy="true" style="height: 900px; background: #eee"></div>');
+</script>

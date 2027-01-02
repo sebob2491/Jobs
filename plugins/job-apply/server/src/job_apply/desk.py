@@ -39,7 +39,8 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import (autofill, autopilot, config, datapack, employers, employment, from_before, hand_over, history, indeed,
+from . import (agreements, autofill, autopilot, config, datapack, employers, employment, from_before,
+               hand_over, history, indeed,
                letters, mailbox, never_reached, outcomes, pay, phone, picks, places, profile_setup, report,
                resume_local, same_job, similar, startup, vault, window, workplace)
 from . import desk_link
@@ -52,6 +53,7 @@ from .desk_open import window_address as window_address
 from . import render
 from .review_check import agrees_to
 from .systems import SYSTEMS
+from .pipeline_filling import skill_block
 from .pipeline import (_CLOSED_IF, _KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, FINISHED, MAIL_WATCH_MAX, OFFERS_GONE,
                        QUEUE_NO_LOCK, TAKE_OUT, Applier, _closed_notice, _keep_asked_once, _maintenance_page,
                        _may_accept_notices, _may_manage_accounts, _secret, _test_identity, once_key, own_key,
@@ -78,12 +80,14 @@ FOUND_KEEP = 5000  # the openings whose first-found time is kept (openings_found
 WHATS_NEW_MOST = 50  # the openings whats_new lists (it counts them all)
 # a job card's buttons that start something in the browser (a pass, a Submit, a round): refused while an update holds
 # the applier (Applier.updating)
-_STARTS = frozenset({"resume", "retry", "submit", "round", "usual_resume", "letter_ok", "letters_off", "apply_anyway",
+_STARTS = frozenset({"resume", "carry_same", "retry", "submit", "round", "usual_resume", "letter_ok", "letters_off",
+                     "apply_anyway",
                      "apply_again"})
 # The job actions that are the person's own presses for a job (Applier.touched counts each); not Show, a round's tab,
 # or the report, which open or read things and decide nothing
 _TOUCHES = frozenset({"resume", "retry", "later", "skip", "unskip", "submit", "usual_resume", "letter_ok",
-                      "letters_off", "apply_anyway", "applied", "apply_again", "went_in"})
+                      "letters_off", "apply_anyway", "applied", "apply_again", "went_in", "mail_from",
+                      "mail_forget"})
 OPEN_URL_MOST = 2000  # the longest address /api/open hands to the person's usual browser
 # The desk's own window is started with a one-time code in its address, never the page's key: a program's command
 # line can be read by the computer's other accounts for as long as it runs. A code is good for one use and this many
@@ -474,6 +478,8 @@ class Desk:
         self.troubleshoot = False
         # what suggested answers would ask (_similar_by), and when that was looked at (time.monotonic)
         self._similar_by_said: tuple[float, str | None] | None = None
+        # The terms each card's press agreed to ahead, by job: {job id: (place, fingerprint)}, for "Carry on those too"
+        self.agreed_terms: dict[int, tuple[str, str]] = {}
         self.last_carried: list[int] = []  # (the jobs the last card answer carried on: answer_view says them)
         # profile.yaml's settings.jobs_at_once as written when "Jobs at once" was chosen on the desk (_load)
         self._at_once_profile: Any = None
@@ -866,6 +872,7 @@ class Desk:
             r("/api/pick", self.pick_view, methods=["POST"]),
             r("/api/preflight", self.preflight_view, methods=["POST"]),
             r("/api/answer", self.answer_view, methods=["POST"]),
+            r("/api/page/{job_id:int}", self.stopped_view, methods=["GET"]),
             r("/api/job/{job_id:int}/letter", self.letter_view, methods=["GET"]),
             r("/api/handoff/{job_id:int}", self.handoff_view, methods=["GET"]),
             r("/api/sent/{job_id:int}/picture", self.picture_view, methods=["GET"]),
@@ -899,10 +906,14 @@ class Desk:
             r("/api/similar", self.similar_view),
             r("/api/before", self.from_before_view),
             r("/api/similar/decline", self.similar_decline_view, methods=["POST"]),
+            r("/api/terms", self.terms_view),
+            r("/api/agreements", self.agreements_view),
+            r("/api/agreements/forget", self.agreements_forget_view, methods=["POST"]),
             r("/api/answers", self.answers_view),
             r("/api/answers/{action}", self.answers_change_view, methods=["POST"]),
             r("/api/mail/test", self.mail_test_view, methods=["POST"]),
             r("/api/open/home", self.open_home_view, methods=["POST"]),
+            r("/api/open/resume", self.open_resume_view, methods=["POST"]),
             r("/api/mail/wait", self.mail_wait_view),
             r("/api/open", self.open_view, methods=["POST"]),
             r("/api/quit", self.quit_view, methods=["POST"]),
@@ -1613,8 +1624,22 @@ class Desk:
                 await a.hear(job_id)
                 await a.corrections(job_id)  # (what they changed in the browser, offered to remember: before the pass)
                 a.resume(job_id)
+            elif action == "carry_same":  # "Carry on those too": each as its own Carry on would
+                for other in self._same_box(job_id):
+                    a.attended(other)
+                    a.touched(other)
+                    await a.hear(other)
+                    await a.corrections(other)
+                    a.resume(other)
+                self.agreed_terms.pop(job_id, None)
             elif action == "remember":  # Yes or No to an offer to remember a fix made in the browser
                 return await self._remember_fix(job_id, await self._body(request))
+            elif action == "mail_from":  # "It came from ...": where the emailed code's mail came from, as they saw
+                said = (await self._body(request)).get("domain")
+                return JSONResponse({"ok": True, "note": a.name_mail_domain(job_id, str(said or ""))})
+            elif action == "mail_forget":  # "Remove" beside a domain they named
+                said = (await self._body(request)).get("domain")
+                return JSONResponse({"ok": True, "note": a.forget_mail_domain(job_id, str(said or ""))})
             elif action == "retry":  # Try now, on a job waiting to be tried again after the site's error
                 a.retry_now(job_id)
             elif action == "later":
@@ -2128,7 +2153,10 @@ class Desk:
             text = config.profile_path().read_text(encoding="utf-8")
         except OSError:
             return False
-        return re.search(r"^\s*resume:\s*~/\.job-apply/resume\.pdf\s*(#.*)?$", text, re.M) is not None
+        # (a second person's folder from before the template named its own: the usual one's line is there untouched)
+        lines = "|".join(re.escape(line) for line in (f"{config.USUAL_HOME}/resume.pdf",
+                                                         config.template_resume(config.home())))
+        return re.search(rf"^\s*resume:\s*(?:{lines})\s*(#.*)?$", text, re.M) is not None
 
     def _missing(self, prof: config.Profile) -> list[str]:
         """What the page's notices say the profile lacks: config's list, but for someone who set up for hourly work
@@ -2230,7 +2258,8 @@ class Desk:
         self._save_settings_quietly()
         # (and the profile's version, for the window's form to go on from: the one it had where the profile was
         # changed since it was made, so that its next save is refused as any stale one is)
-        out: dict[str, Any] = {"resume": {"path": str(saved), "found": True}, "version": version,
+        out: dict[str, Any] = {"resume": {"path": str(saved), "found": True,
+                                          "file": profile_setup.file_said(saved)}, "version": version,
                                "carried": self.carry_on_answered()}  # (the jobs that stopped for want of it)
         try:
             out["read"] = await asyncio.to_thread(profile_setup.read_here, saved, body.get("form"))
@@ -2421,6 +2450,16 @@ class Desk:
                                    "answer": offer["answer"]})
         return JSONResponse({"offers": offers}, headers={"Cache-Control": "no-store"})
 
+    async def stopped_view(self, request: Request) -> Response:
+        """"The page it stopped on" (page_view): its words, fetched as a card's fold is opened, never in /api/state nor
+        a report."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            return JSONResponse(self.applier.page_shown(request.path_params["job_id"]))
+        except ValueError as e:
+            return self._bad(e)
+
     async def from_before_view(self, request: Request) -> Response:
         """What answers a job's questions from before (from_before.answers): {"answers": [{"i": its place among the
         card's questions, "label", "answer"}]}, for "See them" on its card, asked as the person opens it: never in
@@ -2463,6 +2502,40 @@ class Desk:
                 q.pop("similar", None)
         return JSONResponse({"ok": True})
 
+    async def terms_view(self, request: Request) -> Response:
+        """The whole terms of the boxes a job's card asks about ({job_id}), for the page alone to show: never part of
+        /api/state."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            job_id = int(request.query_params.get("job_id") or "")
+        except ValueError as e:
+            return self._bad(e)
+        run = self.applier.runs.get(job_id)
+        shown = [] if run is None or run.status != "needs_you" else [
+            {"id": str(q.get("id")), "label": t["label"], "text": t["text"], "sha": t["sha"]} for q in run.questions
+            if (t := run.terms.get(str(q.get("id")))) and q.get("next_time")]
+        return JSONResponse({"terms": shown}, headers={"Cache-Control": "no-store"})
+
+    async def agreements_view(self, request: Request) -> Response:
+        """Your answers' terms agreed to for next time (agreements.py), newest first."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        return JSONResponse({"agreements": await asyncio.to_thread(agreements.listed)},
+                            headers={"Cache-Control": "no-store"})
+
+    async def agreements_forget_view(self, request: Request) -> Response:
+        """Forget one ({"id": an id /api/agreements gave}): its box is the person's again at once."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            body = await self._body(request)
+            if not await asyncio.to_thread(agreements.forget, str(body.get("id") or "")):
+                return JSONResponse({"error": "That one is already gone."}, status_code=404)
+        except (ValueError, OSError) as e:
+            return self._bad(e)
+        return JSONResponse({"ok": True})
+
     async def answers_view(self, request: Request) -> Response:
         """The Your answers page's Answers the desk remembers (config.remembered_answers), newest first. Asked by the
         page alone, never part of /api/state; an ID's value isn't in it (its answer
@@ -2503,8 +2576,8 @@ class Desk:
     async def mail_test_view(self, request: Request) -> Response:
         """The Email codes panel's Test it: a sign-in to the person's inbox with the saved app password, and straight
         out again (mailbox.try_sign_in: no folder opened, no message read), given up after mailbox.SIGN_IN_TEST_WAIT
-        seconds. {"ok": true}, or {"ok": false, "why": one of mailbox.SIGN_IN_SAID}: never the password or the
-        address."""
+        seconds. {"ok": true}, or {"ok": false, "why": one of mailbox.SIGN_IN_SAID}, with what to look at where the
+        password was refused ("look": mailbox.refused_because): never the password or the address."""
         if not self._allowed(request, api=True):
             return self._forbidden()
         password = await asyncio.to_thread(_secret, "email_password")
@@ -2519,8 +2592,10 @@ class Desk:
             why = await asyncio.wait_for(asyncio.to_thread(mailbox.try_sign_in, address, password, wait), wait)
         except asyncio.TimeoutError:  # (the thread is left to end at its own timeout: its answer is no longer wanted)
             why = mailbox.SIGN_IN_SAID["unreachable"]
-        return JSONResponse({"ok": True} if why is None else {"ok": False, "why": why},
-                            headers={"Cache-Control": "no-store"})
+        said: dict[str, Any] = {"ok": True} if why is None else {"ok": False, "why": why}
+        if why == mailbox.SIGN_IN_SAID["refused"]:
+            said["look"] = mailbox.refused_because(address, password)
+        return JSONResponse(said, headers={"Cache-Control": "no-store"})
 
     async def open_home_view(self, request: Request) -> Response:
         """Updates and about's Open the folder: the desk's own folder (config.home) in the system's file manager, and
@@ -2530,6 +2605,21 @@ class Desk:
         folder = config.ensure_home()
         if not await asyncio.to_thread(window.open_folder, folder):
             return JSONResponse({"error": "The folder couldn't be opened."}, status_code=502)
+        return JSONResponse({"opened": True})
+
+    async def open_resume_view(self, request: Request) -> Response:
+        """Your resume's Open: the one file the profile names as the resume, in the person's own program for it.
+        Nothing in the request is read: it names no path, and the answer doesn't either."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            path = next(iter(config.Profile.load().document_files("resume")), None)
+        except (ValueError, OSError) as e:
+            return self._bad(e)
+        if path is None:
+            return JSONResponse({"error": "Your resume's file isn't there any more. Pick it again."}, status_code=404)
+        if not await asyncio.to_thread(window.open_document, path):
+            return JSONResponse({"error": "The file couldn't be opened."}, status_code=502)
         return JSONResponse({"opened": True})
 
     async def bank_view(self, request: Request) -> Response:
@@ -3385,6 +3475,8 @@ class Desk:
                 begun.in_their_hands = True  # (Apply on a job begun before: its tab may hold what they did in it)
             try:
                 self.applier.enqueue(job_id, submit=submit, by=by)
+                if by == "person" and len(ids) == 1:  # (their press for this job alone, never a list's)
+                    self.applier.by_hand(job_id)
                 queued.append(job_id)
             except KeyError:  # no such job (a stale page)
                 continue
@@ -3472,10 +3564,54 @@ class Desk:
         before = self._from_before(run)
         problem = self._take_answers(run, answers)
         self._changed_here(run, answers, before)
+        problem = self._agree_next_time(run, answers, self.agreed_terms) or problem
+        self._note_unread_terms(run, answers)
         self._go_on(run, {question_key(str(a.get("label") or "")) for a in answers
                           if a.get("value") not in (None, "")}, pressed=True)
         self.last_carried = self.carry_on_answered(but=job_id)  # (for answer_view's "carried")
         return problem
+
+    def _same_box(self, job_id: int) -> list[int]:
+        """The other waiting jobs of this job's employer stopped on the very box the person just agreed to."""
+        agreed = self.agreed_terms.get(job_id)
+        return [other for other, run in self.applier.runs.items()
+                if other != job_id and run.status == "needs_you"
+                and any(q.get("next_time") and (t := run.terms.get(str(q.get("id"))))
+                        and (t["place"], t["sha"]) == agreed for q in run.questions)]
+
+    def _note_unread_terms(self, run: Any, answers: list[dict[str, Any]]) -> None:
+        """The person agreed to terms that aren't on the read list (agreements.known): one line in the job's log."""
+        yes = {question_key(str(a.get("label") or "")) for a in answers if str(a.get("value")) == "Yes"}
+        for q in run.questions:
+            t = run.terms.get(str(q.get("id")))
+            if t and t.get("unread") and question_key(q.get("label") or "") in yes:
+                self.applier._log(run, f"terms not on the read list: {t.pop('unread')}")
+
+    @staticmethod
+    def _agree_next_time(run: Any, answers: list[dict[str, Any]],
+                         agreed: dict[int, tuple[str, str]] | None = None) -> str | None:
+        """The person's own press of "Agree to these same terms next time" on a card, with their Yes to the box: the
+        fingerprint of the terms the card showed kept (agreements.py). Only from the page's card: no tool of Claude's
+        sends it. Returns a note where it couldn't be kept: the box has other terms now than were shown, or the file
+        couldn't be written."""
+        note = None
+        for a in answers:
+            if a.get("agree_next") is not True or str(a.get("value")) != "Yes":
+                continue
+            which = str(a.get("terms_id") or "")
+            t = run.terms.get(which)
+            if (not t or t["sha"] != a.get("terms_sha")
+                    or not any(str(q.get("id")) == which and q.get("next_time") for q in run.questions)):
+                note = ("I didn't keep “agree next time”: these aren't the terms the card showed. Read them "
+                        "again next time.")
+                continue
+            try:
+                agreements.add(t["place"], t["employer"], t["label"], t["sha"])
+                if agreed is not None:
+                    agreed[run.job_id] = (t["place"], t["sha"])
+            except (OSError, ValueError):
+                note = "I couldn't keep “agree next time” on this computer, so I'll ask you again next time."
+        return note
 
     def _from_before(self, run: Any) -> dict[str, str]:
         """The answers a card shows as answered from before, by their questions' keys."""
@@ -3501,6 +3637,11 @@ class Desk:
         each hold only the rows answered): a save holding none of the account form's security answers keeps those an
         earlier save gave, where a card, which sends every question it shows, sets them anew."""
         answers, problem = self._told_apart(run, answers)
+        # (a box the desk ticked from memory, answered on a card since, is the person's: never unticked after)
+        answered = {question_key(str(a.get("label") or "")) for a in answers if a.get("value") not in (None, "")}
+        for q in run.questions:
+            if question_key(q.get("label") or "") in answered:
+                run.from_terms.pop(str(q.get("id")), None)
         # (an answer sent as "use it" for a suggested one: its value is the offer's, taken here, never the page's; one
         # with no offer refuses the whole answer before anything is filled)
         # (and only while the job is at the questions stop the offer was made for, the question on its card: a stale
@@ -3587,7 +3728,8 @@ class Desk:
                 continue
             if its is not None and its.get("skill_row"):
                 run.take_out.pop(own_key(its), None)
-            if a.get("remember", True) and " | " not in label:  # (one box's own answer is never remembered)
+            # (never remembered: one box's own answer, nor several ticked, this application's alone as its card says)
+            if a.get("remember", True) and " | " not in label and not isinstance(value, list):
                 # an ID at this employer (a text box's) is remembered as it was given, for this employer alone
                 # (answers.yaml's `at`): it's never another's (with no employer named, it's for this application
                 # only). A text box whose words alone would ask the person's ID here but that is another's or someone
@@ -3655,7 +3797,8 @@ class Desk:
                     if kept_keys is not None:
                         kept_keys.add(question_key(label))
                     self._remembered_here(run, question_key(label), its)
-                    if kept == value and not (its or {}).get("twin"):
+                    if kept == value and not (its or {}).get("twin") \
+                            and not (prof is not None and autofill.keeps_the_pick(prof, label, card_box)):
                         run.once.pop(question_key(label), None)  # an earlier answer for this application only
                         continue
                     # (remembered in its general form: this application gets the choice as picked, which a
@@ -3811,7 +3954,10 @@ class Desk:
             and not (run.pressed_before or run.looks_sent or run.seen_sent)
 
     def _carry(self, run: Any) -> bool:
-        """Send a waiting job on by itself, once a stop: False where it was marked finished or skipped meanwhile."""
+        """Send a waiting job on by itself, once a stop: False where it was marked finished or skipped meanwhile, and
+        for a begun one while its server is left alone (its card stays; a queued one would lose it)."""
+        if run.started and self.applier.server_wait(run):
+            return False
         run.rechecked = run.paused_at
         said = ("you have a resume now, so it carries on by itself" if run.wants_resume else
                 "every question on its card is answered now, so it carries on by itself")
@@ -4181,6 +4327,9 @@ class Desk:
         settings = prof.settings
         runs = {jid: r.public() for jid, r in self.applier.runs.items()}
         resume = bool(prof.document_files("resume"))
+        for agreed_job in self.agreed_terms:
+            if agreed_job in runs and (same := len(self._same_box(agreed_job))):
+                runs[agreed_job]["same_box"] = same
         for asked_job, mine in runs.items():
             stop = self.applier.runs[asked_job]
             if mine.get("status") == "needs_you" and (mine.get("questions") or stop.wants_resume):
@@ -4199,6 +4348,8 @@ class Desk:
                      **({"before": True} if i in before else {})}
                     for i, q in enumerate(mine["questions"])]
                 mine["reason"] = reason_now(stop, before, resume, self._may_carry(stop))
+                if block := skill_block(mine["questions"], prof):
+                    mine["skill_block"] = block
                 if stop.wants_resume and not resume:  # (its card's two ways to add one)
                     mine["no_resume"] = "make" if self._can_make(prof) else "pick"
         for waiting, shown in runs.items():  # (a job whose emailed code Claude is looking for in the person's Gmail)
@@ -4206,6 +4357,8 @@ class Desk:
             shown["gmail"] = self.applier.gmail_looking(waiting)
             shown["texted"] = self.applier.runs[waiting].mail_texted  # (a code sent to the phone: no inbox has it)
             shown["gmail_note"] = self.applier.gmail_note(waiting)  # (and why Claude no longer does, when it doesn't)
+            shown["mail_from"], shown["mail_passed"] = self.applier.mail_from_shown(self.applier.runs[waiting])
+            shown["mail_named"] = self.applier.mail_named_shown(self.applier.runs[waiting])
         made = self._rows(prof, profile_problem, settings, t, self.seen_since)
         seen, home, home_problem = made["seen"], made["home"], made["home_problem"]
         rows = _Rows(made, runs)
@@ -4237,6 +4390,8 @@ class Desk:
                         # the resume's and the usual cover letter's file names (never their paths): Settings' Resume
                         # and cover letters
                         "documents": document_names(prof),
+                        # (the resume's as the person knows it: the name of the file they picked, and the day)
+                        "resume_file": profile_setup.file_said(next(iter(prof.document_files("resume")), None)),
                         # (no resume there: may the desk make a simple one?)
                         "can_make_resume": not resume and not profile_problem and self._can_make(prof)},
             "settings": {"submit_mode": settings.submit_mode, "dry_run": settings.dry_run,
@@ -4815,7 +4970,8 @@ def handoff_details(prof: config.Profile, run: Any) -> dict[str, Any]:
     for name, rows in (("Work history", jobs), ("Education", schools), ("This application's answers", answers)):
         if rows:
             groups.append({"name": name, "rows": rows})
-    return {"groups": groups, "resume": document_names(prof).get("resume")}
+    return {"groups": groups,
+            "resume": profile_setup.file_said(next(iter(prof.document_files("resume")), None))}
 
 
 # What a row of "Your details to copy" is never about: a password, a PIN, an emailed or other code, a security question

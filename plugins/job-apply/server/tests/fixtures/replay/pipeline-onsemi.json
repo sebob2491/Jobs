@@ -124,8 +124,9 @@
       "label": "Phone Number",
       "kind": "combobox",
       "required": false,
-      "plan": "left",
-      "why": "shows an answer already"
+      "plan": "fill",
+      "rule": "phone_code",
+      "value": "<phone_code>"
     },
     {
       "label": "Phone Number",

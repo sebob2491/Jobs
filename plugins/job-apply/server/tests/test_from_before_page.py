@@ -176,7 +176,7 @@ def test_settings_offers_to_make_one_only_while_there_is_none(srv, desk, no_resu
         await page.wait_for_function("document.querySelector('#set-resume-make').hidden")
         return before, await page.inner_text("#set-resume-said")
     before, now = _page(desk, body, "settings/documents")
-    assert before == ["Make a simple one", "Choose a file"] and now.endswith(".pdf")
+    assert before == ["Make a simple one", "Choose a file"] and ".pdf, " in now, now
 
 
 CARD = "#needs .task"

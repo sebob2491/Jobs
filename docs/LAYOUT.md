@@ -23,6 +23,13 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
   - `window.py`: the desk's own window: the person's Edge or Chrome started with the page's address and a size and
     nothing else (never the browser the desk fills forms in; `settings.desk_window: tab` opens a tab instead);
   - `autofill.py`: answers from the profile;
+  - `limited.py`: how long a server that answered "too many requests" is left alone (Workday by its numbered server,
+    others by exact host; 30 minutes, 2 hours, 6 hours, then the person, for 7 days), kept in `limited-sites.json`; the Applier
+    holds queued jobs by it (`_held_limited`, `_note_limit`; after the last hold each gets a
+    `server_limit` card: `_left_to_the_person`, which ends a restart's own pause once none of its jobs is held; Carry
+    on for the limited job, `_open_after_limit`, opens its page afresh only in a tab for certain as the stop left it,
+    and never where an email, an account or a send may have gone as the limit was met: `Run.limit_*`), reads only what came during the pass (`browser_tabs.status_at`, `answered_at`,
+    `loaded_since`) and autopilot takes none there (`server_held`);
   - `never.py`: what the desk never agrees to, ticks or presses for the person (one list, every path);
   - `review_check.py`: what holds an application back from "Submit for me" (the rules alone, no browser; the live
     check's values audit reads its review pages with the same ones), and `pipeline_sending.py`: the desk's look over
@@ -30,8 +37,16 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
   - `browser.py` and `formjs.py`: the browser and the form reader; the browser's tabs, menus, dates, uploads and
     blocks are in `browser_tabs.py`, `browser_menus.py`, `browser_dates.py`, `browser_uploads.py`, `browser_blocks.py`,
     practice mode's lock on a send in `browser_lock.py`, and the person's own keys and presses in a page about to be
-    sent in `browser_hands.py`;
-  - `config.py`: paths, the profile, settings and secrets (and `live_test_identity`);
+    sent in `browser_hands.py`. A tab that answers no script for a whole `READ_TIMEOUT` is read with
+    `HUNG_READ_TIMEOUT` until it answers or goes elsewhere (only the main frame's read finds it so, never an embed's).
+    `Applier._page_hung` reads the page once more with the whole wait first; a press of the person's that may have
+    sent it (or one that can't be known, with a form up) is asked about; and only a tab the pass opened itself, with no
+    form filled and nothing of the person's in it, is replaced, once a pass (a GET; the job's own address after a
+    sign-in's form, never after a press that may have sent it). Every other tab is kept, and said (`page_hung`);
+  - `config.py`: paths, the profile, settings and secrets (and `live_test_identity`). `expand` never gives a file in
+    another person's desk folder (`~/.job-apply...` with a profile, or any folder above the file with a `profile.yaml`
+    and an `applications` folder): from any other folder the template's own resume line alone is read as that folder's
+    `resume.pdf`; every other such path is missing, and said as "in another desk's folder", never as a path;
   - `systems.py`: the job systems' names, domains, password domains and mail domains, one table (standard library only,
     nothing a person writes reaches it); `ats.py`, `pipeline.PASSWORD_SITES`, `mailbox.ATS_MAIL_DOMAINS`,
     `config.DESK_PASSWORDS` and `desk.SYSTEM_NAMES` are views of it;
@@ -88,9 +103,22 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     its settings in desk.json, why it does nothing (`why_not`), how it slows and stops itself (from the ledger and the
     history), and `/api/autopilot`; what a restart or a closed browser does to its jobs is pipeline's
     (`_restore_job`, `_fill_again`, `_again_later`);
+  - `mail_from.json` (the desk's own folder, not the repo): the sender domains the person named on a job's card, by
+    employer; written only by that card's routes (`name_mail_domain`, `forget_mail_domain`), never under a
+    placeholder employer name.
   - `mailbox.py`: emailed codes, and the confirmation and password-reset links (one message's checks, `pick`, shared
     with the messages Claude reads in Gmail for the desk's mail requests: `pipeline_mail.MailAsk`, `mail_requests`,
-    `give_mail`, and `mailwatch.py`, the `job-apply-wait-mail` watch Claude runs in the background);
+    `give_mail`, and `mailwatch.py`, the `job-apply-wait-mail` watch Claude runs in the background). Where one
+    employer's jobs wait on codes together they take turns (`Applier._mail_first`, `_mail_mates`), and which mail each
+    may claim is `pipeline_mail._look_in_mail`'s (docs/RULES.md, Passwords); a link's or a reset's wait takes no turn. A job
+    waiting for a code the desk reads lets go ahead only jobs whose mail can't be taken for its own: the others aren't
+    started (`_sender_wait`, in `_code_hold`, so `_site_free` opens no tab), by `_senders_likely` (unknown counts as
+    the same). `_others_code` keeps a look to mail that isn't another job's by the employer its subject names, or by a
+    code asked for earlier and not yet typed (`_note_owed`). The waiting jobs' mail is looked at while the desk is full
+    (`_until_one_is_done`), once more after its window ends (`_looked_out`). The queue's card lists a held job's reason
+    with its own Carry on. `mail_from.json` keeps the sender domains the person named for an employer (`name_mail_domain`, kept to
+    that employer); `code_holds.json` keeps the employers held for a code not found or "too many attempts"
+    (`_code_hold`) and the codes asked for lately (`_owed`);
   - `tracker.py`: the SQLite tracker;
   - `never_reached.py`: applications recorded as sent that may never have reached the employer (a press versions before
     0.4.81 made on a posting's own page: Home's notice, "Apply again" and "It went in");
@@ -104,7 +132,9 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     log of a word of it) into the setup window's empty boxes; what it isn't sure of stays empty, and it never says
     whether a degree was finished;
   - `doctor.py`: the setup check (`job-apply-doctor`, the `doctor` tool);
-  - `startup.py`: "Start the Job Desk when I sign in" (Windows, the installed copy: the person's own Run key);
+  - `startup.py`: "Start the Job Desk when I sign in" (Windows, the installed copy: the person's own Run key; a folder that a
+    plain command wouldn't start (not the account's own `JOB_APPLY_HOME`, or with none set the usual folder) has a value
+    of its own, whose command names it with `--folder`);
   - `updates.py`: whether a newer version is out, and the desk's Update button (the installed copy's download, checksum
     and installer; the plugin copy's two `claude` commands);
   - `datapack.py`: the list updates between versions (the `data-pack` Release; `scripts/data_pack.py` builds it,
@@ -113,7 +143,14 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
   - `from_before.py`: the questions on a waiting job's card that the next fill answers by itself (folded into "N more are
     answered from before", each with its answer and Change): only what `autofill.resolve_field` finds, never what a card
     asks each time; it fills, keeps and gives nothing;
+  - `page_view.py`: "The page it stopped on", a stopped job's card: the boxes of the page as read at the stop (words
+    alone, values taken out), read-only; kept in memory only, served by `/api/page`, never in the
+    state, a report or a log;
   - `learned.py`: the step buttons learned from the person's presses (`learned.json`).
+  - `agreements.py`: "Agree to these same terms next time" (`agreements.json`): the three sums of a terms box (label,
+    terms' element, links), the shipped read list they are looked up in, and the kept fingerprints (RULES.md, Notices
+    and attestations). No list, no offer. `formjs.BOX_TERMS_JS` reads the box and says what it couldn't read.
+    `scripts/terms_digest.py page.html "label"` prints a saved page's sums for a new entry.
   - `formseen.py`: hashes of the forms the desk got through at each employer (`formseen.json`), so a desk-side stop can say the
     form has changed since.
 - `data/companies.yaml` is the default employer list (`semiconductor-az`), and
@@ -121,6 +158,9 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
   hour in the Phoenix area and Las Vegas, ticked for either; `phoenix-hourly-local`: Phoenix's own grocers, Goodwill
   and Scottsdale). A person's own `~/.job-apply/companies.yaml` names lists under `lists:`; the old name
   `phoenix-hourly` is read as both hourly lists (`search.LIST_ALIASES`), so a file that has it loses no employer.
+- `data/known_terms.yaml`: the terms texts that were read whole and may be offered "agree next time": `label`, `text`,
+  `links` (sha256), `covers` (the card's lines), `read`. Only the allowed kinds, never a waiver or an employer's name;
+  never part of the data pack.
 - `data/places.yaml`: hand-entered town centres (latitude, longitude) for "Within N miles"; no geocoding. They win
   over `data/us_places.csv`, the Census Bureau's places for the whole US (built by `server/scripts/build_places.py`,
   never edited by hand), which is read only with a state beside the town.
@@ -132,6 +172,10 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
   job's own requirements, consents to a talent community, texts, calls or marketing, an ID number, a legal waiver)
   stays. A new yes or no question is `plain` (a kept Yes never picks "Yes, and ...", nor answers a label with a note
   in it), and a common answer is never given under another person's section.
+- How-heard picks: `answers.yaml` keeps each under its question, other employers' and unmarked ones in `earlier`
+  (`config.save_answer`; `autofill.heard_wordings` reads which may be tried where, as RULES.md "Remembered answers"
+  says). `list_groups.json` in the desk's folder keeps which group of a site's list each entry was seen in
+  (`browser_menus._learn_group`), so a picked entry is found inside its group on a later run; safe to delete.
 - `data/job_kinds.yaml`: the kinds of hourly work (store, grocery, food, warehouse...) and each kind's job titles: the
   title ideas of the desk's "What and where" window, and the titles added for the kinds a person chose
   (`preferences.job_kinds`). Shipped with the plugin only, never in a list-updates pack. A title added for a chosen

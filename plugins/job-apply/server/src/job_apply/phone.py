@@ -63,6 +63,7 @@ KINDS = {
     "maybe_duplicate": ("a job that may be one already begun", "jobs that may be ones already begun"),
     "posting_changed": ("a posting that has changed", "postings that have changed"),
     "restarted": ("a job begun before a restart", "jobs begun before a restart"),
+    "server_limit": ("a site that had too many requests", "sites that had too many requests"),
 }
 OTHER_KIND = ("a stop", "stops")
 # Bot checks and CAPTCHAs are gathered: none goes while other jobs are being filled or can start, then one message says

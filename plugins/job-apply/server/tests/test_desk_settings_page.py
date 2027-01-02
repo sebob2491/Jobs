@@ -7,6 +7,7 @@ import io
 import json
 import time
 import zipfile
+from datetime import date
 
 import pytest
 import yaml
@@ -796,7 +797,7 @@ def test_the_email_app_password_saves_shows_saved_with_the_box_empty_and_is_nowh
     says each of its two results in the design's words (the sign-in made to answer through the test's desk)."""
     from job_apply import config, mailbox
 
-    answers = iter([None, mailbox.SIGN_IN_SAID["refused"]])
+    answers = iter([None, None, mailbox.SIGN_IN_SAID["refused"]])  # (the first as it is saved, with nothing pressed)
     tried = []
 
     def sign_in(address, password, wait=mailbox.SIGN_IN_TEST_WAIT):
@@ -825,13 +826,16 @@ def test_the_email_app_password_saves_shows_saved_with_the_box_empty_and_is_nowh
                 await page.fill("#mail-pw", APP_PASSWORD)
                 await page.keyboard.press("Enter")  # (Save, by the keyboard)
                 await page.wait_for_function("() => document.getElementById('mail-pw-state').textContent === 'Saved'")
+                await page.wait_for_function("() => document.getElementById('mail-test-said').textContent"
+                                             ".startsWith('It ') && !document.getElementById('mail-test').disabled")
                 seen["saved"] = await page.evaluate(shown)
                 seen["kept"] = config.get_secret("email_password")
                 seen["anywhere"] = await page.evaluate("""(pw) => [JSON.stringify(state).includes(pw),
                     document.documentElement.outerHTML.includes(pw), document.body.innerText.includes(pw),
                     [...document.querySelectorAll('input')].some((i) => i.value.includes(pw))]""", APP_PASSWORD)
                 await page.click("#mail-test")
-                await page.wait_for_function("() => document.getElementById('mail-test-said').textContent")
+                await page.wait_for_function("() => document.getElementById('mail-test-said').textContent"
+                                             ".startsWith('It ')")
                 seen["works"] = await page.evaluate(shown)
                 await page.click("#mail-test")
                 await page.wait_for_function("() => document.getElementById('mail-test-said').textContent"
@@ -846,12 +850,14 @@ def test_the_email_app_password_saves_shows_saved_with_the_box_empty_and_is_nowh
     seen = run(go())
     assert seen["first"] == {"state": "Not saved", "box": "", "test": True, "said": "", "err": []}, seen["first"]
     assert seen["empty"] == {**seen["first"], "err": ["Type the app password first."]}, seen["empty"]
-    assert seen["saved"] == {"state": "Saved", "box": "", "test": False, "said": "", "err": []}, seen["saved"]
+    assert seen["saved"] == {"state": "Saved", "box": "", "test": False, "err": [],
+                             "said": "It works. The desk signed in to your inbox and read nothing."}, seen["saved"]
     assert seen["kept"] == APP_PASSWORD
     assert seen["anywhere"] == [False, False, False, False], seen["anywhere"]
     assert seen["works"]["said"] == "It works. The desk signed in to your inbox and read nothing.", seen["works"]
-    assert seen["refused"]["said"] == "It didn't work: your email provider refused the password.", seen["refused"]
-    assert tried == [True, True] and not seen["logged"], (tried, seen["logged"])
+    assert seen["refused"]["said"].startswith("It didn't work: your email provider refused the password. "
+                                              "Check that you made it"), seen["refused"]
+    assert tried == [True, True, True] and not seen["logged"], (tried, seen["logged"])
     assert APP_PASSWORD not in json.dumps(desk.state())
 
 
@@ -877,6 +883,8 @@ def test_the_usual_cover_letter_and_the_resume_are_picked_named_and_removed_on_t
                 await _pick(page, "#set-letter", "My letter.pdf", LETTER_PDF, "application/pdf")
                 seen["pdf"] = await page.evaluate(shown)
                 await _pick(page, "#set-letter", "My letter.docx", _docx(), DOCX_TYPE)
+                await page.wait_for_function(  # (the row drawn again: later than _pick's moment on a slow machine)
+                    "() => document.getElementById('set-letter-file').textContent === 'cover_letter.docx'")
                 seen["docx"] = await page.evaluate(shown)
                 await _pick(page, "#set-letter", "letter.txt", b"Dear hiring manager", "text/plain")
                 seen["refused"] = await page.evaluate(shown)
@@ -886,6 +894,8 @@ def test_the_usual_cover_letter_and_the_resume_are_picked_named_and_removed_on_t
                 await page.wait_for_function("() => document.getElementById('set-letter-remove').hidden")
                 seen["removed"] = await page.evaluate(shown)
                 await _pick(page, "#set-resume", "My resume.docx", _docx(), DOCX_TYPE)
+                await page.wait_for_function(
+                    "() => document.getElementById('set-resume-said').textContent.includes('My resume.docx')")
                 seen["resume"] = await page.evaluate(shown)
                 await browser.close()
                 return seen
@@ -893,7 +903,8 @@ def test_the_usual_cover_letter_and_the_resume_are_picked_named_and_removed_on_t
             await desk.stop()
 
     seen = run(go())
-    assert seen["first"] == {"resume": "resume.pdf", "button": "Replace", "letter": None, "remove": False,
+    day = f"{date.today():%b} {date.today().day}"
+    assert seen["first"] == {"resume": f"Added {day}", "button": "Replace", "letter": None, "remove": False,
                              "err": []}, seen["first"]
     assert seen["pdf"] == {**seen["first"], "letter": "cover_letter.pdf", "remove": True}, seen["pdf"]
     assert seen["docx"] == {**seen["first"], "letter": "cover_letter.docx", "remove": True}, seen["docx"]
@@ -901,7 +912,7 @@ def test_the_usual_cover_letter_and_the_resume_are_picked_named_and_removed_on_t
     assert seen["refused"] == {**seen["docx"], "err": [refused]}, seen["refused"]
     assert seen["kept"]["cover_letter"].endswith("cover_letter.docx"), seen["kept"]
     assert seen["removed"] == seen["first"], seen["removed"]  # (a save of the row that goes through: its sentence gone)
-    assert seen["resume"] == {**seen["first"], "resume": "resume.docx"}, seen["resume"]
+    assert seen["resume"] == {**seen["first"], "resume": f"My resume.docx, added {day}"}, seen["resume"]
     documents = _profile_documents(job_apply_home)
     assert documents["cover_letter"] == "" and documents["resume"].endswith("resume.docx"), documents
     assert (job_apply_home / "cover_letter.docx").read_bytes() == _docx()  # (removed from the profile, the file kept)
@@ -1053,6 +1064,57 @@ def test_the_note_about_accounts_names_the_switch_and_keep_it_on_saves_it(srv, j
             in said), said
     assert "manage_accounts" not in said and "profile.yaml" not in said and "saved below" not in said, said
     assert _written(job_apply_home)["manage_accounts"] is True
+
+
+def test_a_test_of_the_password_before_never_speaks_for_the_one_just_saved(srv, monkeypatch):
+    """Saving tries the password by itself, and the next may be saved while that try still runs: the row says it is
+    being tried, and only the last one's answer is shown, though the first comes back after it."""
+    import threading
+
+    from job_apply import mailbox
+
+    first, done = threading.Event(), threading.Event()
+    calls = []
+
+    def sign_in(address, password, wait=mailbox.SIGN_IN_TEST_WAIT):
+        calls.append(password)
+        if len(calls) == 1:
+            first.wait(30)
+            done.set()
+            return mailbox.SIGN_IN_SAID["refused"]
+        return None
+    monkeypatch.setattr(mailbox, "try_sign_in", sign_in)
+    desk = _idle_desk(srv)
+    said = "() => document.getElementById('mail-test-said').textContent"
+
+    async def save(page, word):
+        await page.fill("#mail-pw", word)
+        await page.keyboard.press("Enter")
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                await open_desk(page, desk, "settings/email")
+                await save(page, "made-up-old-one")
+                await page.wait_for_function("() => document.getElementById('mail-test-said').textContent"
+                                             ".startsWith('Trying it')")
+                await page.wait_for_function("() => !document.getElementById('mail-pw').disabled")
+                await save(page, "made-up-new-one")
+                await page.wait_for_function("() => document.getElementById('mail-test-said').textContent"
+                                             ".startsWith('It works')")
+                first.set()
+                await asyncio.to_thread(done.wait, 10)
+                await page.wait_for_timeout(500)
+                last = await page.evaluate(said)
+                await browser.close()
+                return last
+        finally:
+            first.set()
+            await desk.stop()
+
+    assert run(go()).startswith("It works") and calls == ["made-up-old-one", "made-up-new-one"], calls
 
 
 @pytest.mark.parametrize("standalone", [False, True])

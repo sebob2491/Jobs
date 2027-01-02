@@ -193,6 +193,10 @@ button.primary:hover, .btn.primary:hover, a.button.primary:hover { background: v
 .btn.danger { color: var(--bad); border-color: var(--bad); }
 a.button:not([href]) { opacity: .5; cursor: default; }
 /* a button that reads as a link, in a line of words or beside a card's buttons */
+.skillblock { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0 0 10px; min-width: 0; }
+.skillblock legend { font-weight: 600; padding: 0 4px; }
+.skillblock details { margin: 8px 0 0; }
+.skillblock summary { cursor: pointer; }
 button.link { display: inline; height: auto; padding: 0; border: 0; border-radius: 4px; background: none;
   box-shadow: none; color: var(--link); font-size: inherit; white-space: normal; text-align: left; }
 button.link:hover { background: none; text-decoration: underline; }
@@ -675,7 +679,12 @@ body.aphome:not(.see)[data-page="home"] #home-cols { display: none; }
 .q { display: grid; gap: 4px; margin: 10px 0; }
 .q > span { font-size: 14px; }
 .q input[type=text], .q select { width: 100%; }
+.q .ticks { display: grid; gap: 4px; }
+.q .ticks label { display: flex; gap: 6px; align-items: flex-start; font-size: 14px; }
 .q .remember { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+/* a terms box's whole terms, to read before agreeing: scrolling */
+.termstext { max-height: 14rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line, #8884); border-radius: 6px; padding: .5rem .7rem; font-size: .85rem; margin: .3rem 0; }
+.nexttime { display: block; font-size: .85rem; margin: .2rem 0 .5rem; }
 /* a suggested answer, above its question (similar.py): one line, filled by similarSync */
 .similar { margin: 10px 0 -4px; }
 .similar + .q { margin-top: 4px; }
@@ -704,12 +713,12 @@ details summary:hover { text-decoration: underline; }
 .looks-more { margin: 0 0 10px; }
 .looks-more summary { cursor: pointer; }
 /* a card's "What went in": what the desk put into the application, to check at a glance */
-details.went { padding: 2px 0 8px; border-top: 0; }
+details.went, details.stoppage { padding: 2px 0 8px; border-top: 0; }
 .went-body h4 { font-size: 12px; margin: 10px 0 4px; color: var(--text); }
 .went-body dl { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 3px 10px; margin: 0; }
 .went-body dt { overflow-wrap: anywhere; }
 .went-body dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
-.went-body ul { margin: 0; padding-left: 16px; overflow-wrap: anywhere; }
+.went-body ul, .went-body ol { margin: 0; padding-left: 16px; overflow-wrap: anywhere; }
 .went-body li { margin: 2px 0; }
 details.handoff { padding: 2px 0 8px; border-top: 0; }
 .handoff-body h4 { font-size: 12px; margin: 10px 0 4px; color: var(--text); }
@@ -1286,6 +1295,11 @@ body.stopped > :not(#stopped) { display: none; }
           <p class="notice bad" id="remembered-problem" role="alert" hidden></p>
           <div id="remembered"></div>
           <p class="small" id="remembered-none" hidden>Nothing remembered yet. An answer you give on a job's card is kept here when "remember" is ticked.</p>
+          <div id="agreements-card" hidden>
+            <h3 id="agreements-h">Terms you agreed to for next time</h3>
+            <p class="small">The desk ticks a box again only where every word of its terms is the same, at the same employer.</p>
+            <div id="agreements"></div>
+          </div>
         </section>
       </div>
       <div class="page narrow" data-pages="working" hidden>
@@ -1438,7 +1452,7 @@ body.stopped > :not(#stopped) { display: none; }
               <div class="setrow">
                 <div><p class="t" id="set-notices-name">Agree to required notices and statements for me</p>
                   <p class="s" id="set-notices-short">Only the ones an application can't go on without.</p>
-                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-notices-said">The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment.</p></details></div>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-notices-said">The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment, other than that it is at will.</p></details></div>
                 <input type="checkbox" class="switch" id="set-notices" data-setting="accept_notices" aria-labelledby="set-notices-name" aria-describedby="set-notices-short">
               </div>
               <div class="setrow">
@@ -1463,14 +1477,14 @@ body.stopped > :not(#stopped) { display: none; }
               <div class="setrow">
                 <div><p class="t" id="at-once-name">Jobs at once</p>
                   <p class="s" id="at-once-said">How many applications the desk fills at the same time.</p></div>
-                <span class="seg" role="group" aria-labelledby="at-once-name" aria-describedby="at-once-said" title="Each in its own tab of the desk's browser window. Never two at one employer's site, and one at a time signs in, makes an account or waits on an emailed code. While a sign-in or code needs you, no other job starts and no other tab comes to the front, unless Keep other jobs going while one waits for me is on (then only while the desk reads a code from your inbox, or Claude from your Gmail).">
+                <span class="seg" role="group" aria-labelledby="at-once-name" aria-describedby="at-once-said" title="Each in its own tab of the desk's browser window. Never two at one employer's site, and one at a time signs in, makes an account or waits on an emailed code. While a sign-in, or a code only you can read, needs you, no other job starts and no other tab comes to the front, unless Keep other jobs going while one waits for me is on. A code the desk reads itself never holds the other employers' jobs.">
                   <button data-at-once="1" aria-pressed="false">1</button><button data-at-once="2" aria-pressed="false">2</button><button data-at-once="3" aria-pressed="false">3</button><button data-at-once="4" aria-pressed="false">4</button><button data-at-once="5" aria-pressed="false">5</button></span>
               </div>
               <div class="setrow">
                 <div><p class="t" id="dont-wait-name">Keep other jobs going while one waits for me</p>
-                  <p class="s" id="dont-wait-said">A sign-in or an emailed code waits on its card, and the other jobs carry on.</p>
+                  <p class="s" id="dont-wait-said">A sign-in, or a code only you can read, waits on its card, and the other jobs carry on.</p>
                   <p class="s" id="dont-wait-hint"></p></div>
-                <input type="checkbox" class="switch" id="dont-wait" aria-labelledby="dont-wait-name" aria-describedby="dont-wait-said dont-wait-hint" title="For a desk left to go through the list: a sign-in, or an emailed code only you can read, waits on its card and the other jobs go on, as if you'd pressed Later on each (never another job at the same site). A code the desk reads itself (from your inbox, or Claude from your Gmail) still holds them while it's looked for, a minute as a rule: one code at a time, so it never goes to another job">
+                <input type="checkbox" class="switch" id="dont-wait" aria-labelledby="dont-wait-name" aria-describedby="dont-wait-said dont-wait-hint" title="For a desk left to go through the list: a sign-in, or an emailed code only you can read, waits on its card and the other jobs go on, as if you'd pressed Later on each (never another job at the same site). A code the desk reads itself (from your inbox, or Claude from your Gmail) never holds other employers' jobs, with this on or off">
               </div>
               <div class="setrow">
                 <div><p class="t" id="learn-me-name">Remember the button I press when the desk is stuck</p>
@@ -1573,7 +1587,7 @@ body.stopped > :not(#stopped) { display: none; }
               <div class="setrow stack">
                 <div><p class="t" id="mail-pw-name">Your email's app password</p>
                   <p class="s" id="mail-pw-said">A separate password your email provider gives to one program. With it, the desk reads only mail from the job's own site that arrived after the job began waiting, and marks nothing as read. Works with Gmail, Yahoo, iCloud and AOL addresses.</p>
-                  <p class="s"><a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">How to make one for Gmail</a></p></div>
+                  <p class="s"><a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">For Gmail, make one on Google's page</a>, signed in to the email address in your profile. It is 16 letters. Your normal password doesn't work here.</p></div>
                 <form id="mail-pw-form" autocomplete="off">
                   <fieldset class="box" id="mail-pw-set">
                     <span class="pill" id="mail-pw-state">Not saved</span>
@@ -1673,6 +1687,7 @@ body.stopped > :not(#stopped) { display: none; }
                   <p class="s" id="set-resume-said">None yet.</p></div>
                 <div class="acts"><input type="file" id="set-resume-file" accept=".pdf,.docx" hidden>
                   <button class="btn" id="set-resume-make" data-act="make-resume" aria-describedby="set-resume-name set-resume-said" hidden>Make a simple one</button>
+                  <button class="btn" id="set-resume-open" data-act="open-resume" aria-describedby="set-resume-name set-resume-said" hidden>Open</button>
                   <button class="btn" id="set-resume" data-act="set-resume" aria-describedby="set-resume-name set-resume-said">Choose a file</button></div>
               </div>
               <div class="setrow">
@@ -1884,6 +1899,7 @@ body.stopped > :not(#stopped) { display: none; }
       <div class="cell"><label class="q"><span>Pick your resume, a PDF or Word (.docx) file, up to 10 MB</span>
         <input type="file" id="setup-file-first" accept=".pdf,.docx"></label></div>
       <p class="small" id="setup-first-now" role="status"></p>
+      <p class="pw-row" id="setup-first-open" hidden><button type="button" class="btn sm" data-act="open-resume">Open your resume</button></p>
       <div id="setup-read-first"></div>
     </section>
     <section data-step="2" hidden>
@@ -1914,6 +1930,7 @@ body.stopped > :not(#stopped) { display: none; }
       <div id="setup-more"></div>
       <h3 id="setup-resume-h">Your resume</h3>
       <p class="small" id="setup-resume-now"></p>
+      <p class="pw-row" id="setup-open" hidden><button type="button" class="btn sm" data-act="open-resume">Open your resume</button></p>
       <div class="cell"><label class="q"><span id="setup-file-says"></span>
         <input type="file" id="setup-file" accept=".pdf,.docx"></label></div>
       <div id="setup-read"></div>
@@ -2175,9 +2192,13 @@ const profileField = (k) => {
   const gone = /^documents\.resume \(file not found: (.*)\)$/.exec(k);
   if (gone) return `your resume file (nothing is at ${gone[1]})`;
   // a transcript, reference list or certificate the profile names, whose file isn't there (never uploaded)
-  const doc = /^documents\.(transcripts|references|certificates) \(file not found: (.*)\)$/.exec(k);
-  if (doc) return `your ${{transcripts: "transcripts", references: "reference list", certificates: "certificates"}[doc[1]]} `
+  const doc = /^documents\.(cover_letter|transcripts|references|certificates) \(file not found: (.*)\)$/.exec(k);
+  if (doc) return `your ${{cover_letter: "cover letter", transcripts: "transcripts", references: "reference list", certificates: "certificates"}[doc[1]]} `
     + `file (nothing is at ${doc[2]})`;
+  // one in another desk's folder (config.ANOTHERS): said as such, never as a path
+  const theirs = /^documents\.(resume|cover_letter|transcripts|references|certificates) \((that file is in .*)\)$/.exec(k);
+  if (theirs) return `your ${{resume: "resume", cover_letter: "cover letter", transcripts: "transcripts",
+    references: "reference list", certificates: "certificates"}[theirs[1]]} file (${theirs[2]})`;
   // (what to ask Claude for it, after a colon: only with Claude beside the desk, C7)
   const ask = (what) => state && state.standalone ? "" : `: ask Claude to "${what}"`;
   const undated = /^work_history dates: (.*)$/.exec(k);
@@ -2241,6 +2262,7 @@ const STOP_WORDS = {questions: ["question card", "question cards"], sign_in: ["s
   cover_letter: ["first cover letter to check", "first cover letters to check"],
   maybe_duplicate: ["job that may be one already begun", "jobs that may be ones already begun"],
   posting_changed: ["posting that has changed", "postings that have changed"],
+  server_limit: ["site that had too many requests", "sites that had too many requests"],
   other: ["other stop", "other stops"]};
 const stopWords = (kind, n) => (STOP_WORDS[kind] || [String(kind).replace(/_/g, " "), String(kind).replace(/_/g, " ")])[n === 1 ? 0 : 1];
 const ENDED_WORDS = {ready: "at its review page", submitted: "sent by the desk", failed: "failed", skipped: "skipped",
@@ -2309,7 +2331,9 @@ function patch(container, entries) {
     let el = existing.get(key);
     let refocus = "";  // (a control focused in an entry drawn again: the same control in the new one gets the focus)
     let refocusElse = "";  // (or, with none such, this one)
+    let was = null;
     if (el && el.dataset.html !== html) {
+      was = skillKept(el);
       const f = document.activeElement;
       const name = f && f !== el && el.contains(f) ? f.getAttributeNames().find((n) => n.startsWith("data-")) : "";
       if (name) refocus = `[${name}="${CSS.escape(f.getAttribute(name))}"]`;
@@ -2330,6 +2354,7 @@ function patch(container, entries) {
       el = t.content.firstElementChild;
       el.dataset.key = key;
       el.dataset.html = html;
+      skillPutBack(el, was);
     }
     existing.delete(key);
     const ref = prev ? prev.nextSibling : container.firstChild;
@@ -2339,6 +2364,8 @@ function patch(container, entries) {
       container.insertBefore(el, ref);
       if (held && document.activeElement !== held) held.focus({preventScroll: true});
     }
+    for (const box of el.querySelectorAll("[data-mail-domain]"))  // (typed, then the card drawn again: kept)
+      if (!box.value && mailTyped.has(box.dataset.mailDomain)) box.value = mailTyped.get(box.dataset.mailDomain);
     if (refocus) {
       const again = el.querySelector(refocus) || (refocusElse ? el.querySelector(refocusElse) : null);
       // (a control inside a <details> had the focus with it open, as a menu's choice: open again, or it can't take it)
@@ -2412,6 +2439,7 @@ const NEED_PILL = {
   questions: "Questions", sign_in: "Sign in", email_code: "Emailed code", stuck: "Stuck", submit_failed: "Stuck",
   your_submit: "Your Submit", check_submit: "Check if it went in", tailor: "Waiting for a resume", restarted: "Restarted",
   maybe_duplicate: "Already begun?", cover_letter: "Cover letter to check", posting_changed: "Posting changed",
+  server_limit: "Too many requests",
 };
 const needPill = (r) => stopMark(r) ? [stopMark(r), "warn"]
   : r.went_on ? ["Waiting for you", "warn"]
@@ -2701,6 +2729,13 @@ function dayWords(iso) {  // ("2026-10-11" as "Oct 11": by its digits, never thr
   const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(iso || ""));
   return m && MONTHS[Number(m[1]) - 1] ? `${MONTHS[Number(m[1]) - 1]} ${Number(m[2])}` : "";
 }
+// A resume as the person knows it ({name, day, how}): the name of the file they picked and the day; a copy from before
+// the name was kept, by its day alone
+function fileWords(f, whole) {
+  if (!f) return "";
+  const day = dayWords(f.day), how = f.how === "changed" ? "last changed" : "added";
+  return f.name ? f.name + (day ? `, ${how} ${day}` : "") : `${whole ? "Added" : "added"} ${day}`;
+}
 const learnedForgot = new Set(), learnedRunErr = new Map();  // (a card's press forgotten from it: its entry's id; why not)
 function learnedLine(r) {
   const p = r.learned_press;
@@ -2715,9 +2750,19 @@ function learnedLine(r) {
 // An answer the person changed in the desk's browser, offered to remember (r.remember_offers: Applier.corrections): kept
 // only on their Yes (/api/job/<id>/remember), as an answer given on a card; o.old: the remembered answer it replaces
 function offerLines(r) {
-  return (r.remember_offers || []).map((o) => `<p class="small offer" data-offer="${esc(o.id)}">You changed \u201c${esc(o.label)}\u201d to \u201c${esc(o.value)}\u201d in the desk's browser window. ${o.old ? `Remember this instead of \u201c${esc(o.old)}\u201d?` : "Remember this answer for this question?"} <button class="btn sm" data-act="offer-yes" data-job="${r.job_id}" data-offer="${esc(o.id)}">Yes</button> <button class="btn sm" data-act="offer-no" data-job="${r.job_id}" data-offer="${esc(o.id)}">No</button></p>`).join("");
+  return (r.remember_offers || []).map((o) => `<p class="small offer" data-offer="${esc(o.id)}">You changed \u201c${esc(o.label)}\u201d to \u201c${esc(o.value)}\u201d in the desk's browser window. ${o.old ? `Remember this instead of \u201c${esc(o.old)}\u201d?` : "Remember this answer for this question?"} <button class="btn sm" data-act="offer-yes" data-job="${r.job_id}" data-offer="${esc(o.id)}">Yes</button> <button class="btn sm" data-act="offer-no" data-job="${r.job_id}" data-offer="${esc(o.id)}">No</button></p>`).join("")
+    + (r.same_box ? `<p class="small offer">${r.same_box} other job${r.same_box === 1 ? "" : "s"} at ${esc(r.company)} stopped on the same box. <button class="btn sm" data-act="carry-same" data-job="${r.job_id}">Carry on those too</button></p>` : "");
 }
-const offerKey = (r) => (r.remember_offers || []).map((o) => o.id).join(",");
+const offerKey = (r) => (r.remember_offers || []).map((o) => o.id).join(",") + (r.same_box ? `+${r.same_box}` : "");
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest?.("[data-act='carry-same']");
+  if (!b) return;
+  b.disabled = true;
+  try {
+    await api(`/api/job/${b.dataset.job}/carry_same`, {});
+    b.closest(".offer")?.remove();
+  } catch (err) { b.disabled = false; toast(err.message || "Those weren't carried on."); }
+});
 document.addEventListener("click", async (e) => {
   const b = e.target.closest?.("[data-act='offer-yes'], [data-act='offer-no']");
   if (!b || b.disabled) return;
@@ -3368,8 +3413,13 @@ function question(jobId, q, i, repeated = false, company = "") {
   // for this site, and remembered it would go in where your profile's answer is a choice
   const forced = !!q.unmatched;
   const opts = (q.options || []).filter((o) => o && !/^(select|choose|--|no selection$)/i.test(o));
+  // (a question that takes several: ticks, and what's ticked kept as a list in the hidden box the send reads)
+  const several = opts.length > 1 && !q.skill_row && (q.multiple && ["select", "listbox", "combobox"].includes(q.kind)
+    || q.kind === "checkbox_group" && /all (that|which) apply|select all|check all|check any|choose all/i.test(`${q.label} ${q.sublabel || ""} ${q.about || ""}`));
   let input;
-  if (q.kind === "checkbox") {
+  if (several) {
+    input = `<span class="ticks">${opts.map((o) => `<label><input type="checkbox" data-tick value="${esc(o)}"> ${esc(o)}</label>`).join("")}</span><input type="hidden" data-q="${esc(key)}" data-several>`;
+  } else if (q.kind === "checkbox") {
     input = `<select data-q="${esc(key)}"><option value=""></option><option>Yes</option><option>No</option></select>`;
   } else if (opts.length && (q.kind === "combobox" || opts.length > 25)) {
     // a long or searchable list (countries, schools): type to narrow it, or type an answer
@@ -3394,6 +3444,7 @@ function question(jobId, q, i, repeated = false, company = "") {
   // country picked)
   const place = q.whose || q.section;  // (the past job's name, where the form shows one the profile doesn't have)
   const where = `${place ? `${esc(place)}: ` : ""}${esc(q.label)}${q.sublabel ? ` (${esc(q.sublabel)})` : ""}`
+    + (q.optional ? " (optional)" : "")
     + (q.group ? ` (for ${esc(q.group)})` : "")
     + (q.skill_row ? ` (your level at “${esc(q.skill_row)}”)` : q.row_text ? ` (in the row “${esc(q.row_text)}”)`
       : q.after ? ` (the one after “${esc(q.after)}”)` : "");
@@ -3407,9 +3458,12 @@ function question(jobId, q, i, repeated = false, company = "") {
     + "forget it on the Your answers page." : "";
   // (said to the keyboard, touch and screen reader too: the checkbox is described by the same words, unseen)
   const said = `rem-${jobId}-${i}`;
-  const once = q.id_unsure || q.one_entrys || q.unnamed ? " For this application only." : "";
+  const once = q.id_unsure || q.one_entrys || q.unnamed || (q.not_kept && !q.each_time) ? " For this application only." : "";
   const eachTime = q.unnamed ? `<span class="small">${once.trim()}</span>` : q.each_time ? `<span class="small">An answer that agrees to this is asked every time, never remembered.</span>` : "";
-  const about = q.about ? `<span class="small">“${esc(q.about)}”</span>${eachTime}`
+  // (no Remember to tick where the desk says it won't: unseen and off, so the answer is this application's alone)
+  const noKeep = !!(q.each_time || q.not_kept || several);
+  const about = several ? `${q.about ? `<span class="small">“${esc(q.about)}”</span>` : ""}<span class="small">Tick every one that applies. For this application only.</span>`
+    : q.about ? `<span class="small">“${esc(q.about)}”</span>${eachTime}`
     : eachTime ? eachTime
     : q.account ? `<span class="small">For this account only: never remembered.</span>`
     : q.employer_id ? `<span class="small">Leave empty to skip.${once}</span>`
@@ -3422,10 +3476,18 @@ function question(jobId, q, i, repeated = false, company = "") {
   // whether or not an offer has come)
   // (and, for one of several boxes the desk can't tell apart, asked once already: theirs to fill in the browser)
   if (q.in_browser) return `<p class="q"><span>${where}</span><span class="small">Fill this in yourself in the desk's browser window.</span></p>`;
-  const slot = repeated ? "" : `<div class="similar" data-similar-for="${esc(q.label)}" hidden></div>`;
-  return `${slot}<label class="q"${q.employer_id ? ` data-optional-id="1"` : ""}><span>${where}${q.error ? ` <span class="small">(${esc(q.error)})</span>` : ""}</span>${about}${input}
-    ${repeated || q.id_unsure || q.unnamed ? "" : `<span class="remember"${here ? ` title="${esc(here)}"` : ""}><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}${
-      here ? ` aria-describedby="${said}"` : ""}> ${keep}</span>`}</label>${here && !repeated && !q.id_unsure ? `<span class="vh" id="${said}">${esc(here)}</span>` : ""}`;
+  const slot = repeated || several ? "" : `<div class="similar" data-similar-for="${esc(q.label)}" hidden></div>`;
+  // (a terms box left to them: its terms in full, filled by termsSync, and for those the desk may agree to again, that
+  // choice: its own tick, off until the person ticks it, never Remember's)
+  const terms = (q.changed ? `<p class="small">These terms changed since you agreed to them on ${esc(q.changed)}.</p>` : "")
+    + (q.next_time ? `<div class="terms" data-terms-for="${esc(q.id)}" hidden><div class="termstext" role="region" tabindex="0" aria-label="The terms"></div>`
+      + `${q.covers?.length ? `<p class="small">These terms also say:</p><ul class="small">${q.covers.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}`
+      + `${q.linked ? `<p class="small">The desk didn't read the pages these terms link to, and they can change.</p>` : ""}`
+      + `<label class="nexttime"><input type="checkbox" data-agree-next="${esc(q.label)}"> Agree to these same terms next time at ${esc(q.next_time)}</label></div>` : "");
+  const tag = several ? "div" : "label";  // (a label can't hold the ticks' own labels)
+  return `${slot}${terms}<${tag} class="q"${q.employer_id ? ` data-optional-id="1"` : ""}><span>${where}${q.error ? ` <span class="small">(${esc(q.error)})</span>` : ""}</span>${about}${input}
+    ${repeated || q.id_unsure || q.unnamed ? "" : noKeep ? `<input type="checkbox" data-remember="${esc(q.label)}" hidden>` : `<span class="remember"${here ? ` title="${esc(here)}"` : ""}><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}${
+      here ? ` aria-describedby="${said}"` : ""}> ${keep}</span>`}</${tag}>${here && !repeated && !q.id_unsure ? `<span class="vh" id="${said}">${esc(here)}</span>` : ""}`;
 }
 
 // An optional ID's Remember follows what's typed into its box (ticked with an ID, unticked empty) until the person
@@ -3440,8 +3502,45 @@ document.addEventListener("change", (e) => {
   if (e.target.dataset?.remember !== undefined && e.target.closest?.("[data-optional-id]")) e.target.dataset.touched = "1";
 });
 
+// What a card's box gives: its words, or, for a question that takes several, the list of what is ticked
+const answerOf = (el) => el.dataset.several !== undefined && el.value ? JSON.parse(el.value) : el.value;
+const tickBoxes = (el) => [...el.closest(".q").querySelectorAll("[data-tick]")];
+document.addEventListener("change", (e) => {
+  if (e.target.dataset?.tick === undefined) return;
+  const box = e.target.closest(".q").querySelector("[data-several]");
+  const ticked = tickBoxes(box).filter((t) => t.checked).map((t) => t.value);
+  box.value = ticked.length ? JSON.stringify(ticked) : "";
+});
+
 // Enter in a card's one-line box would submit its form, which reloads the page: its own button sends the answers
 document.addEventListener("submit", (e) => { if (e.target.matches?.("form[data-answer]")) e.preventDefault(); });
+// "It came from ..." on a card waiting for an emailed code; what's typed is kept over the card's redraws
+const mailTyped = new Map();
+document.addEventListener("input", (e) => {
+  const box = e.target.closest?.("[data-mail-domain]");
+  if (box) mailTyped.set(box.dataset.mailDomain, box.value);
+});
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest?.("form[data-mail-form]");
+  if (!form) return;
+  e.preventDefault();
+  const job = form.dataset.mailForm, domain = form.querySelector("input").value;
+  try {
+    const out = await api(`/api/job/${job}/mail_from`, {domain});
+    mailTyped.delete(job);
+    form.reset();
+    toast(out.note);
+  } catch (err) { toast(err.message || "That wasn't kept."); }
+});
+
+document.addEventListener("click", async (e) => {
+  const button = e.target.closest?.("[data-mail-forget]");
+  if (!button) return;
+  try {
+    const out = await api(`/api/job/${button.dataset.job}/mail_forget`, {domain: button.dataset.mailForget});
+    toast(out.note);
+  } catch (err) { toast(err.message || "That wasn't removed."); }
+});
 
 // Suggested answers (similar.py): a question the desk found to mean the same as one the person answered before has
 // `similar` in its run. The earlier question and the person's answer come only from /api/similar, asked once per
@@ -3475,6 +3574,30 @@ function similarPut(control, answer) {  // (the answer chosen in the card's form
     if (at >= 0) control.selectedIndex = at;
   } else control.value = answer;
 }
+// The whole terms of a card's box (/api/terms: never in the state), drawn as text into its slot; a card drawn anew
+// is asked again
+const termsAsking = new Set();
+async function termsSync() {
+  for (const form of document.querySelectorAll("form[data-answer]")) {
+    const job = form.dataset.answer;
+    if (!form.querySelector("[data-terms-for][hidden]") || termsAsking.has(job)) continue;
+    termsAsking.add(job);
+    let got = [];
+    try { got = (await api(`/api/terms?job_id=${encodeURIComponent(job)}`)).terms || []; } catch (e) { /* (the card as it was) */ }
+    termsAsking.delete(job);
+    const now = document.querySelector(`form[data-answer="${CSS.escape(job)}"]`);
+    for (const t of now ? got : []) {
+      const slot = [...now.querySelectorAll("[data-terms-for]")].find((x) => x.dataset.termsFor === t.id);
+      if (!slot) continue;
+      slot.querySelector(".termstext").textContent = t.text;
+      // (the choice is for the words shown here, and says which)
+      const next = slot.querySelector("[data-agree-next]");
+      if (next) { next.dataset.termsId = t.id; next.dataset.termsSha = t.sha; }
+      slot.hidden = false;
+    }
+  }
+}
+
 async function similarSync() {
   if (!state) return;
   const runs = allRuns(), jobs = new Set();
@@ -3805,6 +3928,7 @@ const LEFT_WORDS = {
   far_unknown: () => "distance not known", pay: () => "pays under your least",
   resting: () => "the site turned the desk away", employer_week: () => "enough sent there this week",
   walled: () => "the site often checks for robots", new_employer: () => "employer just added",
+  server_limit: () => "the site has had too many requests",
 };
 // The one control that changes a reason, where there is one: Openings' own settings
 function leftControl(code, s) {
@@ -3930,7 +4054,7 @@ function cardActs(r, form) {
   if (r.need === "tailor") return {main: "usual_resume", next: "", more: tail("skip")};
   if (r.need === "cover_letter") return {main: "letter_ok", next: "letters_off", more: tail("skip")};
   if (r.need === "maybe_duplicate") return {main: "apply_anyway", next: "skip", more: tail()};
-  if (r.need === "posting_changed") return {main: "resume", next: "skip", more: tail("open_posting")};
+  if (r.need === "posting_changed" || r.need === "server_limit") return {main: "resume", next: "skip", more: tail("open_posting")};
   // (its tab came to say the application went in after what the person did there: their press marks it applied; its
   // words name Carry on for if it didn't, so Carry on is its next)
   if (r.looks_sent) return {main: "looks_sent", next: "resume", more: tail("show", "skip")};
@@ -3996,6 +4120,61 @@ function wentPanel(r) {
   return `<details class="went" data-went="${Number(r.job_id)}"${ready ? " data-went-ready" : ""}><summary>What went in${said ? ` (${said})` : ""}</summary></details>`;
 }
 
+// "The page it stopped on" (a stopped job's card): its headings, errors and boxes, as the desk read them, fetched from
+// /api/page only when the fold is opened, never part of the polled state, drawn as text alone. It holds no answer
+const pageOpen = new Set();
+const pagePanel = (r) => r.status === "needs_you" && !r.left_at_restart
+  ? `<details class="stoppage" data-page="${Number(r.job_id)}" data-stop="${Number(r.paused_at) || 0}"><summary>The page it stopped on</summary></details>` : "";
+async function pageFill(panel) {
+  const job = panel.dataset.page;
+  let got, problem = "";
+  try { got = await api(`/api/page/${job}`); } catch (e) { problem = e.message || "Couldn't load it."; }
+  const body = document.createElement("div");
+  body.className = "went-body";
+  const add = (parent, tag, text) => {
+    const el = document.createElement(tag);
+    if (text !== undefined) el.textContent = String(text);
+    parent.appendChild(el);
+    return el;
+  };
+  const list = (title, lines) => {
+    if (!lines.length) return;
+    add(body, "h4", title);
+    const ul = add(body, "ul");
+    for (const line of lines) add(ul, "li", line);
+  };
+  if (problem || got.unread) add(body, "p", problem || got.unread);
+  else {
+    if (got.note) add(body, "p", got.note);
+    list("Headings", got.headings);
+    list("Errors the site shows", got.errors);
+    if (got.loading) add(body, "p", "The page was still loading when the desk read it: some of it may be missing.");
+    add(body, "h4", "Boxes");
+    if (!got.boxes.length) add(body, "p", "The desk read no boxes on it.");
+    const ol = add(body, "ol");
+    for (const b of got.boxes) {
+      const li = add(ol, "li");
+      add(li, "b", b.question);
+      const about = [b.kind, b.required ? "required" : "optional", b.state,
+        ...(b.choices ? [b.choices.length ? `choices: ${b.choices.join("; ")}` : "choices not read"] : []),
+        ...(b.mine ? [b.mine] : []), ...(b.asked ? ["asked on this card"] : [])];
+      add(li, "div", about.join(" \u00b7 "));
+    }
+  }
+  panel.querySelector(".went-body")?.remove();
+  panel.appendChild(body);
+}
+document.addEventListener("toggle", (e) => {
+  const panel = e.target;
+  if (!(panel instanceof HTMLDetailsElement) || !panel.dataset.page) return;
+  if (panel.open) { pageOpen.add(panel.dataset.page); pageFill(panel); }
+  else pageOpen.delete(panel.dataset.page);
+}, true);
+function pageSync() {
+  for (const panel of document.querySelectorAll("details[data-page]"))
+    if (pageOpen.has(panel.dataset.page) && !panel.open) panel.open = true;
+}
+
 // "Your details to copy" (a stopped job's card, under the line that offers the posting in the person's own browser):
 // fetched from /api/handoff only when the panel is opened, never part of the polled state, and drawn as text alone
 function handoffPanel(r) {
@@ -4042,7 +4221,7 @@ async function handoffFill(panel) {
         });
       }
     }
-    if (got.resume) add(body, "p", `Your resume: ${got.resume}`);
+    if (got.resume) add(body, "p", `Your resume: ${fileWords(got.resume)}`);
   }
   panel.querySelector(".handoff-body")?.remove();
   panel.appendChild(body);
@@ -4085,7 +4264,7 @@ function mailOfferOpen(job) {
   if (!url) return;
   $("mailset-steps").innerHTML = `<li>Open <a href="${url}" target="_blank" rel="noopener">${shown}</a>. ${esc(then)}</li>
     <li>${esc(make)}</li>
-    <li>Paste it in the box below, press Save, then Test it now.</li>`;
+    <li>Paste it in the box below and press Save. The desk tries it at once.</li>`;
   mailRound += 1;
   mailJob = job;
   $("mailset-pw").value = "";
@@ -4115,22 +4294,23 @@ $("mailset-form").addEventListener("submit", (e) => {  // (the same call as Sett
     // (the keyboard goes on to Test it now only where the person hasn't taken it elsewhere, or typed on)
     const at = document.activeElement, move = at === document.body || at === save || at === box && box.value === sent;
     if (box.value === sent) box.value = "";
-    said.textContent = "Saved. Press Test it now.";
     $("mailset-test").disabled = false;
     if (move) $("mailset-test").focus();
+    mailOfferTest();  // (tried at once)
     return refresh();
   }).catch((err) => { if (round === mailRound) said.textContent = err.message; })
     .finally(() => { if (round === mailRound) save.disabled = false; });
 });
 function mailOfferTest() {
-  const said = $("mailset-said"), btn = $("mailset-test"), round = mailRound;
-  const say = (words) => { if (round === mailRound) said.textContent = words; };
+  const said = $("mailset-said"), btn = $("mailset-test"), round = mailRound, tried = ++mailTries;
+  // (only the latest try is said: one of the password before may answer after it)
+  const say = (words) => { if (round === mailRound && tried === mailTries) said.textContent = words; };
   btn.disabled = true;
-  said.textContent = "";
+  said.textContent = MAIL_TRYING;
   api("/api/mail/test", {}).then((out) => {
-    say(out.ok ? "It works. The desk signed in to your inbox and read nothing." : `It didn't work: ${out.why}.`);
+    say(mailTried(out));
   }).catch((err) => say(err.message)).finally(() => {
-    if (round !== mailRound) return;
+    if (round !== mailRound || tried !== mailTries) return;
     const move = document.activeElement === document.body || document.activeElement === btn;
     btn.disabled = false;
     if (move) btn.focus();
@@ -4184,7 +4364,8 @@ function wentFill(runs) {
       const ul = add(body, "ul");
       for (const line of lines) add(ul, "li", line);
     };
-    list("Files put up", (w.files || []).map((f) => `${f.label}: ${f.name}`));
+    list("Files put up", (w.files || []).map((f) => `${f.label}: ${f.name}`
+      + (f.day ? ` (${fileWords({name: f.picked, day: f.day})})` : "")));
     list("Agreed to for you", w.agreed || []);
     list("Account", w.accounts || []);
     // (a saved draft's answers the desk changed to the profile's: "<box>: <old> → <new>", to check before Submit)
@@ -4200,7 +4381,7 @@ function wentFill(runs) {
 // so it's under Working on, not Needs you, and in no count or alert (B1)
 const reading = (r) => r.status === "needs_you" && r.mail_wait === "reading";
 // The stops whose card may say to apply in the person's own browser (the site keeps turning the desk's browser away)
-const OWN_BROWSER = new Set(["try_later", "site_error", "site_went_wrong", "site_down", "blank_page", "page_not_loaded",
+const OWN_BROWSER = new Set(["try_later", "site_error", "site_went_wrong", "site_down", "blank_page", "page_not_loaded", "page_hung",
   "site_unreachable", "site_blocks"]);
 
 function allRuns() {
@@ -4381,7 +4562,7 @@ function turnsSaid(list) {
 // in the state), and Change, which asks it as ever. Set on the cards as they are, never written in their HTML, so what
 // is being typed stays: a box the person is in, or has typed in, is never folded away
 const beforeChange = new Map();  // (a question whose Change was pressed: its job, stop and place, and its answer)
-const firstBox = (card) => card && [...card.querySelectorAll("[data-body] [data-q]")].find((el) => !el.closest("[data-asked][hidden]"));
+const firstBox = (card) => card && [...card.querySelectorAll("[data-body] [data-q]:not([data-several]), [data-body] [data-tick]")].find((el) => !el.closest("[data-asked][hidden], [data-skill-rows-list]:not([open])"));
 function beforeSync(runs = allRuns()) {
   const stops = new Set();
   for (const form of document.querySelectorAll("form[data-answer]")) {
@@ -4447,7 +4628,86 @@ document.addEventListener("toggle", (e) => {
 // draw) and never holds a running clock (tickClocks writes the wait into its data-since)
 const ROW_ICON = {questions: ["i-ask", "indigo"], sign_in: ["i-key", "amber"], email_code: ["i-mail", "amber"],
   bot_check: ["i-shield", "gray"], tailor: ["i-file", "gray"], cover_letter: ["i-pen", "indigo"],
-  maybe_duplicate: ["i-alert", "amber"], posting_changed: ["i-alert", "amber"]};
+  maybe_duplicate: ["i-alert", "amber"], posting_changed: ["i-alert", "amber"],
+  server_limit: ["i-alert", "amber"]};
+// (whose mail the desk looks for while a job waits for an emailed code, and where the person says theirs came from)
+const mailSenders = (r) => r.status === "needs_you" && (r.mail_from || []).length
+  ? `<div data-mail-senders><p class="small">The desk looks for mail from ${esc(r.mail_from.join(", "))}. A code from any other address isn't read.</p>${(r.mail_named || []).map((d) => `<p class="small">You added ${esc(d)}. <button class="btn sm" type="button" data-mail-forget="${esc(d)}" data-job="${r.job_id}">Remove</button></p>`).join("")}${r.mail_passed ? `<p class="small">${esc(r.mail_passed)}</p>` : ""}<form data-mail-form="${r.job_id}"><label class="small">It came from <input data-mail-domain="${r.job_id}" placeholder="example.com" autocomplete="off" spellcheck="false" maxlength="100"></label> <button class="btn sm" type="submit">Look again</button></form></div>` : "";
+// Many skill rows are one block (skill_block, in the run): what it says, a choice for all still unanswered, the rows
+// that look like jobs or school said apart, and every row folded under it, each answerable on its own. The block's
+// buttons only set the rows' lists: nothing goes to the site until the person sends the card
+const SKILL_OUT = "Not one of my skills: take it out";
+function askedHtml(r, qs, asked) {
+  const b = r.skill_block;
+  if (!b) return asked.join("");
+  const inside = new Set([...b.rows, ...b.history]);
+  const first = Math.min(...inside);
+  const act = (kind, value, rows, words) =>
+    `<button type="button" class="btn" data-skill-set="${esc(value)}" data-skill-kind="${kind}" data-skill-rows="${rows.join()}">${esc(words)}</button>`;
+  const fold = (rows, words, kind) => `<details data-skill-rows-list data-skill-fold="${kind}"><summary>${esc(words)}</summary>${rows.map((i) => asked[i]).join("")}</details>`;
+  const named = (rows) => rows.map((i) => `“${esc(qs[i].skill_row)}”`).join(", ");
+  // (the rows a take-out button marks, said before it's pressed: a long list under a fold)
+  const which = (rows, kind) => !rows.length ? "" : rows.length > 8
+    ? `<details data-skill-fold="${kind}"><summary>Which ${rows.length} it takes out</summary><p class="small">${named(rows)}</p></details>`
+    : `<p class="small">It takes out ${named(rows)}.</p>`;
+  const block = `<fieldset class="skillblock" data-skillblock><legend>${esc(b.said)}</legend>
+    ${b.levels.length ? `<p class="small">${esc(b.levels_said)}:</p><p>${b.levels.map((l) => act("level", l, b.rows, l)).join(" ")}</p>` : ""}
+    ${b.unlisted.length ? `<p>${act("out", SKILL_OUT, b.unlisted, `${b.unlisted_said} (${b.unlisted.length})`)}</p>${which(b.unlisted, "unlisted")}` : ""}
+    ${b.history.length ? `<p>${esc(b.history_said)}: ${named(b.history)}</p>
+      ${b.history_out.length ? `<p>${act("out", SKILL_OUT, b.history_out, b.history_out_said)}</p>` : ""}
+      ${fold(b.history, `Those rows, one by one (${b.history.length})`, "history")}` : ""}
+    ${b.unlisted.length + b.history_out.length >= 10 ? `<p class="small">Taking out many rows takes a few minutes.</p>` : ""}
+    <p class="small" role="status" data-skill-did></p>
+    ${b.rows.length ? fold(b.rows, `${b.history.length ? "The other" : "All"} ${b.rows.length}, one by one`, "rows") : ""}
+  </fieldset>`;
+  return asked.map((html, i) => i === first ? block : inside.has(i) ? "" : html).join("");
+}
+document.addEventListener("click", (e) => {
+  const press = e.target.closest?.("[data-skill-set]");
+  if (!press) return;
+  const block = press.closest("[data-skillblock]"), value = press.dataset.skillSet;
+  let n = 0;
+  const out = [];
+  for (const i of press.dataset.skillRows.split(",")) {
+    const ask = block.querySelector(`[data-asked="${i}"]`), box = ask && !ask.hidden && ask.querySelector("select[data-q]");
+    // (never over a choice made row by row; a level never over a row marked to be taken out)
+    if (!box || box.value && !box.dataset.bulk || press.dataset.skillKind === "level" && box.value === SKILL_OUT) continue;
+    if (![...box.options].some((o) => o.value === value)) continue;
+    box.value = value;
+    box.dataset.bulk = "1";
+    box.dispatchEvent(new Event("input", {bubbles: true}));
+    n += 1;
+    const name = press.dataset.skillKind === "out" && ask.dataset.skillName;
+    if (name) out.push(`“${name}”`);
+  }
+  block.querySelector("[data-skill-did]").textContent =
+    `${n} row${n === 1 ? "" : "s"} set to “${value}”${out.length ? `: ${out.join(", ")}` : ""}. Nothing goes to the site until you press Save and carry on.`;
+});
+document.addEventListener("change", (e) => { if (e.isTrusted && e.target.dataset?.bulk) delete e.target.dataset.bulk; });
+// A card with a block drawn anew (a skill added in Settings changes what its buttons take out) keeps what was chosen in
+// the block, its open folds and its line: each box found by its question (data-q), never by its place
+function skillKept(el) {
+  const block = el.querySelector("[data-skillblock]");
+  if (!block) return null;
+  return {values: [...block.querySelectorAll("[data-q]")].map((b) => [b.dataset.q, b.value, b.dataset.bulk]),
+    open: [...block.querySelectorAll("details[open][data-skill-fold]")].map((d) => d.dataset.skillFold),
+    did: block.querySelector("[data-skill-did]").textContent};
+}
+function skillPutBack(el, was) {
+  const block = was && el.querySelector("[data-skillblock]");
+  if (!block) return;
+  const boxes = [...block.querySelectorAll("[data-q]")];
+  for (const [q, value, bulk] of was.values) {
+    const at = boxes.findIndex((b) => b?.dataset.q === q);
+    if (at < 0) continue;
+    boxes[at].value = value;
+    if (bulk) boxes[at].dataset.bulk = bulk;
+    boxes[at] = null;  // (two rows of one name: each its own, in order)
+  }
+  for (const d of block.querySelectorAll("details[data-skill-fold]")) d.open = was.open.includes(d.dataset.skillFold);
+  block.querySelector("[data-skill-did]").textContent = was.did;
+}
+
 function taskCard(r, list) {
   const [said, cls] = runPill(r);
   // (its emailed code or link, asked of Claude in the chat: read through the Gmail connector, typed in by the desk)
@@ -4458,7 +4718,7 @@ function taskCard(r, list) {
     ? `<p class="small" data-mail-wait="${esc(r.mail_wait)}">${esc(r.mail_said)}</p>` : "";
   const qs = r.status === "needs_you" ? r.questions || [] : [];
   const repeated = new Set(qs.map((q) => q.label).filter((l, i, all) => all.indexOf(l) !== i));
-  const form = qs.length ? `<form data-answer="${r.job_id}"><details class="before" data-before="${r.job_id}" hidden><summary></summary><ul></ul></details>${qs.map((q, i) => `<div class="asked" data-asked="${i}">${question(r.job_id, q, i, repeated.has(q.label), r.need === "questions" ? r.company : "")}</div>`).join("")}</form>` : "";
+  const form = qs.length ? `<form data-answer="${r.job_id}"><details class="before" data-before="${r.job_id}" hidden><summary></summary><ul></ul></details>${askedHtml(r, qs, qs.map((q, i) => `<div class="asked" data-asked="${i}"${q.skill_row ? ` data-skill-name="${esc(q.skill_row)}"` : ""}>${question(r.job_id, q, i, repeated.has(q.label), r.need === "questions" ? r.company : "")}</div>`))}</form>` : "";
   let before = form;
   // (the first cover letter written, for the person's say: its text, drawn as text, above its buttons)
   if (r.status === "needs_you" && !r.left_at_restart && !form && r.need === "cover_letter")
@@ -4478,6 +4738,7 @@ function taskCard(r, list) {
   else if (r.no_resume) [icon, tint, act] = ["i-file", "red", plan.main];
   else if (r.need === "questions" || qs.some((q) => !q.before)) [icon, tint, open, focus] = ["i-ask", "indigo", "Answer", true];
   else if (r.need === "restarted" || r.left_at_restart) [icon, tint, act] = ["i-refresh", "gray", "resume"];
+  else if (r.need === "server_limit") [icon, tint, act] = [...ROW_ICON[r.need], "resume"];
   else if (["sign_in", "email_code", "bot_check"].includes(r.need)) [icon, tint, act] = [...ROW_ICON[r.need], "show"];
   else if (r.need === "tailor") [icon, tint, act] = [...ROW_ICON.tailor, "usual_resume"];
   else if (r.need === "cover_letter") [icon, tint, open] = [...ROW_ICON.cover_letter, "Read it"];
@@ -4516,7 +4777,7 @@ function taskCard(r, list) {
   const wayOut = (checked || turnedAway) && webUrl(r.posting)
     ? `<p class="small" data-own-browser>${ownLine}</p>${handoffPanel(r)}` : "";
   const first = firstOne ? `<p class="first-one" data-first-one="${id}">${FIRST_SAYS}</p>` : "";
-  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${first}${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}${mailOffer(r)}</div>`;
+  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${first}${wayOut}${mailWait}${mailSenders(r)}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${pagePanel(r)}${before}${actions}${mailOffer(r)}</div>`;
   const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.row_text || q.after ? `${q.label} ${q.row_text || q.after}` : q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}` + (firstOne ? ":first" : "");
   return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}"${r.watching ? ` data-watching="1"` : ""} data-task="${id}" role="group">${row}${body}</div>`};
 }
@@ -4649,8 +4910,13 @@ function renderSide() {
   const workEntries = working.map(workCard);
   if (state.paused) workEntries.push({key: "p", html: `<div class="task small">Paused: ${queued} waiting. Press Carry on with the queue.</div>`});
   // (the jobs waiting their turn, each by its title and company, in a <details> kept open or closed as the person left it)
-  else if (queued) workEntries.push({key: "q" + waiting.map((r) => r.job_id).join(","), html: `<details id="queue-list">
-    <summary>${queued} more waiting their turn</summary><ul>${waiting.map((r) => `<li>${esc(r.title)} · ${esc(r.company)}</li>`).join("")}</ul></details>`});
+  // (one the desk holds back says why, with its own Carry on)
+  else if (queued) {
+    const why = (r) => (r.reason || "").startsWith("Waiting: ") ? r.reason : "", held = waiting.filter(why).length;
+    workEntries.push({key: "q" + waiting.map((r) => r.job_id).join(","), html: `<details id="queue-list">
+    <summary>${queued} more waiting their turn${held ? `, ${held} held (open to see why)` : ""}</summary><ul>${waiting.map((r) => `<li>${esc(r.title)} · ${esc(r.company)}${why(r)
+      ? `<br><span class="small">${esc(why(r))}</span> <button class="link" data-job="${r.job_id}" data-job-act="resume">Carry on</button>` : ""}</li>`).join("")}</ul></details>`});
+  }
   if (!workEntries.length) workEntries.push({key: "idle", html: `<div class="empty"><p>Nothing is being filled. Tick openings and press Apply.</p><a href="#openings">Go to Openings</a></div>`});
   patch($("work"), workEntries);
   const queueList = $("queue-list");
@@ -4669,6 +4935,7 @@ function renderSide() {
   const arrived = passStep(counted, going);
   renderPass(counted, done);
   wentFill(runs);
+  pageSync();
   applyOpen();
   foldNeeds();
   moreApply();
@@ -4687,6 +4954,7 @@ function renderSide() {
   if (arrived) passArrive(arrived);
   tickClocks();
   similarSync();  // (the suggested answers' lines, filled where the state says there is an offer)
+  termsSync();  // (and the terms of a box left to them)
 }
 
 // Working on (C5): each running job's title, company and how long it has run (from its first log_at, written by
@@ -4705,7 +4973,7 @@ function workCard(r) {
     <div class="head"><b>${esc(r.title)}</b>${pickedSaid(r)}<span>${esc(r.company)}</span>${since}</div>
     <div class="steps" aria-hidden="true">${STEPS.map((_, i) => `<i class="${i < at ? "done" : i === at ? "now" : ""}"></i>`).join("")}</div>
     <div class="steplabels">${STEPS.map((s, i) => `<span${i === at ? ` class="on" aria-current="step"` : ""}>${s}</span>`).join("")}</div>
-    ${reading(r) ? `<p class="small" data-reading>${esc(r.mail_said)}</p>` : ""}
+    ${reading(r) ? `<p class="small" data-reading>${esc(r.mail_said)}</p>${mailSenders(r)}` : ""}
     <ul class="log">${logLines(r, 4)}</ul>${learnedLine(r)}${offerLines(r)}${changedLine(r)}${jobButtons(r, reading(r) ? ["show"] : [])}</div>`};
 }
 let queueOpen = false;  // (the jobs waiting their turn: open or closed, as the person left it)
@@ -4923,12 +5191,14 @@ function nextStep() {
       button: many(n, "Show it", "Show the first"), act: "next-show", job: list[0].job};
   }
   const lined = runs.filter((r) => r.status === "queued"), working = runs.filter((r) => r.status === "running" || reading(r));
-  const held = heldAmong(lined).length, filling = lined.length - held + working.length;
+  const held = heldAmong(lined).length, limited = serverHeld(lined).length;
+  const filling = lined.length - held - limited + working.length;
   if (state.paused && lined.length) return {said: `The queue is paused with ${lined.length} waiting.`, button: "Carry on with the queue", act: "resume"};
   const yours = held ? `${held} of yours ${held === 1 ? "is" : "are"} held since the restart.` : "";
   const carry = yours ? {button: "Carry on with the queue", act: "resume"} : {};
   if (filling) return {said: `The desk is filling ${many(filling, "1 application", filling + " applications")}. ${yours || "Nothing needs you right now."}`, ...carry};
   if (yours) return {said: yours, ...carry};
+  if (limited) return {said: `${many(limited, "1 application is", limited + " applications are")} waiting: the site said it had too many requests. The queue says until when.`};
   if (sr.status === "running") return {said: "The desk is looking for jobs. Nothing needs you right now."};
   const listings = state.listings || [];
   if (!listings.length) return {said: sr.status === "failed" ? "The last search didn't finish." : sr.at ? "The last search found no openings." : "You haven't looked for jobs yet.",
@@ -4940,6 +5210,9 @@ function nextStep() {
 // Queued jobs that wait for the person's Carry on since a restart, while others go
 const heldAmong = (queued) => queued.filter((r) => (state.held_jobs || []).includes(r.job_id));
 const heldSaid = (n) => n ? `${n} held since the restart` : "";
+// Queued, but left alone because its server said "too many requests" (its row says until when): not being filled
+const serverHeld = (queued) => queued.filter((r) => !(state.held_jobs || []).includes(r.job_id)
+  && (r.reason || "").startsWith("Waiting: this server "));
 function renderNext() {
   // (the welcome's own Set up is the one button a first run shows: Next would say the same again)
   if (welcoming()) { $("next").hidden = true; return; }
@@ -5074,7 +5347,23 @@ let remembered = null, rememberedAsked = 0, rememberedEdit = null, rememberedBus
 const rememberedShown = new Map(), rememberedErr = new Map();  // (an ID shown: its id, its value)
 const FORGET_ASK = "Forget this answer? The desk asks you again the next time a site asks it.";
 const answerWords = (a) => Array.isArray(a) ? a.join(", ") : a == null ? "" : String(a);
+async function loadAgreements() {
+  let got = [];
+  try { got = (await api("/api/agreements")).agreements || []; } catch (e) { /* (the card stays hidden) */ }
+  patch($("agreements"), got.map((a) => ({key: a.id, html: `<div class="setrow"><div><p class="t">${esc(a.employer)}</p>`
+    + `<p class="s">\u201c${esc(a.about)}\u201d, agreed on ${esc(a.on)}</p></div>`
+    + `<div class="acts"><button class="btn sm danger" data-agreement-forget="${esc(a.id)}">Forget</button></div></div>`})));
+  $("agreements-card").hidden = !got.length;
+}
+$("agreements").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-agreement-forget]");
+  if (!b || b.disabled) return;
+  b.disabled = true;
+  try { await api("/api/agreements/forget", {id: b.dataset.agreementForget}); } catch (err) { alert(err.message); }
+  await loadAgreements();
+});
 async function loadRemembered() {
+  loadAgreements();
   const asked = ++rememberedAsked;
   rememberedShown.clear();  // (an ID's value let go: the new list is drawn with dots)
   let got = null, problem = "";
@@ -5092,6 +5381,7 @@ function rememberedRow(a, i) {
   const shown = !a.private || rememberedShown.has(a.id);
   const words = a.private ? rememberedShown.get(a.id) || "" : answerWords(a.answer);
   const at = (a.at ? `<p class="s">Only at ${esc(a.at)}</p>` : "")
+    + (a.picked !== undefined ? `<p class="s">${a.picked ? `Picked at ${esc(a.picked)}` : "Picked at an employer not recorded"}</p>` : "")
     + (a.matched ? `<p class="s">Matched to: \u201c${esc(a.matched)}\u201d</p>` : "");
   let value, acts;
   if (rememberedEdit && rememberedEdit.id === a.id) {
@@ -5592,7 +5882,7 @@ function renderHeader() {
   if (document.activeElement !== dontWait) dontWait.checked = !!s.dont_wait;
   $("dont-wait-hint").textContent = s.dont_wait
     ? "On: a sign-in, or a code only you can read, waits on its card while the rest go on."
-    : "Off: a sign-in or emailed code holds the other jobs until you're done, or 5 minutes pass.";
+    : "Off: a sign-in, or a code only you can read, holds the other jobs until you're done, or 5 minutes pass.";
   const learnMe = $("learn-me");
   if (document.activeElement !== learnMe && !learnMe.dataset.saving) learnMe.checked = !!s.learn_from_me;
   const similarMe = $("similar-me");
@@ -6074,7 +6364,10 @@ function renderSheet(needs) {
     const said = askedBy(row.jobs.map((j) => j.company)), span = el.querySelector("[data-asked]");
     if (span && span.textContent !== said) span.textContent = said;
     const was = typed.get(row.key), box = el.querySelector("[data-q]"), keep = el.querySelector("[data-remember]");
-    if (was && box && !box.value && was.value) box.value = was.value;
+    if (was && box && !box.value && was.value) {
+      box.value = was.value;
+      if (box.dataset.several !== undefined) for (const t of tickBoxes(box)) t.checked = answerOf(box).includes(t.value);
+    }
     if (was && keep && was.keep !== null && keep.checked !== was.keep) keep.checked = was.keep;
   }
 }
@@ -6086,7 +6379,7 @@ function sheetSave() {
     const remember = row.querySelector("[data-remember]")?.checked ?? !el.dataset.q.includes(" | ");
     const members = JSON.parse(row.dataset.members);
     // (an unmerged row's box sends its own key, as its card does: "section | label | sub-label" for a repeated label)
-    for (const m of members) items.push({job_id: m.job_id, label: members.length === 1 ? el.dataset.q : m.label, value: el.value, remember});
+    for (const m of members) items.push({job_id: m.job_id, label: members.length === 1 ? el.dataset.q : m.label, value: answerOf(el), remember});
   }
   if (!items.length) { alert("Answer at least one question first."); return; }
   act(async () => {
@@ -6242,7 +6535,8 @@ function renderMenu() {
   const atOnce = `${(state.settings || {}).jobs_at_once || 1} at a time`;
   const [said, more] = state.paused ? ["Paused", waiting ? `${waiting} waiting` : "Nothing waiting"]
     : filling ? [`Working on ${jobsSaid(filling)}`, [waiting ? `${waiting} more waiting` : "", heldSaid(held), atOnce].filter(Boolean).join(" · ")]
-    : waiting ? [`${waiting} waiting`, heldSaid(held) || state.queue_note || "Starting soon"]
+    : waiting ? [`${waiting} waiting`, heldSaid(held) || (serverHeld(lined).length === waiting
+      ? "Their site said too many requests" : state.queue_note || "Starting soon")]
     : held ? [heldSaid(held), "Press Carry on with the queue."]
     // (only Clear the queue shows: jobs held before they begin, each waiting on its card for the person)
     : ["Waiting for you", `${jobsSaid(state.clearable || 0)} not started yet`];
@@ -6667,7 +6961,7 @@ const SETUP_CONSENTS = [
    "The desk agrees in your name to an employer's AI screening notice, privacy notice and terms of use. It states that your "
    + "information is true and complete, or consents to the background check that comes with applying.",
    "Every answer comes from your profile or from you. Each is noted in the job's log. Never a newsletter, job alerts, a "
-   + "talent community, texts or calls, a legal waiver or the terms of your employment. Off: it stops at each one for you."],
+   + "talent community, texts or calls, a legal waiver or the terms of your employment, other than that it is at will. Off: it stops at each one for you."],
 ];
 // The words of a refusal, under the box they're about (focus there, unless the person has moved on) or above the
 // buttons. The one element moves: redrawing a screen's boxes first puts it home, so it is never thrown away
@@ -6934,10 +7228,12 @@ function setupRestSaid() {
 // Screen 1, a first run's: the resume, read at once as it's picked, or "I don't have one"
 function renderSetupFirst() {
   const r = setupForm.resume || {}, picked = !!$("setup-file-first").files.length;  // (the box itself names one picked)
+  $("setup-first-open").hidden = !r.found;
   $("setup-first-now").innerHTML = setupWork.reading ? `<span class="spin"></span> Reading your resume…`
-    : esc([r.found && !picked ? `Your resume: ${setupResumeName()}.` : "", setupWork.resumeSaid || setupWork.resumeNext].filter(Boolean).join(" "));
+    : esc([r.found && !picked ? `Your resume: ${setupResumeWords()}.` : "", setupWork.resumeSaid || setupWork.resumeNext].filter(Boolean).join(" "));
   $("setup-read-first").innerHTML = setupReadAgain() + setupClaudeRead();
 }
+const setupResumeWords = () => fileWords((setupForm.resume || {}).file) || setupResumeName();
 const setupResumeName = () => String((setupForm.resume || {}).path || "").split(/[\\/]/).pop();
 // (a resume on file, not read in this window, and boxes it could still fill)
 const setupReadAgain = () => {
@@ -7203,8 +7499,9 @@ function renderSetupAbout() {
   }
   renderSetupEeo();
   renderSetupMore();
-  $("setup-resume-now").textContent = setupWork.reading ? "Reading your resume…" : [r.found ? `Your resume: ${setupResumeName()}.`
+  $("setup-resume-now").textContent = setupWork.reading ? "Reading your resume…" : [r.found ? `Your resume: ${setupResumeWords()}.`
     : setupWork.path === "hourly" ? "No resume yet." : "No resume yet. Applications need one.", setupWork.resumeSaid].filter(Boolean).join(" ");
+  $("setup-open").hidden = !r.found;
   $("setup-file-says").textContent = r.found ? "Use another file (PDF or Word)" : "Pick a PDF or Word (.docx) file, up to 10 MB";
   $("setup-read").innerHTML = setupReadAgain() + setupClaudeRead();
 }
@@ -8452,7 +8749,8 @@ function renderSettingsRows() {
   // Resume and documents: the files' names (never their paths), and the twins of the apply bar's Tailor my resume
   // and Cover letter, from the same state as theirs
   const docs = p.documents || {};
-  $("set-resume-said").textContent = docs.resume || "None yet.";
+  $("set-resume-said").textContent = fileWords(p.resume_file, true) || docs.resume || "None yet.";
+  if (!$("set-resume-open").dataset.saving) $("set-resume-open").hidden = !docs.resume;
   $("set-resume").textContent = docs.resume ? "Replace" : "Choose a file";
   $("set-resume-make").hidden = !p.can_make_resume;
   $("set-letter-file").textContent = docs.cover_letter || "";
@@ -8992,6 +9290,10 @@ document.addEventListener("click", (e) => {
   if (a === "pause" || a === "resume") act(() => api(`/api/queue/${a}`, {}));
   if (a === "ap-run") act(apRun);
   if (a === "ap-uncheck") act(() => api("/api/settings", {autopilot_checked: null}));
+  if (a === "open-resume") {  // (the resume's own file, in the person's program for it)
+    if (t.closest(".setrow")) saveRow(t, () => postEmpty("/api/open/resume"));
+    else act(() => postEmpty("/api/open/resume"));
+  }
   if (a === "open-home") saveRow(t, () => postEmpty("/api/open/home"));  // (the desk's own folder, and only it)
   if (a === "update-check") saveRow(t, () => api("/api/update/check", {}));  // (Check now: the server keeps its pace)
   if (a === "update-start") updateNow(t);
@@ -9187,8 +9489,11 @@ document.addEventListener("click", (e) => {
     // ("fill" is the old button's: a page open in a tab from before may still send it; it goes in a later version)
     const form = document.querySelector(`form[data-answer="${job}"]`);
     const all = [...(form ? form.querySelectorAll("[data-q]") : [])].map((el) => ({
-      label: el.dataset.q, value: el.value, similar: similarUsed.has(simKey(job, el.dataset.q)),
+      label: el.dataset.q, value: answerOf(el), similar: similarUsed.has(simKey(job, el.dataset.q)),
       remember: form.querySelector(`[data-remember="${CSS.escape(el.dataset.q)}"]`)?.checked ?? !el.dataset.q.includes(" | "),
+      // (only where its terms are shown, and only by the person's own tick)
+      ...((next) => next?.checked ? {agree_next: true, terms_id: next.dataset.termsId, terms_sha: next.dataset.termsSha} : {})(
+        form.querySelector(`[data-agree-next="${CSS.escape(el.dataset.q)}"]`)),
       optional: !!el.closest("[data-optional-id]"),
     }));
     // (an optional ID left empty goes too, with its Remember: on a questions card, left empty at this employer from
@@ -9339,22 +9644,33 @@ $("pw-form").addEventListener("submit", (e) => {
 $("mail-pw-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const box = $("mail-pw");
+  let saved = false;
   saveRow($("mail-pw-set"), async () => {
     if (!box.value.trim()) throw new Error("Type the app password first.");
     await api("/api/password", {name: "email_password", value: box.value});
     box.value = "";
-    $("mail-test-said").textContent = "";  // (a test of the password before says nothing of this one)
-  });
+    mailTries += 1;  // (a test of the password before says nothing of this one, even one still running)
+    $("mail-test-said").textContent = "";
+    saved = true;
+  }).then(() => { if (saved) mailTest($("mail-test")); });  // (tried at once: nothing to press)
 });
 // Test it: a sign-in to the inbox with the saved app password and out again (/api/mail/test), and what came of it in
 // the row's sentence; a refusal (none saved) under the row, as any row's
+const mailTried = (out) => out.ok ? "It works. The desk signed in to your inbox and read nothing."
+  : `It didn't work: ${out.why}.${out.look ? ` ${out.look}` : ""}`;
+const MAIL_TRYING = "Trying it\u2026";
+let mailTries = 0;  // each save and each try: only the latest one's answer is shown
 function mailTest(btn) {
-  const said = $("mail-test-said");
-  said.textContent = "";
+  const said = $("mail-test-said"), tried = ++mailTries;
+  said.textContent = MAIL_TRYING;
   saveRow(btn, async () => {
-    const out = await api("/api/mail/test", {});
-    said.textContent = out.ok ? "It works. The desk signed in to your inbox and read nothing."
-      : `It didn't work: ${out.why}.`;
+    let out;
+    try { out = await api("/api/mail/test", {}); } catch (e) {
+      if (tried !== mailTries) return;
+      said.textContent = "";
+      throw e;
+    }
+    if (tried === mailTries) said.textContent = mailTried(out);
   });
 }
 // Resume and documents: a file picked for the resume (/api/profile/resume, as the profile window sends it) or the

@@ -733,3 +733,9 @@ def pytest_collection_modifyitems(config, items):
         items[:] = [item for item, keep in zip(items, mine) if keep]
     if os.environ.get("JOB_APPLY_SLOW_FIRST") == "1":
         items[:] = slow_first(items)
+
+
+def pytest_make_parametrize_id(config, val, argname):
+    """A short name for a long case: pytest keeps the running test's name in an environment variable, and Windows allows
+    those 32,767 characters."""
+    return f"{argname}-{len(val)}-long" if isinstance(val, (str, bytes)) and len(val) > 500 else None

@@ -106,9 +106,7 @@ def test_a_site_that_keeps_refusing_is_tried_three_times_then_said_plainly(srv, 
         first.start()
         try:
             r = first.enqueue(job["id"])
-            await until(lambda: r.retry_at and r.job_id not in first._slots, about=lambda: (r.status, r.reason, r.log))
-            await until(lambda: r.site_retries == 1 and r.retry_at and r.job_id not in first._slots,
-                        about=lambda: (r.status, r.reason, r.log))
+            # (the waits of 2 and 3 seconds between are read from the log below: a slow machine's look can miss them)
             await until(lambda: r.site_retries == 2 and r.retry_on_start and r.job_id not in first._slots,
                         about=lambda: (r.status, r.reason, r.log))
             return r.reason, r.public()
@@ -116,6 +114,9 @@ def test_a_site_that_keeps_refusing_is_tried_three_times_then_said_plainly(srv, 
             await first.stop()
 
     said, shown = run(before_restart())
+    log = first.runs[job["id"]].log
+    assert log.count(_TRYING) == 2 and sum(x.startswith("the site had an error; I'll try this job again at ")
+                                           for x in log) == 2, log
     assert said.startswith("Example Fab's site had an error again. Nothing to do: the desk tries once more by itself "
                            "tomorrow at ") or said.startswith("Example Fab's site had an error again. Nothing to do: "
                                                               "the desk tries once more by itself at "), said
@@ -550,10 +551,12 @@ def test_a_page_that_came_with_403_or_429_is_never_tried_again_whatever_it_says(
         assert not r.retry_at and r.no_retry and not r.site_gave_up, (r.reason, r.log)
         assert any(f"HTTP {status}" in line for line in r.log), r.log
     # (a limit is said on the card, in place of "leave it for a while": Workday's 429s, the live check of Dec 4)
-    assert (pipeline._LIMITED_SAYS in r.reason) == (status == 429), r.reason
+    assert (pipeline._LIMITED_WHY in r.reason) == (status == 429), r.reason
     if status == 429:
         assert r.reason == ("Example Fab's site says \u201cSomething went wrong. Please try again later.\u201d "
-                            + pipeline._LIMITED_SAYS), r.reason
+                            + pipeline._LIMITED_WHY + " The desk starts none of your other jobs on this server until "
+                            + r.reason.split(" this server until ")[-1]), r.reason
+        assert r.reason.endswith(". Press Carry on after that."), r.reason
 
 
 @pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
@@ -585,10 +588,10 @@ def test_a_429_on_a_call_the_page_makes_to_its_own_site_is_a_limit(srv, monkeypa
     assert r.code == "try_later", (r.code, r.reason)
     if api == 429:
         assert not r.retry_at and r.no_retry and any("HTTP 429" in line for line in r.log), (r.reason, r.log)
-        assert r.reason.endswith(pipeline._LIMITED_SAYS) and "for a while" not in r.reason, r.reason
+        assert pipeline._LIMITED_WHY in r.reason and r.reason.endswith("Press Carry on after that."), r.reason
     else:
         assert r.retry_at and not r.no_retry, r.log
-        assert pipeline._LIMITED_SAYS not in r.reason, r.reason
+        assert pipeline._LIMITED_WHY not in r.reason, r.reason
 
 
 def test_a_limit_is_said_in_place_of_reload_it_and_never_twice():

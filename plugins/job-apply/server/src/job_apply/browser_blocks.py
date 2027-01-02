@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any
 from playwright.async_api import Error as PlaywrightError, Frame, Locator, Page, TimeoutError as PlaywrightTimeout
 
 from . import tally
-from .formjs import ADDED_BLOCKS_JS, ADDED_ROW_JS, ADD_UNWATCH_JS, ADD_WATCH_JS, ENTRIES_JS, ROWDEL_JS
+from .formjs import (ADDED_BLOCKS_JS, ADDED_ROW_JS, ADD_UNWATCH_JS, ADD_WATCH_JS, ENTRIES_JS, ENTRY_SECTIONS_JS,
+                     ROWDEL_JS)
 
 
 _JOB_CARDS = 'li[data-automation="panel-list-item"]:has([data-automation="work-experience-item"])'
@@ -252,6 +253,16 @@ class BlocksMixin:
                         "wrong_at": list(wrong)} if wrong else {}),
                     **({"drew_none": True, "where": nothing} if nothing else {})}
 
+    async def entry_sections(self) -> list[dict[str, Any]]:
+        """The page's sections that offer to add a job or a school by a button, as ENTRY_SECTIONS_JS reads them, its
+        form's frames' too."""
+        async with self._lock:
+            page, found = await self.page(), list[dict[str, Any]]()
+            for frame in self._form_frames(page):
+                with contextlib.suppress(PlaywrightError, browser._Hung):
+                    found += await browser._bounded(frame.evaluate(ENTRY_SECTIONS_JS), 5)
+            return found
+
     def _pressable(self, state: dict[str, Any]) -> dict[str, Any]:
         """A section's state without the Add buttons this application leaves alone (adds_to_leave: by where each
         stands; None never to be pressed, a number only until the page counts more rows than it did then). On Phenom's
@@ -287,9 +298,10 @@ class BlocksMixin:
             page = await self.page()
             cards: list[dict[str, Any]] = []
             for n, frame in enumerate(self._form_frames(page)):
-                with contextlib.suppress(PlaywrightError):
+                with contextlib.suppress(PlaywrightError, browser._Hung):
+                    read = frame.locator(_JOB_CARDS).evaluate_all(_CARDS_JS)
                     cards.extend({**c, "frame": n, "at": i}
-                                 for i, c in enumerate(await frame.locator(_JOB_CARDS).evaluate_all(_CARDS_JS))
+                                 for i, c in enumerate(await browser._bounded(read, main=frame is page.main_frame))
                                  if c.pop("visible"))
             return cards
 

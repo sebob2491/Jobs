@@ -75,7 +75,6 @@ def test_an_application_whose_every_answer_is_the_profiles_is_sent_by_submit_for
     ("applying", "applying agrees to more: \u201cBy submitting, you agree to be contacted by text message"),
     ("degree", "beside Arizona State University the review page showed a master degree"),
     ("noname", "your name isn't on any page of it the desk saw"),
-    ("noresume", "it asks for a resume, and none went in"),
     ("standin", "its application system is down and this form only stands in for it"),
 ])
 def test_one_thing_to_look_at_leaves_the_application_for_the_persons_submit(srv, query, words):
@@ -204,7 +203,7 @@ def test_a_card_with_many_things_to_look_at_says_how_many_and_lists_them_all(srv
 
 
 @pytest.mark.parametrize("query, words", [
-    ("noresume", "it asks for a resume, and none went in"), ("noname", "your name isn't on any page"),
+    ("noname", "your name isn't on any page"),
     ("degree", "a master degree"), ("applying", "applying agrees to more")])
 def test_what_concerns_the_whole_application_is_said_before_its_boxes(srv, query, words):
     """The second review: past eight things the last were left off the card, and those were always the ones about the

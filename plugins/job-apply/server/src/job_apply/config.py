@@ -14,10 +14,11 @@ import os
 import re
 import time
 import shutil
+import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, TypeVar
 from urllib.parse import urlparse
 from urllib.request import url2pathname
@@ -85,6 +86,13 @@ def _read_once(what: str, path: Path, read: Callable[[], _T], by_bytes: bool = F
     return out
 
 
+def file_sha256(path: Path) -> str:
+    """A file's SHA-256, read again only once the file changes."""
+    import hashlib
+
+    return _read_once("sha256", path, lambda: hashlib.sha256(path.read_bytes()).hexdigest())
+
+
 PLUGIN_ROOT = _plugin_root(os.environ.get("CLAUDE_PLUGIN_ROOT"))
 TEMPLATE_PROFILE = PLUGIN_ROOT / "templates" / "profile.example.yaml"
 
@@ -136,12 +144,106 @@ def plugin_version() -> str:
         return ""
 
 
+USUAL_HOME = "~/.job-apply"  # the folder of the first person here; another's is JOB_APPLY_HOME's, often beside it
+
+
 def home() -> Path:
-    return Path(os.environ.get("JOB_APPLY_HOME", "~/.job-apply")).expanduser()
+    return Path(os.environ.get("JOB_APPLY_HOME", USUAL_HOME)).expanduser()
+
+
+def _usual_home() -> Path:
+    return Path(USUAL_HOME).expanduser()
+
+
+# Macs and Windows take a folder's name in any case of letters (.Job-Apply is .job-apply there)
+NAMES_ANY_CASE = sys.platform in ("darwin", "win32")
+
+
+def _inside(path: PurePath, folder: PurePath) -> PurePath | None:
+    """Where in `folder` `path` is, as the two are written (on a Mac and Windows in any case of letters; on Windows with
+    either slash, and with the \\\\?\\ a long path may begin with); None outside it."""
+    flavour = type(path)
+    plain = [flavour(re.sub(r"^\\\\\?\\(?=[A-Za-z]:)", "", str(p))).parts for p in (path, folder)]
+    any_case = NAMES_ANY_CASE or issubclass(flavour, PureWindowsPath)
+    mine, theirs = ([part.casefold() if any_case else part for part in parts] for parts in plain)
+    if mine[:len(theirs)] != theirs:
+        return None
+    return flavour(*plain[0][len(theirs):])
+
+
+def _spellings(path: Path) -> list[Path]:
+    """`path` as written, without its `..`s, and where its links lead."""
+    written = Path(os.path.abspath(path))
+    try:
+        return [written, path.resolve()]
+    except (OSError, RuntimeError):  # (a loop of links)
+        return [written]
+
+
+def _same(folder: Path, other: Path) -> bool:
+    """Are the two one folder, however each is written or linked?"""
+    return any(_inside(a, b) == Path() for a in _spellings(folder) for b in _spellings(other))
+
+
+def _desk_folders() -> list[Path]:
+    """The desk folders in this home folder: the usual one and each other ~/.job-apply..., each with a profile in it."""
+    usual = _usual_home()
+    found = [usual] if (usual / "profile.yaml").is_file() else []
+    try:
+        for each in os.scandir(usual.parent):
+            if each.name.lower().startswith(usual.name) and each.name != usual.name \
+                    and (usual.parent / each.name / "profile.yaml").is_file():
+                found.append(usual.parent / each.name)
+    except OSError:
+        pass
+    return found
+
+
+# A path _never_anothers refused is a name under this one, in the desk's own folder, with no file at it; said in words
+_REFUSED = "not in this folder"
+ANOTHERS = "that file is in another desk's folder: pick it again"
+
+
+def anothers_file(path: Path) -> bool:
+    """Is `path` what expand() gives for a file in another desk's folder?"""
+    return _inside(path, home() / _REFUSED) is not None
+
+
+def file_gone(slot: str, path: Path) -> str:
+    """The profile's line for documents.<slot> whose file isn't there (desk.html's profileField puts it into words)."""
+    return f"documents.{slot} ({ANOTHERS if anothers_file(path) else f'file not found: {path}'})"
+
+
+def _never_anothers(path: Path, template: bool) -> Path:
+    """`path`, but never a file in another person's desk folder: one here (~/.job-apply...), or any folder above it
+    that holds a profile.yaml and an applications folder. A profile made from the template names
+    ~/.job-apply/resume.pdf, which in a second person's folder (kept anywhere) is the first one's resume: that line
+    alone (`template`) is read as this folder's own resume.pdf. Any other path into another's folder, and an own one
+    that only links there, is a name with no file at it, so the desk says it isn't there rather than use another
+    file."""
+    own = home()
+    others = [each for each in _desk_folders() if not _same(each, own)]
+    theirs = [f for each in others for f in _spellings(each)]
+
+    def anothers(where: Path) -> PurePath | None:
+        for spelled in _spellings(where):
+            for folder in spelled.parents:  # (the nearest first: this desk's own ends the walk)
+                if _same(folder, own):
+                    break
+                if any(_inside(folder, each) == Path() for each in theirs) \
+                        or (folder / "profile.yaml").is_file() and (folder / "applications").is_dir():
+                    return _inside(spelled, folder)
+        return None
+
+    if template and any(_same(each, _usual_home()) for each in others):
+        path = own / "resume.pdf"
+    within = anothers(path)
+    return path if within is None else own / _REFUSED / within
 
 
 def own_file(url: str) -> bool:
-    """A file: link into the desk's own folder (~/.job-apply: its settings, saved pages, the tracker, secrets).
+    """A file: link into the desk's own folder (~/.job-apply: its settings, saved pages, the tracker, secrets), or into
+    that of anyone else who uses the desk here.
     Never opened as a page or read as a posting, which would save its text where Claude reads it. In every
     spelling the browser opens: file:///home/x/..., file:/home/x/..., file:home/x/... and file://C:/Users/x/...
     (the review of 0.3.174: the last three got past a check for "file://" alone)."""
@@ -153,7 +255,8 @@ def own_file(url: str) -> bool:
         if re.fullmatch(r"[A-Za-z]:", parsed.netloc):  # file://C:/Users/... (the drive read as the host)
             path = f"/{parsed.netloc}{path}"
         where = Path(url2pathname(path)).resolve()
-        return where == home().resolve() or home().resolve() in where.parents
+        return any(_inside(where, folder.resolve()) is not None
+                   for folder in [home(), _usual_home(), *_desk_folders()])
     except (OSError, ValueError):
         return True
 
@@ -198,6 +301,22 @@ def applications_dir() -> Path:
     return home() / "applications"
 
 
+def _from_home(folder: Path) -> str:
+    """`folder` as a profile's line names it: from the home folder (~/...) where it's in it, else the whole path."""
+    written = Path(os.path.abspath(folder))
+    within = _inside(written, Path(os.path.abspath(Path("~").expanduser())))
+    return written.as_posix() if within is None else (PurePosixPath("~") / within.as_posix()).as_posix()
+
+
+def template_resume(folder: Path) -> str:
+    """The template's documents.resume in `folder`'s profile, as its line says it: every folder but the usual one names
+    its own file."""
+    if _same(folder, _usual_home()):
+        return f"{USUAL_HOME}/resume.pdf"
+    named = f"{_from_home(folder)}/resume.pdf"
+    return named if re.fullmatch(r"~/[\w./-]+", named) else json.dumps(named, ensure_ascii=False)
+
+
 def ensure_home() -> Path:
     """The desk's folder, made if it isn't there, with its applications folder and, where there's no profile, the
     template. All of one folder, asked once: asked at each step, a folder that changed between two of them (a test's
@@ -207,14 +326,24 @@ def ensure_home() -> Path:
     (h / "applications").mkdir(exist_ok=True)
     profile = h / "profile.yaml"
     if not profile.exists() and TEMPLATE_PROFILE.exists():
-        shutil.copy(TEMPLATE_PROFILE, profile)
+        if (resume := template_resume(h)) == template_resume(_usual_home()):
+            shutil.copy(TEMPLATE_PROFILE, profile)
+        else:  # (the template names the usual folder: this one names its own)
+            words = TEMPLATE_PROFILE.read_bytes().decode("utf-8")
+            before, line, after = words.partition(f"resume: {template_resume(_usual_home())}")
+            own = f"{_from_home(h)}/"
+            before, after = (part.replace(f"{USUAL_HOME}/", own) for part in (before, after))
+            profile.write_bytes((before + (f"resume: {resume}" if line else "") + after).encode("utf-8"))
     return h
 
 
 def expand(p: str | None) -> Path | None:
+    """A path as the profile or a tool names it, with ~ and $VARS put in; never one in another person's desk folder
+    (_never_anothers)."""
     if not p:
         return None
-    return Path(os.path.expandvars(str(p))).expanduser()
+    template = str(p).strip() == f"{USUAL_HOME}/resume.pdf"
+    return _never_anothers(Path(os.path.expandvars(str(p))).expanduser(), template)
 
 
 SUBMIT_MODES = {"review", "auto", "dry_run"}
@@ -737,7 +866,7 @@ class Profile:
         missing = [k for k in required if self.get(k) is None]
         resume = expand(self.get("documents.resume"))
         if resume and not resume.exists():
-            missing.append(f"documents.resume (file not found: {resume})")
+            missing.append(file_gone("resume", resume))
         return missing
 
     def profile_gaps(self) -> list[str]:
@@ -745,8 +874,8 @@ class Profile:
         without a start or end month, which Workday asks for every job (someone who doesn't
         remember an old job's months can still apply where they aren't asked); the schools
         without a degree written ("Some college (no degree)" where none was finished: Workday's
-        Degree box asks); the background questions not answered yet; and the transcripts, reference
-        list or certificates it names whose file isn't there."""
+        Degree box asks); the background questions not answered yet; and the cover letter,
+        transcripts, reference list or certificates it names whose file isn't there."""
         from .autofill import undated_jobs  # (autofill reads profiles: imported when asked)
 
         gaps = []
@@ -770,7 +899,9 @@ class Profile:
             gaps.append("history: " + ", ".join(unsaid))
         # (and a transcript, reference list or certificate it names that isn't there: never uploaded, so said. One it
         # doesn't name isn't: most forms never ask, and the desk says the slot where one does)
-        gaps += [f"documents.{slot} (file not found: {path})" for slot, path in self.missing_documents()]
+        gaps += [file_gone(slot, path) for slot, path in self.missing_documents()]
+        gaps += [file_gone("cover_letter", path)
+                 for path in self.document_paths("cover_letter") if not path.is_file()]
         return gaps
 
     def document_paths(self, slot: str) -> list[Path]:
@@ -1707,6 +1838,19 @@ def search_profile_text(places: list[str] | None = None, titles: list[str] | Non
 REPLACE_TRIES = 5
 
 
+def replace_file(tmp: str, target: Path) -> None:
+    """os.replace, tried again for half a second: Windows refuses to replace a file another program has open just then
+    (another session's desk reading it on its poll), and a moment later it's free (the review of 0.3.210)."""
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.replace(tmp, target)
+            return
+        except PermissionError:
+            if attempt == REPLACE_TRIES - 1:
+                raise
+            time.sleep(0.1)
+
+
 def write_text_atomic(path: Path, text: str) -> None:
     """All or nothing (a crash mid-write can't leave half a file), into the file a link points at, through a
     temporary file of its own (two writers never share one)."""
@@ -1717,16 +1861,7 @@ def write_text_atomic(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:  # (on Windows its lines end as Windows writes them)
             f.write(text)
-        for attempt in range(REPLACE_TRIES):
-            try:
-                os.replace(tmp, target)
-                break
-            except PermissionError:
-                # Windows refuses to replace a file another program has open at that moment (another session's
-                # desk reading it on its poll): a moment later it's free (the review of 0.3.210)
-                if attempt == REPLACE_TRIES - 1:
-                    raise
-                time.sleep(0.1)
+        replace_file(tmp, target)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -2172,7 +2307,7 @@ def save_answer(label: str, answer: Any, source: str = "", at: str = "", matched
     box was the person's own.
     Everything else in answers.yaml stays; a file that doesn't parse is left untouched
     (ValueError) rather than overwritten."""
-    from .autofill import same_employer_as  # (autofill reads this module)
+    from .autofill import _asks_how_heard, same_employer_as  # (autofill reads this module)
 
     match = question_pattern(label)
     if not match:
@@ -2204,6 +2339,21 @@ def save_answer(label: str, answer: Any, source: str = "", at: str = "", matched
             entry["matched"] = matched.strip()
         # (kept on every save, "" for the person's own: an entry with none was saved before, and its section unknown)
         entry["section"] = section.strip()
+        if not at.strip() and _asks_how_heard(label, listed=True):
+            # (a how-heard pick is its employer's: another employer's pick, and an unmarked one, is kept beside it,
+            # never replaced or dropped)
+            others: list[dict[str, Any]] = []
+            for i in replaced:
+                for p in [listed[i], *_earlier(listed[i])]:
+                    if not isinstance(p.get("answer"), str) or not p["answer"].strip() \
+                            or same_employer_as(p.get("from"), source) \
+                            or not p.get("from") and p["answer"] == answer:
+                        continue
+                    pick = {**({"from": p["from"]} if p.get("from") else {}), "answer": p["answer"]}
+                    if pick not in others:
+                        others.append(pick)
+            if others:
+                entry["earlier"] = others
         _put_answer(data, replaced, entry, [entry, *entries])
     return entry
 
@@ -2278,6 +2428,20 @@ def answer_id(entry: dict[str, Any]) -> str:
     return f"{entry.get('match') or ''}\n{str(entry.get('at') or '').strip()}"
 
 
+# How a "[employer]" in a kept how-heard pick is shown on the Your answers page, and typed back there
+EMPLOYER_SHOWN = "(the employer's name)"
+
+
+def _earlier(entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """The picks kept beside a how-heard answer, each from its employer (save_answer)."""
+    earlier = entry.get("earlier")
+    return [p for p in earlier if isinstance(p, dict)] if isinstance(earlier, list) else []
+
+
+def _pick_id(entry: dict[str, Any], pick: dict[str, Any]) -> str:
+    return f"{answer_id(entry)}\nearlier\n{pick.get('from') or ''}\n{pick.get('answer')}"
+
+
 def _remembered(data: dict[str, Any]) -> tuple[list[Any], list[int]]:
     """answers.yaml's entries as written, and where in them the remembered answers are: each with a pattern, and none
     of the common questions' (their own card has them)."""
@@ -2291,18 +2455,30 @@ def remembered_answers() -> list[dict[str, Any]]:
     for the Your answers page: each with its id, question, answer (None for one left empty), the employer it's kept
     for ("" for every one), and whether it's an ID (autofill.remembered_ids: the page hides it until Show). A file
     that doesn't parse is a ValueError."""
+    from .autofill import _asks_how_heard  # (autofill reads this module)
+
     entries, at = _remembered(_answers_file())
     out = []
     for i in at:
         a = entries[i]
         answer = a.get("answer")
         private = _private(a)
-        out.append({"id": answer_id(a), "question": str(a.get("question") or a.get("match")),
-                    # (an ID's value never in the list: private_answer gives it, when the person presses Show)
-                    "answer": None if private else
-                    answer if answer is None or isinstance(answer, (str, list)) else str(answer),
-                    "empty": _left_empty(answer), "at": str(a.get("at") or "").strip(), "private": private,
-                    **({"matched": str(a["matched"])} if a.get("matched") else {})})
+        if isinstance(answer, str):
+            answer = answer.replace("[employer]", EMPLOYER_SHOWN)
+        row = {"id": answer_id(a), "question": str(a.get("question") or a.get("match")),
+               # (an ID's value never in the list: private_answer gives it, when the person presses Show)
+               "answer": None if private else
+               answer if answer is None or isinstance(answer, (str, list)) else str(answer),
+               "empty": _left_empty(answer), "at": str(a.get("at") or "").strip(), "private": private,
+               **({"matched": str(a["matched"])} if a.get("matched") else {})}
+        picks = _earlier(a)
+        if not row["at"] and _asks_how_heard(str(row["question"]), listed=True):
+            row["picked"] = str(a.get("from") or "")
+        out.append(row)
+        for p in picks:
+            out.append({"id": _pick_id(a, p), "question": row["question"], "at": "", "private": False,
+                        "empty": False, "answer": str(p.get("answer")).replace("[employer]", EMPLOYER_SHOWN),
+                        "picked": str(p.get("from") or "")})
     return out
 
 
@@ -2346,26 +2522,78 @@ def _named_answer(entry_id: Any) -> tuple[dict[str, Any], list[Any], int]:
 def change_answer(entry_id: Any, answer: Any) -> dict[str, Any]:
     """The remembered answer with this id given a new answer, for the same question and the same employer, where it
     is in the file. Only that entry's answer changes: every other line, comments too, stays as written
-    (_edit_answers)."""
+    (_edit_answers). One of the picks kept beside a how-heard answer is changed the same way, that pick alone."""
     if not isinstance(answer, str) or not answer.strip():
         raise ValueError("Type an answer, or press Forget.")
+    said = answer.strip().replace(EMPLOYER_SHOWN, "[employer]")
     with ANSWERS_LOCK:
+        data = _answers_file()
+        if (found := _named_pick(data, entry_id)) is not None:
+            entries, i, n = found
+            picks = _earlier(entries[i])
+            picks[n] = {**picks[n], "answer": said}
+            entry = {**entries[i], "earlier": picks}
+            _edit_answers(data, entries, i, entry, whole=True)
+            return entry
         data, entries, i = _named_answer(entry_id)
-        entry = {**entries[i], "answer": answer.strip()}
+        entry = {**entries[i], "answer": said}
         _edit_answers(data, entries, i, entry)
     return entry
 
 
 def forget_answer(entry_id: Any) -> None:
     """The remembered answer with this id taken out of answers.yaml (the question is asked again the next time a site
-    asks it). Every other line, comments too, stays as written (_edit_answers)."""
+    asks it). Every other line, comments too, stays as written (_edit_answers). Of a how-heard answer with picks
+    kept beside it, only the one pick named goes."""
     with ANSWERS_LOCK:
-        data, entries, i = _named_answer(entry_id)
-        _edit_answers(data, entries, i, None)
+        data = _answers_file()
+        if (found := _named_pick(data, entry_id)) is not None:
+            entries, i, n = found
+            picks = _earlier(entries[i])
+            del picks[n]
+        else:
+            data, entries, i = _named_answer(entry_id)
+            picks = _earlier(entries[i])
+            if not picks:
+                _edit_answers(data, entries, i, None)
+                return
+            first, picks = picks[0], picks[1:]
+            entries = list(entries)
+            kept = {k: v for k, v in entries[i].items() if k != "from"}
+            entries[i] = {**kept, **first}
+        entry = {k: v for k, v in entries[i].items() if k != "earlier"}
+        if picks:
+            entry["earlier"] = picks
+        _edit_answers(data, entries, i, entry, whole=True)
 
 
-def _edit_answers(data: dict[str, Any], entries: list[Any], i: int, entry: dict[str, Any] | None) -> None:
-    """answers.yaml with its i-th entry's answer changed to `entry`'s (or, with None, that entry gone), edited in the
+def forget_group_pick(label: str, group: str, company: str) -> None:
+    """A how-heard or other list answer just kept from this employer that turned out to be a group of entries, not a
+    choice: taken out again. Another employer's picks stay."""
+    from .autofill import said_alike, same_employer_as  # (autofill reads this module)
+
+    with ANSWERS_LOCK:
+        entries, at = _remembered(_answers_file())
+        for i in at:
+            a = entries[i]
+            if a.get("question") == label.strip() and not a.get("at") and same_employer_as(a.get("from"), company) \
+                    and said_alike(str(a.get("answer")), group):
+                forget_answer(answer_id(a))
+                return
+
+
+def _named_pick(data: dict[str, Any], entry_id: Any) -> tuple[list[Any], int, int] | None:
+    """Where the pick kept beside a how-heard answer with this id is: the entries, the entry's place and the pick's
+    among its earlier ones; None where the id names no such pick."""
+    entries, at = _remembered(data)
+    return next(((entries, i, n) for i in at for n, p in enumerate(_earlier(entries[i]))
+                 if _pick_id(entries[i], p) == entry_id), None)
+
+
+def _edit_answers(data: dict[str, Any], entries: list[Any], i: int, entry: dict[str, Any] | None,
+                  whole: bool = False) -> None:
+    """answers.yaml with its i-th entry's answer changed to `entry`'s (`whole`: the entry written as `entry`; with
+    None, that entry gone), edited in the
     file's own text (_answers_text_edit) so the person's comments and layout stay; written only once the new text reads
     as the old one with that change alone. Where it can't be edited so, the file is written anew as before
     (_write_answers: the desk's header, its entries as data)."""
@@ -2373,7 +2601,7 @@ def _edit_answers(data: dict[str, Any], entries: list[Any], i: int, entry: dict[
     path = answers_path()
     try:
         text = path.read_text(encoding="utf-8")
-        edited = _answers_text_edit(text, i, None if entry is None else entry["answer"])
+        edited = _answers_text_edit(text, i, entry if whole or entry is None else entry["answer"])
         reads = (yaml.safe_load(edited) or {}) if edited is not None else None
         if isinstance(reads, dict) and "answers" in reads and reads["answers"] is None:
             reads["answers"] = []  # ("answers:" with nothing under it, its last entry forgotten: the empty list it is)
@@ -2385,7 +2613,7 @@ def _edit_answers(data: dict[str, Any], entries: list[Any], i: int, entry: dict[
     _write_answers(data, want)
 
 
-def _answers_text_edit(text: str, i: int, answer: str | None) -> str | None:
+def _answers_text_edit(text: str, i: int, answer: str | dict[str, Any] | None) -> str | None:
     """`text` (answers.yaml) with the i-th entry of its answers: list cut out (answer None: from the line its "- "
     begins to its last value's line, those alone) or its answer's value replaced (written as a quoted string), found
     by the nodes' marks; None where the file isn't laid out so (a flow list, an entry sharing a line, no answer key)."""
@@ -2398,7 +2626,7 @@ def _answers_text_edit(text: str, i: int, answer: str | None) -> str | None:
     item = seq.value[i]
     if not isinstance(item, yaml.MappingNode) or item.flow_style or not item.value:
         return None
-    if answer is not None:
+    if isinstance(answer, str):
         value = next((v for k, v in item.value if isinstance(k, yaml.ScalarNode) and k.value == "answer"), None)
         if not isinstance(value, yaml.ScalarNode):
             return None
@@ -2424,4 +2652,5 @@ def _answers_text_edit(text: str, i: int, answer: str | None) -> str | None:
         last -= 1
     if last < first:
         return None  # (the next entry begins on this one's line)
-    return "".join(lines[:first] + lines[last + 1:])
+    new = [_entry_text(answer, lines[first].find("-"))] if answer is not None else []  # (the entry written anew)
+    return "".join(lines[:first] + new + lines[last + 1:])

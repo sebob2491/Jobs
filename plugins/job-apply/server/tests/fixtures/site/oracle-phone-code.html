@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Apply</title></head>
+<body>
+<h1>Contact Information</h1>
+<p>Technician application at Example Market.</p>
+<form id="f" onsubmit="return false">
+  <div><label for="fn">First Name *</label><input id="fn" required></div>
+  <div>
+    <label id="pl" for="cc">Phone Number *</label>
+    <input id="cc" role="combobox" aria-required="true" aria-labelledby="pl" aria-expanded="false"
+           aria-controls="codes" aria-autocomplete="list" value="Country code" autocomplete="off">
+    <ul id="codes" role="listbox" hidden></ul>
+    <input type="tel" id="tel" aria-labelledby="pl" autocomplete="tel-national" required>
+    <p id="err" role="alert"></p>
+  </div>
+  <button type="submit" id="send">Submit Application</button>
+</form>
+<script>
+  const cc = document.getElementById('cc'), list = document.getElementById('codes');
+  const codes = ['Canada (+1)', 'Mexico (+52)', 'United Kingdom (+44)', 'United States (+1)'];
+  const show = (on) => { list.hidden = !on; cc.setAttribute('aria-expanded', on); };
+  const draw = () => {
+    const typed = cc.value === 'Country code' ? '' : cc.value.toLowerCase();
+    list.replaceChildren(...codes.filter((c) => c.toLowerCase().includes(typed)).map((c) => {
+      const li = document.createElement('li');
+      li.setAttribute('role', 'option');
+      li.textContent = c;
+      li.addEventListener('mousedown', (e) => { e.preventDefault(); cc.value = c; window.picked = c; show(false); });
+      return li;
+    }));
+    show(true);
+  };
+  cc.addEventListener('focus', () => { if (cc.value === 'Country code') cc.value = ''; draw(); });
+  cc.addEventListener('click', draw);
+  cc.addEventListener('input', draw);
+  cc.addEventListener('blur', () => { show(false); cc.value = window.picked || 'Country code'; });
+</script>
+</body>
+</html>
