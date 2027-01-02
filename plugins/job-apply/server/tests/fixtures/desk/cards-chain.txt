@@ -308,8 +308,8 @@ How many applications the desk fills at the same time.
 4
 5
 Keep other jobs going while one waits for me
-A sign-in or an emailed code waits on its card, and the other jobs carry on.
-Off: a sign-in or emailed code holds the other jobs until you're done, or 5 minutes pass.
+A sign-in, or a code only you can read, waits on its card, and the other jobs carry on.
+Off: a sign-in, or a code only you can read, holds the other jobs until you're done, or 5 minutes pass.
 Remember the button I press when the desk is stuck
 The desk presses it for you next time at that employer.
 What this means

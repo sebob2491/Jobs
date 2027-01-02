@@ -16,6 +16,7 @@ front) and carries on by itself once the page moves past it, or when they choose
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextlib
 import errno
@@ -23,6 +24,7 @@ import functools
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -70,7 +72,7 @@ from .never import (ANYWHERE, CALLS_OR_TEXTS, EMAILS, FUTURE_ROLES, GATE_OWN, GA
 from .pipeline_accounts import AccountsMixin, account_known, note_account
 from .pipeline_filling import AskedBoxes, FillingMixin
 from .pipeline_letters import LettersMixin
-from .pipeline_mail import MailAsk, MailMixin
+from .pipeline_mail import MailAsk, MailMixin, _kept_as
 from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress,
                                SendingMixin, _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit,
                                lines_said, looks_said, step_numbers, own_press, things_said)
@@ -136,6 +138,8 @@ LEFT_SIGN_IN_SETTLE = 3  # seconds before a sign-in page that led elsewhere is t
 ACCOUNT_DRAW_WAIT = 4  # for the application below a Create Account form to be drawn (Qorvo's)
 # and on a job system that isn't SuccessFactors, whose alone draws one there, how long the page stays quiet instead
 ACCOUNT_QUIET_WAIT = 1
+DEPENDENT_WAIT = 10  # for a greyed required list to load once the list before it is picked (_had_their_time)
+LOADING_LAYER_WAIT = 60  # for a loading layer over the form to go, before anything is decided (Applier._veiled)
 LOADING_WAIT = 20  # for a window that says the site is loading to go, before the page is looked over
 # seconds between the looks of the waits above (a page's change, its step, a sign-in settling, an account made: half
 # this for a change and an emailing step's answer, a quarter for a new tab). The tests look more often (conftest's
@@ -218,6 +222,8 @@ MAIL_READ_QUIET = 3 * 60
 # Of one employer's applications waiting on codes together, how long after the earlier one's mail began a code that
 # comes after the next one's began may still be the earlier one's, late. And however its looks in the inbox were held
 # off, a wait holds its employer's other jobs no longer than this by the clock (unless the person is at work there)
+# (seconds before a job's code page is seen for what it is that its code may have been sent: its page's load)
+CODE_SENT_BEFORE = 15
 CODE_LATE = MAIL_READ_QUIET
 CODE_HOLD_MOST = 2 * MAIL_WINDOW
 CODE_CLOCK = 5  # seconds this computer's clock and the mail service's may be apart, for a code sent after one was typed
@@ -263,7 +269,15 @@ _HELD_AT_CHECK = " is asking for a check on another of your applications. This o
 # (an employer's applications go one at a time where its site emails codes, and where it said "try again later")
 _HELD_FOR_CODE = " for another of your applications comes first. This one goes once that's done."
 _HELD_FOR_LATER = " at the earliest: its site said to try again later on another of your applications."
-_HELD_ENDS = (_HELD_AT_SITE, _HELD_AT_CHECK, _HELD_FOR_CODE, _HELD_FOR_LATER)
+# (an employer whose code wasn't found, or whose site said too many attempts: Applier._code_hold)
+_HELD_CODE_LOST = " wasn't found. This one goes once you've dealt with that one, or press Carry on."
+_HELD_LIMITED = " so the desk tries none of its jobs by itself until then. Carry on goes now."
+# (another employer's job waiting for a code that comes from the same sender: Applier._sender_wait)
+_HELD_SENDER = " comes from the address this one's would. This one goes once that one is in, or press Carry on."
+_HELD_ENDS = (_HELD_SENDER, _HELD_AT_SITE, _HELD_AT_CHECK, _HELD_FOR_CODE, _HELD_FOR_LATER, _HELD_CODE_LOST,
+              _HELD_LIMITED)
+LIMITED_HOLD = 4 * 60 * 60  # after a site says too many attempts
+CODE_HOLDS_FILE = "code_holds.json"  # (kept over a restart: Applier._code_holds)
 _HELD_RESTING = "site turned the desk away, so it is left alone for a day."
 _TRIES_AGAIN = " The desk tries it once more "
 # A password reset asked for with the inbox watched: when no email has come by then, the email most
@@ -602,7 +616,7 @@ _SERVER_ERROR = re.compile(r"^\s*(?:" + _5XX
                            r")\.?\s*$", re.I)
 _SERVER_ERROR_CODE = re.compile(r"^\s*(?:http\s+(?:status|error)\s+|error\s+)?50[0-4]\s*\.?\s*$", re.I)
 # A page's own language picker: nothing to apply with (iCIMS's error page, run 74: "Language", English (US))
-_LANGUAGE_PICKER = re.compile(r"^\W*(?:language|select (?:a |your )?language)\W*$", re.I)
+_LANGUAGE_PICKER = re.compile(r"^\W*(?:language|(?:select|change|choose) (?:a |your |the )?language)\W*$", re.I)
 
 
 def _page_chrome(f: dict[str, Any]) -> bool:
@@ -1335,6 +1349,8 @@ class WentIn:
     words: Counter[str] = field(default_factory=Counter)
     # the boxes of a step the person's Carry on went on from with what the desk filled in gone: said on the ready card
     emptied: dict[tuple[Any, ...], list[Look]] = field(default_factory=dict)
+    # a page's required lists still greyed once the one before each was picked (Applier._had_their_time): to look at
+    greyed: dict[tuple[Any, ...], list[Look]] = field(default_factory=dict)
     declined: bool = False  # the desk gave a No of its own to a sign-up (settings.decline_sign_ups)
 
     def still_in(self, data: dict[str, Any]) -> None:
@@ -1450,7 +1466,8 @@ STOP_CODES = frozenset({
     "verify_pending", "account_form_more", "account_step_failed", "sign_in_refused", "reset_failed",
     "reset_pending",
     # the send
-    "your_submit", "submit_not_allowed", "account_as_you_apply", "review_errors", "not_submitted", "submit_failed",
+    "your_submit", "submit_not_allowed", "account_as_you_apply", "review_errors", "not_ready",
+    "not_submitted", "submit_failed",
     "check_submit", "restarted",
 })
 # The stops where a box may be fixed by hand, so the desk may offer to remember the fix (Applier.corrections). Never a
@@ -1459,8 +1476,8 @@ CORRECTABLE = frozenset({"questions", "box_refused_answer", "box_not_filled", "r
                          "degree_list", "profile_gap"})
 # The stops whose page's boxes are the application's, where what the person puts in one is told (Applier.hear): never a
 # bot check, a CAPTCHA, a sign-in, an emailed code or an account's page
-HEARD = CORRECTABLE | {"button_greyed", "no_step_button", "upload_not_kept", "not_submitted", "your_submit",
-                       "skill_theirs"}
+HEARD = CORRECTABLE | {"not_ready", "button_greyed", "no_step_button", "upload_not_kept", "not_submitted",
+                       "your_submit", "skill_theirs"}
 # The kinds of box a fix is read from (never a tick box, a file or a password): a choice, or a count typed in a
 # one-line box (never a paragraph's box: Applier._fix_offer)
 _CORRECTED_CHOICES = frozenset({"select", "radio_group", "combobox", "listbox"})
@@ -1857,6 +1874,8 @@ class Run:
     changed_since: str = ""  # its posting isn't what it was when they picked it (still_posted): what it now shows
     change_ok: bool = False  # ... and they pressed Carry on
     hands_on: bool = False  # the person pressed Resume on it: what they did in the browser is never reloaded away
+    mail_seen: frozenset[str] = frozenset()  # who emails its code, by the page it got to (_goes_back)
+    lack_told: list[str] = field(default_factory=list)  # "resume", "work": said lacking on a not_ready card
     tab_touched: bool = False  # they did what its stop waited on in its tab, and the desk went on by itself
     # a taken job filled again (after a restart, or a closed browser) is held for the person's Submit: why
     # (_HELD_AGAIN_SAYS); and its one more try, when it's due, and whether it has had it
@@ -2069,6 +2088,8 @@ class Run:
     mail_checked: float = 0.0  # when the inbox was last looked at for its emailed code or link
     mail_done: bool = False  # the code or link from the inbox went in: no more looking
     mail_theirs: bool = False  # this wait was shown as the person's from the first (nothing read its mail): it stays so
+    code_lost: bool = False  # this wait's code wasn't found, and its employer's hold was noted (_note_lost_codes)
+    mail_doubt: str = ""  # a code came that may be this employer's job's instead, so it wasn't typed (_others_code)
     mail_texted: bool = False  # its code box or page says the code was sent by text, not email: always the person's
     mail_told: bool = False  # this wait was put to the person (Needs you): it stays theirs until the next pause
     # An Oracle application, which the site fills with the answers it kept from the person's earlier applications once
@@ -2274,7 +2295,7 @@ class Run:
         return self.repeat_stop and self.watched()
 
     def public(self) -> dict[str, Any]:
-        return {**{k: v for k, v in self.__dict__.items()
+        out = {**{k: v for k, v in self.__dict__.items()
                    if k not in ("page", "tab_mark", "tab_boxes", "tab_changed", "code_wrong_since",
                                 "session_ends", "desk_at", "desk_code", "code_refused_at", "code_said", "mail_wants",
                                 "cut_in", "tab_url",
@@ -2314,13 +2335,11 @@ class Run:
                                 "hand_stop", "hand_press", "hand_heard", "hand_listening",
                                 "hand_bound", "learned_tried", "similar", "stop_boxes", "page_view",
                                 "offer_n", "mail_told", "mail_theirs",
-                                "mail_texted", "form_shapes", "rechecked", "before_apply",
-                                "filled_with", "wont_take", "wants_resume", "carried_for",
+                                "mail_texted", "mail_doubt", "code_lost", "form_shapes", "rechecked", "before_apply",
+                                "filled_with", "mail_seen", "wont_take", "wants_resume", "carried_for",
                                 # (the person's answers for this application alone, as typed on its card: never sent
                                 # to the page, which has no use for them, on every poll of the state)
                                 "once", "once_page", "once_boxes", "once_held", "remembered", "ids_typed")},
-                "questions": [{**q, "error": plain_error(str(q["error"]), bool(q.get("options")))} if q.get("error")
-                              else q for q in self.questions],
                 # (its try by itself after the site's error, on its card alone: Try now; and a try called off where its
                 # tab said it went in: I submitted it myself first)
                 "retry_at": self.retry_at if self.status == "needs_you" else 0.0,
@@ -2348,6 +2367,7 @@ class Run:
                 "code": self.code if self.status == "needs_you" else "",  # (a stop's alone: never one gone by)
                 # (an offer to remember a fix, while the job is still the person's to finish: Applier.corrections)
                 "remember_offers": [] if self.status in OFFERS_GONE else list(self.remember_offers)}
+        return {**out, "questions": [_in_plain_words(q) for q in out.get("questions") or []]}
 
     def at_a_step(self) -> bool:
         """Does it wait on a page whose button may be a mere step's (review_check's "may_send"), not its review page?"""
@@ -2508,6 +2528,11 @@ class _Lap:
     read: float = field(default_factory=time.monotonic)
     action: dict[str, Any] | None = None  # the button the lap presses: _pick_action's
     key: tuple[Any, ...] = ()  # and its press, as the circle and stall checks compare them: _before_press's
+
+
+class _HeldBack(Exception):
+    """A job's first step that may bring on a code comes while another job's is awaited from the same sender: it goes
+    back to the queue, its tab closed (Applier._goes_back)."""
 
 
 class _NotKept(Exception):
@@ -3070,6 +3095,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # when each job began a step that may email the person (_take_inbox), oldest first: mail Claude hands back for a
         # job waiting on its own is read only from before another job on the same senders began one (_others_step_since)
         self._inbox_takes: deque[tuple[float, int]] = deque(maxlen=INBOX_TAKES_KEPT)
+        # the jobs the person pressed Carry on or Try now for, until they next stop: no hold of _code_hold's keeps them
+        self._by_hand: set[int] = set()
+        self._holds_read: tuple[Path, dict[str, dict[str, Any]]] | None = None  # (CODE_HOLDS_FILE as read)
         # where each skipped job was, for Undo: its run's status ("" with no run yet) and its place in the queue
         self._before_skip: dict[int, tuple[str, int | None]] = {}
 
@@ -3308,6 +3336,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.sign_in_tries = min(run.sign_in_tries, SIGN_IN_TRIES - 1)
         return run
 
+    def by_hand(self, job_id: int) -> None:
+        """The person pressed for this one job while _code_hold holds it: it goes, until it next stops. A press for a
+        job nothing holds is no pass through a hold that comes later."""
+        run = self.runs.get(job_id)
+        if run is not None and self._code_hold(run):
+            self._by_hand.add(job_id)
+
     def go_on_for(self, run: Run) -> None:
         """The person pressed Resume on this job, or answered its card, while another holds the queue for them (a
         sign-in, an emailed code): this one goes now, and the other is left to be watched between jobs (as its Later
@@ -3315,6 +3350,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         they type mustn't land in a tab this job brings forward) or the desk is reading its code from the inbox
         itself (a code only looked for between jobs could run out meanwhile). Then this one waits, and says why (the
         reviews of Oct 15 and 0.3.189)."""
+        self.by_hand(run.job_id)  # (before the hold it goes past ends)
+        self._settle_code(run)  # (their Carry on for a job of the employer's: its others go again)
         for other in [r for r in self.runs.values() if r.blocking and r.job_id != run.job_id]:
             waits = other.need == "email_code" and not other.mail_done and _mail_waited(other) < MAIL_WINDOW
             inbox = waits and self.mail_login() is not None
@@ -4023,14 +4060,29 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         return answer.strip() if isinstance(answer, str) and answer.strip() else None
 
     def set_dont_wait(self, on: bool) -> None:
-        """Don't wait for me, turned on or off. On, a job holding the queue for the person now lets go of it (Later),
-        but one whose emailed code the desk is reading itself: that one once its code is in, or no longer looked for
-        (_tick)."""
+        """Don't wait for me, turned on or off. On, a job holding the queue for the person now lets go of it
+        (Later)."""
         self.dont_wait = on
         if on:
-            for run in [r for r in self.runs.values() if r.blocking and not self._desk_reads_code(r)]:
+            for run in [r for r in self.runs.values() if r.blocking]:
                 self.later(run.job_id)
         self._wake.set()
+
+    def _hold_for_them(self, run: Run) -> None:
+        """The queue held for this job's sign-in or code after all, its pause having let go."""
+        if run.status != "needs_you":
+            return
+        if self._person_at(run) is not None:
+            self._behind.add(run.job_id)
+        run.blocking, run.left = True, False
+
+    def _code_came(self, run: Run) -> None:
+        """This job's emailed code is in (the desk typed it, or the person got it past its step): nothing of it is
+        still on its way."""
+        if run.mail_done:  # (typed by the desk, so spent: nobody else's look can take it)
+            self._forget_owed(run.job_id)
+        self._settle_code(run)
+        run.code_lost = False  # (turned down, it's noted again)
 
     def _dont_wait(self, run: Run) -> bool:
         """Does this job's sign-in or code leave the queue going? With "Don't wait for me", and always for autopilot's:
@@ -4040,6 +4092,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
     def mark_applied(self, job_id: int) -> None:
         """The person (or Claude) says this job is applied to: it leaves the queue, and any
         hold on the queue for it ends. The tracker already says so."""
+        self._settle_job(job_id)
         self._cancel(job_id)
         _forget_draft_changes(self.srv, job_id)  # (gone in: a draft's changes kept for it go)
         run = self.runs.get(job_id)
@@ -4071,6 +4124,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             place = next((i for i, task in enumerate(self.tasks) if task == ("apply", job_id)), None)
             self._before_skip[job_id] = (run.status if run else "", place)
         run = run or Run(job_id)
+        self._settle_job(job_id)
         self.runs[job_id] = run
         self._cancel(job_id)
         run.fresh_retry = ""  # (a try after the site's error, queued: gone with it)
@@ -4717,14 +4771,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         due += [r.again_at for r in self.runs.values() if r.again_at]
         return min(30.0, max(min(due) - time.time(), 0.05)) if due else 30.0
 
-    async def _pick_up_left(self) -> None:
+    async def _pick_up_left(self, codes_only: bool = False) -> None:
         """Between jobs: carry on with any the queue went on without whose tab the person has
         since got past its sign-in, check or code. A closed tab waits for Resume. A watched stop (B2: Run.watch_for)
         carries on only where it could start at once (_may_carry_on_now: never while the person has paused the queue),
         one at a time, and not through a pause as a press of theirs would."""
+        self._note_lost_codes()  # (kept as a window ends, whether or not another job of the employer's waits yet)
         carried_one = False
         self._say_watches()  # (a paused queue's watched cards say so; carried on, they say again that it carries on)
-        for run in [r for r in self.runs.values() if r.left and r.status == "needs_you" and not r.blocking]:
+        for run in [r for r in self.runs.values() if r.left and r.status == "needs_you" and not r.blocking
+                    and (not codes_only or r.need == "email_code")]:
             if self.updating:  # (an update's hold, set before or during a look: nothing typed in or carried on)
                 return
             if run.page is None or self.srv.browser.lost(run.page):
@@ -4778,8 +4834,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     stop = (run.reason.replace(str(watch.get("said") or ""), "", 1), run.code)
                     run.watch_for = None
                     self._log(run, "you did that in the desk's browser window, so the desk carried on by itself")
-                self._draft_off(run)
-                run.in_their_hands = True
+                # (the desk typed the code and nobody touched the tab: nothing there is the person's)
+                desks = (run.need == "email_code" and run.mail_done
+                         and max(run.active_at, run.tab_changed) <= run.paused_at)
+                if run.need == "email_code":
+                    self._code_came(run)
+                if not desks:
+                    self._draft_off(run)
+                    run.in_their_hands = True
                 if run.need != "email_code" or max(run.active_at, run.tab_changed) > run.paused_at:
                     run.tab_touched = True
                     run.idle_since = 0.0  # (their own act there: its days start again, let_go_one)
@@ -4818,7 +4880,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             t[1] in self.pressed or getattr(self.runs.get(t[1]), "carried_mark", None) is not None)}
         if len(self._slots) + len(first) >= self.at_once():
             return False
-        if self._left_on_site(run) is not None:
+        if self._left_on_site(run) is not None or self._code_hold(run):
             return False
         mine = self._sites(run)
         return not any(mine & self._sites(other) for other in self._under_way() if other is not run)
@@ -5521,6 +5583,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     # skipped (or resumed) while its tab was being looked at: a tab closed by
                     # Skip reads as moved on, and the job would start again by itself
                     return
+                if blocker.need == "email_code":
+                    self._code_came(blocker)
                 if blocker.need != "email_code" or max(blocker.active_at, blocker.tab_changed) > blocker.paused_at:
                     blocker.tab_touched = True
                     blocker.idle_since = 0.0  # (as in _pick_up_left)
@@ -5533,8 +5597,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     pass
             elif over := self._code_wait_over(blocker):
                 self._go_on_without(blocker, over)
-            elif self._dont_wait(blocker) and not self._desk_reads_code(blocker):
-                # (Don't wait for me: held only while the desk read its code itself; in now, or no longer looked for)
+            elif blocker.need == "email_code" and not blocker.mail_texted and self._reads_mail(blocker):
+                # (the desk reads its code since it paused: Claude began watching, a password was saved)
+                self._go_on_without(blocker, "the desk reads its emailed code itself, so the other jobs went ahead")
+            elif self._dont_wait(blocker):
                 self._go_on_without(blocker, "Keep other jobs going is on, so the other jobs went ahead"
                                     if self.dont_wait else
                                     "autopilot's jobs never hold the others, so the other jobs went ahead")
@@ -5624,7 +5690,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if run is None or self.paused and task[1] not in self.pressed:
                 continue
             if task[0] == "submit" or not (self._held_back(task) or self._resting(run)
-                                           or self._left_on_site(run) is not None):
+                                           or self._left_on_site(run) is not None or self._code_hold(run)):
                 return True
         return False
 
@@ -5644,13 +5710,19 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         await self._bring_forward(min(waiting, key=lambda r: r.paused_at))
 
     async def _until_one_is_done(self) -> None:
-        """Wait until a job under way is done (or the queue is woken: a setting changed, say)."""
+        """Wait until a job under way is done (or the queue is woken: a setting changed, say). Meanwhile the jobs left
+        waiting for an emailed code or link are still looked at (their tabs and the inbox): a code comes when it
+        comes."""
         self._wake.clear()
+        codes = [r for r in self.runs.values() if r.left and r.status == "needs_you" and r.need == "email_code"]
         waiter = asyncio.ensure_future(self._wake.wait())
         try:
-            await asyncio.wait({waiter, *self._slots.values()}, timeout=30, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({waiter, *self._slots.values()}, timeout=self._poll_for(codes) if codes else 30,
+                               return_when=asyncio.FIRST_COMPLETED)
         finally:
             waiter.cancel()
+        if codes and not self.updating:
+            await self._pick_up_left(codes_only=True)
 
     async def _run_task(self, kind: str, run: Run) -> None:
         """One job's pass (or the Submit the person pressed), in a task and a browser view of its own: up to
@@ -5689,6 +5761,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 except asyncio.CancelledError:
                     cancelled = cut = True
                     raise
+                except _HeldBack:
+                    await self._back_in_queue(run)
                 except TabClosed:
                     # (skipped, or marked applied, as it went: that stands)
                     if run.status not in ("skipped", "submitted"):
@@ -5876,7 +5950,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run = self.runs.get(job_id)
         if run is None or job_id in self._slots:
             return run is None
-        if self._held_at_site(run) or self._held_resting(run):
+        if self._held_at_site(run) or self._held_for_code(run) or self._held_resting(run):
             return False
         under_way = self._under_way()
         if not under_way:
@@ -5923,7 +5997,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return False
         if r.page is not None and (r.page.is_closed() or self.srv.browser.lost(r.page)):
             return False
-        return (_mail_waited(r) <= MAIL_WINDOW and time.time() - r.paused_at <= CODE_HOLD_MOST
+        return (not self._looked_out(r) and time.time() - r.paused_at <= CODE_HOLD_MOST
                 or self._at_work_in(r))
 
     @staticmethod
@@ -5954,6 +6028,198 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """Another job of this one's employer waiting for its emailed code or link (_holds_for_code), if any."""
         return next((r for r in self.runs.values() if r is not run and self._holds_for_code(r)
                      and self._same_employer(r, run)), None)
+
+    def _code_holds(self) -> dict[str, Any]:
+        """By employer: "unfound", the job whose emailed code wasn't found and that the person hasn't settled, and
+        "limited", until when its site's "too many attempts" holds it. And "owed": the codes asked for lately that the
+        desk hasn't typed (_note_owed). Kept over a restart (CODE_HOLDS_FILE)."""
+        path = config.home() / CODE_HOLDS_FILE
+        if self._holds_read is None or self._holds_read[0] != path:
+            kept: dict[str, Any] = {"unfound": {}, "limited": {}, "owed": []}
+            saved: Any = None
+            with contextlib.suppress(OSError, ValueError):
+                saved = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                for part in ("unfound", "limited"):
+                    if isinstance(entries := saved.get(part), dict):
+                        kept[part] = {str(k): v for k, v in entries.items() if _is_number(v)}
+                most = time.time() + LIMITED_HOLD  # (never longer, whatever the file or the clock said)
+                kept["limited"] = {k: min(v, most) for k, v in kept["limited"].items()}
+                if isinstance(owed := saved.get("owed"), list):
+                    kept["owed"] = [e for e in owed if isinstance(e, dict) and isinstance(e.get("job"), int)
+                                    and isinstance(e.get("company"), str) and isinstance(e.get("senders"), list)
+                                    and all(isinstance(s, str) for s in e["senders"]) and _is_number(e.get("since"))]
+            self._holds_read = path, kept
+        return self._holds_read[1]
+
+    def _keep_code_holds(self) -> None:
+        try:
+            config.ensure_home()
+            config.write_text_atomic(config.home() / CODE_HOLDS_FILE, json.dumps(self._code_holds()))
+        except OSError:
+            logging.getLogger(__name__).warning("couldn't keep the emailed codes' holds", exc_info=True)
+
+    def _note_lost_codes(self) -> None:
+        """Each job whose code wasn't found (none in its window, or the site turned it down) holds its employer's
+        others, noted once a wait."""
+        for r in self.runs.values():
+            key = _kept_as(r.company or "")
+            if (not key or r.code_lost or r.status != "needs_you" or r.need != "email_code" or not self._wants_code(r)
+                    or not (self._turned_down_code(r) or r.code_wrong_since
+                            or not r.mail_done and self._looked_out(r))):
+                continue
+            r.code_lost = True
+            if key not in self._code_holds()["unfound"]:
+                self._code_holds()["unfound"][key] = r.job_id
+                self._keep_code_holds()
+                self._log(r, "its emailed code wasn't found, so the desk starts none of this employer's other jobs "
+                          "by itself until you've dealt with this one")
+
+    def _settle_code(self, run: Run) -> None:
+        """A code was found, or the person pressed Carry on for a job there: the employer's others go again."""
+        self._note_lost_codes()  # (noted now, so it isn't noted again after this)
+        if self._code_holds()["unfound"].pop(_kept_as(run.company or ""), None) is not None:
+            self._keep_code_holds()
+            self._wake.set()
+
+    def _looked_out(self, run: Run) -> bool:
+        """Is this job's mail window over, with a look made after it ended (the code could have come at its last
+        moment)? Where the desk can't look (no inbox of its own, its tab gone), the window alone says."""
+        over = _mail_waited(run) - MAIL_WINDOW
+        if over <= 0:
+            return False
+        if self.mail_login() is None or run.page is None or run.page.is_closed():
+            return True
+        return run.mail_looked >= time.time() - over
+
+    def _settle_job(self, job_id: int) -> None:
+        """This job was dealt with (its code's step got past, skipped, marked applied): the hold it was the cause of
+        ends."""
+        self._note_lost_codes()
+        unfound = self._code_holds()["unfound"]
+        if keys := [k for k, first in unfound.items() if first == job_id]:
+            for key in keys:
+                del unfound[key]
+            self._keep_code_holds()
+            self._wake.set()
+
+    def _passed_by_hand(self, run: Run) -> bool:
+        return run.job_id in self.pressed or run.job_id in self._first or run.job_id in self._by_hand or run.past_mates
+
+    def _code_hold(self, run: Run) -> str:
+        """Why the desk doesn't, by itself, begin this job or take its step that may send a code: its employer's code
+        for a job wasn't found, its site said too many attempts, or another employer's job waits for a code from the
+        same sender (_sender_wait). "" when it may. The person's press always goes."""
+        if self._passed_by_hand(run):
+            return ""
+        self._note_lost_codes()
+        key, holds = _kept_as(run.company or ""), self._code_holds()
+        if (until := holds["limited"].get(key, 0.0)) > time.time():
+            at = time.strftime("%H:%M", time.localtime(until))
+            return f"Waiting: {run.company}'s site said too many attempts (until {at}),{_HELD_LIMITED}"
+        first = holds["unfound"].get(key)
+        if first is not None and first != run.job_id:
+            job = self.srv.tracker().get(int(first), with_description=False)
+            if job is None or job.get("status") in (*FINISHED, "skipped"):  # (nothing left for the person to settle)
+                del holds["unfound"][key]
+                self._keep_code_holds()
+                first = None
+        if first is None:
+            return self._sender_wait(run)
+        what = "emailed code" if first == run.job_id else "code for another job"
+        return f"Waiting: {run.company}'s {what}{_HELD_CODE_LOST}"
+
+    def _held_for_code(self, run: Run) -> bool:
+        """_code_hold, said on the card while it holds."""
+        if why := self._code_hold(run):
+            run.reason = why
+        return bool(why)
+
+    def _goes_back(self, run: Run, ps: _Pass) -> bool:
+        """Does this job, at its first step that may bring on a code, go back to the queue for _code_hold (its posting
+        was on the employer's own site, so only its Apply said who emails its codes)? Only where nothing of the
+        application was begun: no form seen, no sign-in made, nothing agreed to, the person's hands not in it, and no
+        stop before (a new pass forgets the code typed in the last). Nor while the queue is paused, when it began on
+        the person's press: it would wait for the whole queue. Any other waits in its tab (_take_inbox)."""
+        if (self.paused or run.paused_at or run.seen_form or run.inbox_since or ps.sign_ins or ps.agreed
+                or run.accounts_tried or run.pressed_before or run.maybe_sent or run.begun_before
+                or _persons_hands(run) or not self._code_hold(run)):
+            return False
+        run.mail_seen |= frozenset(self._senders_likely(run))
+        return True
+
+    async def _back_in_queue(self, run: Run) -> None:
+        """A job held at its first step that may bring on a code: its tab closed, and back in the queue, where it says
+        why it waits and has its Carry on (_held_for_code)."""
+        if run.status != "running":  # (skipped, or marked applied, as it went)
+            return
+        await self._close_job_tabs(run)
+        run.page = None
+        if run.status != "running":  # (pressed as its tab closed)
+            return
+        run.status, run.started = "queued", False
+        self._log(run, "its sign-in may bring on a code while another job waits for one from the same address: back in "
+                  "the queue until that one is in")
+        try:
+            self.enqueue(run.job_id, submit=run.submit, front=True)
+        except (KeyError, ValueError):  # (marked applied or Not interested meanwhile)
+            run.status, run.reason = "skipped", ""
+            return
+        # (behind those that went back before it: each keeps its turn)
+        task = self.tasks.popleft()
+        at = next((i for i, (_, j) in enumerate(self.tasks) if not self.runs[j].mail_seen), len(self.tasks))
+        self.tasks.insert(at, task)
+        self._save_queue()
+
+    def _senders_likely(self, run: Run) -> set[str]:
+        """Who may email this job a code (_mail_senders), for a job that may not have begun: from its addresses and its
+        employer. Empty where that isn't known (no address, or only a job board's)."""
+        kept = run.employer_mail  # (worked out for the looks once the job's own pages are known)
+        try:
+            found = self._mail_senders(run)
+        finally:
+            run.employer_mail = kept
+        if run.page is not None and not run.page.is_closed():
+            found |= mailbox.ATS_MAIL_DOMAINS.get(detect_ats(run.page.url), set())
+        return {d for d in found | run.mail_seen if d not in _JOB_BOARD_MAIL}
+
+    def _codes_meet(self, one: set[str], other: set[str]) -> bool:
+        """May one message be read for both? Where either's senders aren't known, yes."""
+        return not one or not other or mailbox.senders_meet(one, other)
+
+    def _sender_wait(self, run: Run) -> str:
+        """Why this job waits for another employer's: that one waits for an emailed code the desk reads, and this one's
+        would come from the same sender (every Oracle employer's does), so the two could take each other's. "" when it
+        needn't, and after the person's press."""
+        if self._passed_by_hand(run):
+            return ""
+        mine: set[str] | None = None
+        for r in self.runs.values():
+            if (r is run or self._same_employer(r, run) or not self._holds_for_code(r) or r.mail_done or r.mail_texted
+                    or not self._reads_mail(r) or self._code_wait_over(r)):
+                continue
+            mine = self._senders_likely(run) if mine is None else mine
+            if self._codes_meet(self._senders_likely(r), mine):
+                return f"Waiting: {r.company or 'another job'}'s emailed code{_HELD_SENDER}"
+        return ""
+
+    def _owed(self) -> list[dict[str, Any]]:
+        """The codes asked for in the last CODE_HOLD_MOST that the desk hasn't typed, each still perhaps on its way."""
+        owed: list[dict[str, Any]] = self._code_holds()["owed"]
+        late = time.time() - CODE_HOLD_MOST
+        owed[:] = [e for e in owed if e["since"] > late]
+        return owed
+
+    def _note_owed(self, run: Run) -> None:
+        self._owed().append({"job": run.job_id, "company": run.company or "",
+                             "senders": sorted(self._senders_likely(run)), "since": _mail_from(run)})
+        self._keep_code_holds()
+
+    def _forget_owed(self, job_id: int) -> None:
+        owed = self._owed()
+        if any(e["job"] == job_id for e in owed):
+            owed[:] = [e for e in owed if e["job"] != job_id]
+            self._keep_code_holds()
 
     def _mail_mates(self, run: Run) -> list[Run]:
         """The other jobs of this one's employer whose code the desk may still read, each with its claim on what comes:
@@ -6025,7 +6291,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         every slot (the review of 0.3.240)."""
         for run in [r for r in self.runs.values() if r.status == "queued"]:
             if run.reason.endswith(_HELD_ENDS):
-                self._held_at_site(run)
+                if not self._held_at_site(run):
+                    self._held_for_code(run)
             elif run.reason.endswith(_HELD_RESTING):
                 self._held_resting(run)
 
@@ -6130,6 +6397,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if not self._reads_mail(run) and not run.mail_told:
                 run.mail_theirs = True  # (not set up, or Claude not watching: theirs for this wait, as shown first)
                 return "", ""
+            if run.mail_doubt and not run.mail_done:
+                run.mail_told = True
+                return "late", (f"A code came that may be for your {run.mail_doubt} application instead, so the desk "
+                                "typed nothing. Enter this one's code in the desk's browser window.")
             if self.mail_login() is None and (note := self.gmail_note(run.job_id)):
                 run.mail_told = True
                 return "late", note
@@ -6159,13 +6430,17 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         another's. With `mates`, a step that may send the code: nor while another job of its employer waits for its own
         (_code_holder), for that one's window at most; meanwhile this one has neither the inbox nor a place among the
         jobs at once. Returns the seconds waited, 0 for none."""
-        began, waited, said, before = time.monotonic(), False, "", run.reason
+        began, waited, said, card, before = time.monotonic(), False, "", "", run.reason
         mates = mates and not run.past_mates and not run.inbox_since
         try:
             while run.status not in ("skipped", "submitted"):
                 other = self._inbox_holder(run) or self._hands_on(run)
                 mate = self._code_holder(run) if mates and other is None else None
-                if other is None and mate is None:
+                # (never one already on its code's page: its code is on its way, and only a job seen waiting for one
+                # keeps an earlier job from taking it)
+                held = ((self._code_hold(run) if mates else "" if step else self._sender_wait(run))
+                        if other is None and mate is None else "")
+                if other is None and mate is None and not held:
                     break
                 why = f"{(other or run).company or 'another job'} is signing in or waiting on an email"
                 if mate is not None:
@@ -6174,6 +6449,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     if run.job_id not in self._off:
                         self._off.add(run.job_id)
                         self._wake.set()  # (another employer's may begin)
+                elif held:
+                    why, run.inbox = held, False
+                    # (no more of them than go at once: a tab each, and every one let the next begin)
+                    if run.job_id not in self._off and len(self._off) < self.at_once():
+                        self._off.add(run.job_id)
+                        self._wake.set()
                 else:
                     self._off.discard(run.job_id)
                 if why != said:
@@ -6183,14 +6464,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         self._log(run, "waiting: another job is signing in or waiting on an email; this one carries "
                                   "on after that")
                     said = why
-                    run.reason = f"Waiting: {why}. This one carries on after that."
+                    run.reason = card = why if held else f"Waiting: {why}. This one carries on after that."
                 waited = True
                 self._waiting.add(run.job_id)
                 await asyncio.sleep(max(POLL_SECONDS / 3, 0.05))
         finally:
             self._waiting.discard(run.job_id)
             self._off.discard(run.job_id)
-            if said and run.reason == f"Waiting: {said}. This one carries on after that.":
+            if said and run.reason == card:
                 run.reason = before
         if not run.inbox:
             run.inbox = True
@@ -6479,7 +6760,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if run.code_wrong_since and now - max(run.code_wrong_since, run.desk_at) > RELEASE_IDLE:
             return ("the site turned its code down, so the other jobs went ahead. Press Send New Code there for "
                     "another")
-        if _mail_waited(run) > MAIL_WINDOW:
+        if self._looked_out(run):
             return f"no code went in within {MAIL_WINDOW // 60} minutes, so the other jobs went ahead"
         return ""
 
@@ -7122,10 +7403,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.account_answers = {}  # (answers from an account form's card go into that form alone, on the way back)
         # (paused for their hands while they're at another job's tab, filled at once with it: its turn comes next, its
         # tab brought up then; one brought up as it paused, before this, isn't behind)
-        # ("Don't wait for me": its card waits, the queue goes on; but not past an emailed code the desk reads itself,
-        # which holds it while it's looked for, a minute as a rule: the inbox is one, and a later job's code step could
-        # take this one's code, come late from the same sender, as its own: the review of 0.3.240)
-        lets_go = need in HANDS_ON and self._dont_wait(run) and not (need == "email_code" and self._reads_mail(run))
+        # ("Don't wait for me": its card waits, the queue goes on. An emailed code the desk reads itself never holds
+        # other employers' jobs, whatever that setting says: those whose mail may come from the same sender wait for
+        # it, _sender_wait)
+        reads = need == "email_code" and self._reads_mail(run)
+        lets_go = need in HANDS_ON and (reads or self._dont_wait(run))
         held = need in HANDS_ON and not lets_go
         if held and self._person_at(run) is not None:
             self._behind.add(run.job_id)
@@ -7137,6 +7419,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.tab_mark, run.moved_since, run.desk_at = 0, 0.0, 0.0
         run.left = need == "bot_check" or lets_go
         run.mail_checked, run.mail_done, run.verifying = 0.0, False, False
+        run.code_lost, run.mail_doubt = False, ""
+        self._by_hand.discard(run.job_id)
+        if code == "try_later" and _RATE_LIMITED.search(reason) and (key := _kept_as(run.company or "")):
+            self._code_holds()["limited"][key] = time.time() + LIMITED_HOLD
+            self._keep_code_holds()
         run.mail_told, run.mail_theirs, run.mail_texted, run.mail_looks = False, False, False, 0
         run.mail_passed = set()
         run.mail_looked, run.mail_held, run.mail_held_at = 0.0, 0.0, 0.0
@@ -7144,6 +7431,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.tab_boxes, run.tab_changed, run.code_wrong_since, run.session_ends = {}, 0.0, 0.0, False
         run.paused_host = host_of(run.url)
         run.hold_host = ""
+        if need == "email_code" and self._wants_code(run):
+            self._note_owed(run)  # (until typed: _others_code)
         self._log(run, reason)
         if need not in _DRAFT_GOES_ON:  # (a stop the person may change the application's boxes at: theirs from here on)
             self._draft_off(run)
@@ -7658,6 +7947,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 # or with a step's number, one of it with words alone: _look_over)
                 await self._look_over(run, data, "account" if kind != "page" else "words" if step_numbers(data)
                                       or not run.went_in.over.just_opened else "posting")
+            # (one where nothing was pressed and no form is up is left to the wait and reload below)
+            if kind != "bot_check" and data.get("veiled") and (ps.pressed or kind == "form"):
+                if await self._veiled(run, data) is _Then.AGAIN:
+                    continue
+                return
             then = await self._off_to_the_list(run, ps, lap)
             if then is _Then.STOP:
                 return
@@ -7873,12 +8167,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.email_step = True  # (a stop on this page is never tried again by itself: Run.email_step)
             ps.email_lap = lap.kind != "sign_in"  # (nor on the next, but after a sign-in with its password)
             # one job under way at a time in the steps that may email the person (the inbox is one)
+            if lap.kind != "email_code" and self._goes_back(run, ps):
+                raise _HeldBack()
             if inbox_wait := await self._take_inbox(run, mates=lap.kind != "email_code"):
                 ps.began += inbox_wait
                 ps.steps -= 1  # (a wait's no step: the page is looked at again, as it is after it)
                 return _Then.AGAIN
         elif lap.kind == "form":
             run.desk_code = 0  # (its code's step is over)
+            self._settle_job(run.job_id)
             run.inbox, run.inbox_since = False, 0.0  # into its application: another job's sign-in may go ahead
         if lap.view in ("consent", "email", "options"):
             # the desk's to take on only where it began making the account (settings.manage_accounts);
@@ -8222,6 +8519,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                             "The desk carries on by itself after that." + watching,
                             seen=lap.data, code="email_code")
                 run.mail_texted = _texted(lap.data)
+                if run.mail_texted:
+                    self._forget_owed(run.job_id)  # (no email is on its way)
+                if run.mail_texted and not self._dont_wait(run):
+                    self._hold_for_them(run)  # (no inbox has it: theirs, as the setting says)
                 return _Then.STOP
             # The link opens in the person's own browser, which leaves this tab where it is
             self._pause(run, "email_code", "Open the link the site just emailed you, then reload this job's tab in the "
@@ -8463,6 +8764,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # on since, or one it took for optional. The page filled once more (once a step); then the person's, on the
         # card. Never one the profile's plan leaves empty on purpose (a current job's end date: autofill's "skipped")
         skipped = {str(i) for i in result.get("skipped") or []}
+        lap.data = await self._had_their_time(run, lap.data)
         run.skipped_on = (_step_page(lap.data), frozenset(skipped))
         empty = [f for f in _left_empty(lap.data) if str(f.get("id")) not in skipped]
         if empty and _step_page(lap.data) not in ps.rechecked:
@@ -8965,6 +9267,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     await self._wait_for_step_change(lap.key, STEP_SAVE_WAIT):
                 return _Then.AGAIN
         if lap.kind == "form" and tries[-3:] == [lap.key] * 3:
+            if lap.data.get("veiled"):
+                return _Then.AGAIN
             # the same step button pressed three times on the same step: Cornerstone's (Matheson's,
             # under load, Oct 10) redraws its page a little after each press, so no single press
             # looked like a stall, and the desk pressed Next fifteen times
@@ -9296,6 +9600,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         code="page_not_loaded")
             return _Then.STOP
         if greyed:
+            if data.get("veiled"):
+                return _Then.AGAIN
             said = "; ".join(e for e in data.get("errors") or [] if _errorish(e))[:300] \
                 or _unanswered(data)
             form = _screening_button(data)
@@ -9592,6 +9898,29 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         "reload the page in the desk's browser window (later, if it's still so), then press Carry on.",
                         code="site_went_wrong")
             return _Then.STOP
+        # (a box for job news may have read as a form on the posting's page as it was opened)
+        if not ps.pressed and (run.opened_fresh or not run.seen_form) and not run.pressed_before \
+                and _names_it_alone(run.title, data, text) \
+                and _names_it_alone(run.title, data, full := full or await srv.page_text(40000)) \
+                and len(full.split()) - await srv.browser.banner_words() < _FEW_WORDS:
+            # a posting drawn without its job: its tab's title names it, and only the site's menu, banner and footer
+            # are there, no Apply (Phenom's, the owner's report, Jan 2: the card said to press the page's Next).
+            # Reloaded once (a box of the site's own kept the reload above from it), then said
+            if (run.opened_fresh and not run.start_reloaded and not run.hands_on and not run.load_reloaded
+                    and not run.refreshed and not ps.sign_ins and not ps.agreed and not ps.dismissed
+                    and run.page is not None):
+                run.start_reloaded = True
+                self._log(run, f"{_whose(run, data)} page came up without the job, so I reloaded it")
+                with contextlib.suppress(Exception), tally.part("answer"):
+                    await run.page.reload(wait_until="load")
+                return _Then.AGAIN
+            await self._bring_forward(run)
+            again = ", even after I reloaded it" if run.start_reloaded else ""
+            self._pause(run, "stuck", f"{_cap(_whose(run, data))} page for this job came up without the job{again}: "
+                        "no description and no way to apply, so the posting may have closed. Look at it in the "
+                        "desk's browser window: if it's gone, press Skip job; if the job is there after a reload, "
+                        "press Carry on.", code="posting_closed")
+            return _Then.STOP
         if run.seen_form and not _app_fields(data) and (turned := _ended_notice(data, text)):
             # inside the application, nothing left to fill and no step button, and the site's own words that it has
             # ended over the answers (Dutch Bros', after the screening questions): never a step the desk could press, so
@@ -9631,6 +9960,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             await self._screening_pause(run, data, form, also)
             return _Then.STOP
         pressed = (run.learned_press or {}).get("button", "")
+        if not sent and _applies_by_chat(data, run.went_in.over):
+            self._pause(run, "stuck", _CHAT_SAYS, self._boxes_asked(run, data, _open_questions(data)), code="not_ready")
+            return _Then.STOP
         self._pause(run, "check_submit" if sent else "stuck",
                     f"I pressed \u201c{pressed}\u201d, as you did here before, and "
                     + (f"the page now says \u201c{said}\u201d" if said else "the page after it shows no further step "
@@ -9841,6 +10173,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             problems = _flagged(clicked)
             if not problems:
                 now = (await self._look(text=False))[0]
+                if now.get("veiled") and not _flagged(now):
+                    return _Then.AGAIN
                 problems = _flagged(now) or [  # a Next greyed out until a resume is attached, say
                     f"\u201c{a['text'].strip()}\u201d is greyed out, so the site still wants something (a file, "
                     "say, or a box to tick)" for a in _greyed_step(now)[:1]]
@@ -10435,6 +10769,29 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     f"\u201c{button}\u201d. The application doesn't go on without it, and an assessment is yours to "
                     "do. When the site brings you back to the application, press Carry on here.", code="assessment")
         self._watch(run, data)
+
+    async def _veiled(self, run: Run, data: dict[str, Any]) -> _Then:
+        """A loading layer over the page (formjs's veiled): nothing is decided, and nothing pressed, until it goes.
+        AGAIN once it has, the page read again; STOP where it stays, said as a page still loading or hung, never as a
+        site that wants something (a greyed Next under its spinner was: a Phenom step, the owner's report, Jan 2)."""
+        async def gone() -> bool:
+            now, _ = await self._look(text=False)
+            return not now.get("veiled")
+
+        self._log(run, f"{_whose(run, data)} page shows a loading layer, so I'm waiting for it to go")
+        with tally.part("answer"):
+            lifted = await self._until(LOADING_LAYER_WAIT, WAIT_STEP, gone)
+        if lifted:
+            await asyncio.sleep(INDICATOR_GONE_SETTLE)  # (what it held back is drawn a moment after)
+            return _Then.AGAIN
+        await self._bring_forward(run)
+        if run.may_resend:  # (whether it went in comes first: its card never says to reload it)
+            self._said_maybe_sent(run)
+            return _Then.STOP
+        self._pause(run, "stuck", f"{_cap(_whose(run, data))} page is still loading, or has hung: a loading layer has "
+                    f"stayed over it, so I pressed nothing more. {_RELOAD_IT}", code="page_not_loaded")
+        run.no_retry = True  # (never opened again by itself: the press that began this would be made twice)
+        return _Then.STOP
 
     @tally.timed("answer")
     async def _wait_for_step(self, seconds: float, before: dict[str, Any]) -> bool:
@@ -11038,6 +11395,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                            and str(f.get("value") or "").strip() != typed_as[str(f.get("id"))]]
         if (hands := await self._hear(run)) is not None and (lost or not hands.done):
             await self._desk_done(run, data)
+        data = await self._had_their_time(run, data)
         await self._filled(run, data, text, changed, ats, job, hands)
 
     async def _filled(self, run: Run, data: dict[str, Any], text: str, changed: list[str], ats: str,
@@ -11059,6 +11417,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if own.in_their_hands() == "theirs":
                 await self._hands_off(run, own, time.monotonic())
                 return
+        if await self._not_ready_yet(run, data, looks):
+            return
         if ats in config.HUMAN_SUBMIT_ONLY:
             srv._mark_ready(job, f"filled on {ATS_NAMES.get(ats, ats)} by the Job Desk")
             system, site = ATS_NAMES.get(ats, ats), _site(run, data)
@@ -11091,6 +11451,87 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.reason += f" {_SETTINGS_WAIT}"
         self._log(run, "checked the review page: no required box is left empty, and it shows no error")
         self._log(run, "reached the review page")
+
+    async def _not_ready_yet(self, run: Run, data: dict[str, Any], looks: list[Look]) -> bool:
+        """A filled page that is no application ready to be sent, whoever would send it: its resume didn't go in, the
+        person's jobs aren't on it, or it says that more of the application follows (the owner's report, Jan 2: an
+        Oracle review page with one answer in was called filled, and a first page of several). Said as a stop of its
+        own, never "Filled": what is missing, where to add it, Carry on, or their own Submit in the page. Not watched
+        (a stop at a Submit). True when it paused."""
+        over, codes = run.went_in.over, {look.code: look for look in looks}
+        lacking: list[str] = []
+        # (what was said on a card the person has since gone on from isn't a stop again: they may have added it on a
+        # step the desk doesn't see again; the thing to look at stays, which Submit for me and autopilot hold)
+        told = run.lack_told if run.hands_on else []
+        said_now: set[str] = set()
+        if "no_resume" in codes and over.resume_must and not over.resume_named and "resume" not in told:
+            said_now.add("resume")
+            step = f" (add it on the \u201c{over.resume_step}\u201d step)" if over.resume_step else ""
+            lacking.append(f"your resume didn't go in{step or ' (add it on the step that asks for it)'}")
+        if "entries_left_out" in codes and "work" in over.left_out and "work" not in told:
+            said_now.add("work")
+            # (the card's own words for it, less its "or send it without them": here it isn't ready without)
+            lacking.append(codes["entries_left_out"].why.split(", or send ")[0])
+        if more := await self._more_to_come(data):
+            lacking.append(f"{more}, and the desk found no way on that it may press")
+        chat = _applies_by_chat(data, over)
+        # (no name of theirs on any page, and a button the site doesn't say sends or goes on: a chatbot's questions, or
+        # any other part of an application, was called ready with a Submit)
+        unsure = "no_name" in codes and "may_send" in codes
+        if not lacking and not chat and not unsure:
+            return False
+        what = "Add what's missing there, or go on to the next step," if more else "Add what's missing there"
+        before = ("Submit was pressed for this job before and no confirmation showed, so it may have gone through: "
+                  "check your email or the site first. " if run.pressed_before else "")
+        if unsure and not chat:
+            if not lacking:
+                what = "Look at it"
+            button = " ".join(str((its_submit(data) or {}).get("text") or "").split())
+            lacking.append("the desk isn't sure this is the whole application: your name isn't on any page of it the "
+                           f"desk saw, and \u201c{_short(button)}\u201d may send it")
+        run.lack_told = sorted(said_now.union(run.lack_told))
+        await self._bring_forward(run)
+        said = (_CHAT_SAYS if chat else
+                f"Not ready yet: {'; '.join(lacking)}. {what.rstrip(',')} in the desk's browser window, then press "
+                "Carry on. Or finish it and press Submit in that window yourself.")
+        # (on a page like these, a question the desk can't answer is the person's to be asked, never left as optional)
+        questions = self._boxes_asked(run, data, _open_questions(data)) if chat or unsure else None
+        self._pause(run, "stuck", before + said, questions, code="not_ready")
+        return True
+
+    async def _more_to_come(self, data: dict[str, Any]) -> str:
+        """What on this page says that more of the application follows it ("" for nothing): its step's number short of
+        the last, in a heading or its words, or its own list of steps with one still to come (not a "Submit" or a
+        "Confirmation" after its review)."""
+        button = its_submit(data)
+        if button is not None and button.get("sends") == "last":
+            return ""
+        words, left = "", None
+        with contextlib.suppress(Exception):
+            words = await self.srv.browser.all_words(PAGE_WORDS)
+        headings = [str(h) for h in data.get("headings") or []]
+        # (the page's words say it only on a line that is the step's name, never in a sentence about how they hire,
+        # and only where they name one step: a progress bar's list names every one of them. Of a page's own sections,
+        # headed "Section 1 of 2" and "Section 2 of 2", the highest)
+        lines = {(m[1], m[2]) for line in words.splitlines() if (m := _STEP_LINE.match(line.strip()))}
+        reached: dict[int, int] = {}
+        for m in [m for h in headings for pattern in (_WHICH_STEP, _STEP_OF) for m in pattern.finditer(h)]:
+            reached[int(m[2])] = max(int(m[1]), reached.get(int(m[2]), 0))
+        if len(lines) == 1:
+            at, of = next(iter(lines))
+            reached.setdefault(int(of), int(at))
+        for of, at in reached.items():
+            if at < of:
+                return f"this page says it is step {at} of {of}"
+        if any(_REVIEWS.search(h) for h in headings):
+            return ""
+        with contextlib.suppress(Exception):
+            states = [state for _, state in bar] if (bar := await self.srv.browser.steps_bar()) else []
+            left = ([name for name, _ in bar[states.index("current") + 1:]] if "current" in states else
+                    await self.srv.browser.steps_left(str(button["id"])) if button is not None else None)
+        names = [n for n in left or []
+                 if not (_ONCE_SENT.match(n) or _SENDING_STEP.match(n) or _NOT_A_BOX_STEP.search(n))]
+        return f"its own steps show \u201c{_short(names[0])}\u201d still to come" if names else ""
 
     def _call_ready(self, run: Run, data: dict[str, Any], sends: bool) -> None:
         """The application is filled and waits on its review page for the person's Submit, with what they should know
@@ -11187,6 +11628,27 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     "application. Then press Carry on here, and the desk goes on with your application.",
                     code="profile_dialog")
 
+    async def _had_their_time(self, run: Run, data: dict[str, Any]) -> dict[str, Any]:
+        """A required list greyed until the one before it is picked: given its time to load. The page as read once it
+        has, or as it stands. One still greyed may be greyed for good, with nothing anyone could pick ("State" after a
+        country with none): no box left empty, but a thing to look at before the application goes (Submit for me holds
+        it; the person's own Submit works)."""
+        latest = data
+
+        async def loaded() -> bool:
+            nonlocal latest
+            latest = _rowed(await self.srv.inspect_form(include_dropdown_options=False))
+            return not _waiting_lists(latest)
+
+        if _waiting_lists(data):
+            with tally.part("answer"):
+                await self._until(DEPENDENT_WAIT, WAIT_STEP, loaded)
+        # (by its boxes too: a site may draw its next step in place, under the same heading)
+        boxes = frozenset(str(f.get("label") or "") for f in latest.get("fields") or [])
+        run.went_in.greyed[_step_page(latest), boxes] = [
+            Look("greyed", clean_label(f.get("label") or ""), page=_page_name(latest)) for f in _waiting_lists(latest)]
+        return latest
+
     def _unready(self, run: Run, data: dict[str, Any], changed: list[str] | None = None) -> bool:
         """The check before a job is called filled, on its review page (or a one-page form at its Submit): the page as
         read, every frame the form is in, for required boxes still empty (_left_empty) and for what the page itself
@@ -11223,11 +11685,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self.srv.browser.stay_in(run.page)
         press.held = ""
         data = _rowed(await self.srv.inspect_form(include_dropdown_options=False))
+        if data.get("veiled"):  # (a loading layer came up since the first look: nothing is pressed through it)
+            if await self._veiled(run, data) is _Then.STOP:
+                return False
+            data = _rowed(await self.srv.inspect_form(include_dropdown_options=False))
         if press.in_their_hands() == "theirs":  # (pressed meanwhile: the page is what that led to)
             await self._hands_off(run, press, time.monotonic())
             return False
         if await self._before_the_application(run, data):
             return False
+        data = await self._had_their_time(run, data)
         if empty := [f.get("label") or "a field" for f in _left_empty(data)]:
             self._pause(run, "stuck", "Not submitted: required fields are still empty (" + ", ".join(empty[:5])
                         + "). Fill them in the desk's browser window, then press Carry on.", code="review_errors")
@@ -11237,6 +11704,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         looks = await self._to_look_at(run, data)
         if looks and press.in_their_hands() == "theirs":  # (pressed during the look: it found the page that led to)
             await self._hands_off(run, press, time.monotonic())
+            return False
+        if run.status not in ("skipped", "submitted") and await self._not_ready_yet(run, data, looks):
             return False
         if looks and run.status not in ("skipped", "submitted"):
             self._log(run, f"not sent, to look at first: {looks_said(looks)}")
@@ -11728,7 +12197,8 @@ def _pending(result: dict[str, Any], once_failed: dict[str, dict[str, Any]],
     pending += [{"label": f.get("label") or "", "kind": f.get("kind") or ("combobox" if f.get("options") else "text"),
                  "required": True, "error": f.get("error"),
                  **({"options": f["options"]} if f.get("options") else {}),
-                 **{k: f[k] for k in ("section", "sublabel", "role", "group") if f.get(k)}, **asked_with(f, ()),
+                 **{k: f[k] for k in ("section", "sublabel", "role", "group", "multiple")
+                    if f.get(k)}, **asked_with(f, ()),
                  **turned_down(f),
                  "id": f["id"]}
                 for f in result["failed"] if f.get("required", True)]
@@ -12516,6 +12986,10 @@ def _email_first_account(data: dict[str, Any]) -> bool:
 
 
 # ---------------------------------------------------- helpers: waiting on mail
+# (a job board's own addresses never say who will email an application's code)
+_JOB_BOARD_MAIL = frozenset({"indeed.com", "linkedin.com"})
+
+
 def _mail_from(run: Run) -> float:
     """When a job's emailed code or link may have been sent: as its step that may email began on the way to its pause
     (_take_inbox), but never more than LOOK_BACK before its pause (as on its own); else as it paused."""
@@ -12952,6 +13426,45 @@ def _empty_required(data: dict[str, Any]) -> list[dict[str, Any]]:
             and f.get("kind") != "password" and is_empty_value(f.get("value"))]
 
 
+_CHAT_SAYS = ("Not ready yet: this employer applies by chat. Finish it in the desk's browser window, answering the "
+              "chat there yourself (the desk never types into it), then press Carry on.")
+
+
+def _applies_by_chat(data: dict[str, Any], over: Any) -> bool:
+    """Is a chat the way to apply on this page: its own input box (formjs: `chat`), no name of the person's on any
+    page, and no box beside it that an application's own form has (anything typed, or a file)? A chat helper in a corner
+    of an ordinary application is not this."""
+    fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
+    return not over.named and any(f.get("chat") for f in fields) and not any(
+        f.get("kind") not in _CHOICE_KINDS for f in fields if not f.get("aside"))
+
+
+def _open_questions(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The questions a page still shows with no answer, as a card asks them: one the site doesn't require is marked
+    optional, the person's to leave."""
+    return [{**asked_with(f, _QUESTION_KEYS), "required": bool(f.get("required")),
+             **({} if f.get("required") else {"optional": True})} for f in _application_boxes(data)
+            if not (f.get("aside") or f.get("disabled") or f.get("readonly") or _page_chrome(f))
+            and f.get("kind") not in ("file", "password", "checkbox") and clean_label(f.get("label") or "")
+            and (is_empty_value(f.get("value")) or unset_choice(f))]
+
+
+def _waiting_lists(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The required lists a page shows greyed and empty though the list before each is picked."""
+    found: list[dict[str, Any]] = []
+    picked = False
+    for f in data.get("fields") or []:
+        if f.get("kind") not in ("select", "listbox", "combobox") or f.get("aside"):
+            continue
+        empty = is_empty_value(f.get("value")) or unset_choice(f)
+        if f.get("disabled"):
+            if f.get("required") and empty and picked:
+                found.append(f)
+        else:
+            picked = not empty
+    return found
+
+
 def _left_empty(data: dict[str, Any]) -> list[dict[str, Any]]:
     """The application's required boxes a page still has empty, as the desk checks before a step's Next and before
     it calls a job ready (the owner's notes 47, 48, 50 and 51, Oct 20: "Ready to submit", and a Save and Continue
@@ -12960,7 +13473,8 @@ def _left_empty(data: dict[str, Any]) -> list[dict[str, Any]]:
     the browser's own validity (`missing`); empty as autofill reads it (a list on its placeholder, a group with nothing
     chosen, a box to tick unticked, a file box with no file in it or named beside it); and one holding what the
     browser's own rules for it refuse (`bad`). Never a box not drawn (the reader reads none: a hidden one, a section
-    folded shut), greyed, read-only (a text box), the page's own language list, a sign-up's beside the application
+    folded shut), greyed (a required list greyed for good is only looked at: Applier._had_their_time), read-only (a text
+    box), the page's own language list, a sign-up's beside the application
     (_application_boxes), a password's, nor a file box drawn nowhere (`unseen`)."""
     return [f for f in _application_boxes(data)
             if (f.get("required") or f.get("missing")) and not f.get("aside") and not _page_chrome(f)
@@ -14126,8 +14640,14 @@ _ONLY_IT_ASKS = re.compile(r"r[e\u00e9]sum[e\u00e9]|\bcv\b|authori[sz]ed to work
 # reached there: a step's Next or Continue on one never does. (Phenom's says it for itself, step by step: PHFF_JS)
 _SUBMITS_LAST = frozenset({"workday", "oracle_hcm", "successfactors", "eightfold", "ukg", "csod", "brassring",
                            "jobvite", "applicantstack", "neogov", "greenhouse", "lever"})
+# A step of a progress bar that is only the send itself
+_SENDING_STEP = re.compile(r"^\W*\d*\W*(?:review (?:and|&) )?(?:submit|send)(?: (?:your )?application)?\W*$", re.I)
 # Where a page says which of its steps it is ("Step 2 of 4", "Section 1/3"); never a list's "Page 1 of 9"
 _WHICH_STEP = re.compile(r"\b(?:step|section|part)\s+(\d{1,2})\s*(?:of|/)\s*(\d{1,2})\b", re.I)
+# A line of a page's words that is the name of the step it's on ("current step 1 of 3", "Step 2 of 4: Work history")
+_STEP_LINE = re.compile(r"^(?:current )?step (\d{1,2}) of (\d{1,2})(?:\s*[:|.\u2013\u2014-]\s*[^.!?]{0,60})?$", re.I)
+# A stage of the hiring, or what has happened to the application: no page of boxes still to come
+_NOT_A_BOX_STEP = re.compile(r"\b(?:interviews?|assessment|offer|hired|submitted|received|sent)\b", re.I)
 # A step of a progress bar that comes after the application went in
 _ONCE_SENT = re.compile(r"^\W*\d*\W*(?:all )?(?:done|complete[d]?|finish(?:ed)?|confirmation|submitted|success|"
                         r"thank(?:s| you).*)\W*$", re.I)
@@ -14346,6 +14866,23 @@ def _turned_away_page(data: dict[str, Any], text: str) -> str:
             and not data.get("headings") and len(words) <= 80):
         return title
     return ""
+
+
+# Fewer words than this outside a page's header, menus and footer: nothing of a job is on it
+_FEW_WORDS = 30
+_GREETS = re.compile(r"\b(?:welcome|returning|sign(?:ed)? ?in|log(?:ged)? ?in)\b", re.I)
+
+
+def _names_it_alone(job_title: str, data: dict[str, Any], text: str) -> bool:
+    """A page whose tab's title names the job and whose words never do, with no way in and no box of an application
+    to fill: a posting that came up without its job. Never one with a window open on it, or whose words greet or ask
+    the person (a welcome page's, a sign-in's)."""
+    title = norm(job_title)
+    return bool(title and title in norm(data.get("title") or "") and title not in norm(text)
+                and not _GREETS.search(text) and not any(not d.get("cookie") for d in data.get("dialogs") or [])
+                and not any(_action_in(a) for a in data.get("actions") or [])
+                and len(boxes := _app_fields(data)) <= 1 and not any(f.get("required") or f.get("kind") == "file"
+                                                                     for f in boxes))
 
 
 def _nothing_drawn(data: dict[str, Any], text: str, job_title: str = "") -> bool:
@@ -14779,6 +15316,12 @@ def _employer_mail_domains(company: str, hosts: set[str], own: str = "") -> set[
     return {d for d in out if "." in d and not any(d == p or d.endswith("." + p) for p in never)}
 
 
+def _employer_names(name: str) -> set[str]:
+    """An employer's name as a mail's subject may say it. "Tokyo Electron (TEL)": the name, and the one in brackets."""
+    return {n for n in (norm(x) for x in (re.sub(r"\(.*?\)", " ", name), *re.findall(r"\((.*?)\)", name)))
+            if len(n) >= 3}
+
+
 def _another_employers_mail(company: str, own: frozenset[str]) -> Callable[[str, str], bool] | None:
     """Whether a code's mail is another job's by its subject: mail from a job system's shared address (not the
     employer's own domains, `own`) whose subject names another employer on the person's lists and not this one.
@@ -14786,13 +15329,9 @@ def _another_employers_mail(company: str, own: frozenset[str]) -> Callable[[str,
     after onsemi's wait ended, and American Express, waiting a minute later, put it in). None when there's nothing
     to tell by. Employers whose names begin with the same two words (Grand Canyon Education and Grand Canyon
     University) aren't told apart this way."""
-    def names(name: str) -> set[str]:  # "Tokyo Electron (TEL)": the name, and the one in brackets
-        return {n for n in (norm(x) for x in (re.sub(r"\(.*?\)", " ", name), *re.findall(r"\((.*?)\)", name)))
-                if len(n) >= 3}
-
     try:
-        mine = names(company)
-        theirs = {n for c in every_employer() for n in names(str(c.get("name") or ""))} - mine
+        mine = _employer_names(company)
+        theirs = {n for c in every_employer() for n in _employer_names(str(c.get("name") or ""))} - mine
     except Exception:  # (an entry of the person's written oddly: told by sender alone, as before)
         return None
     # (not told apart where their names begin with the same two words, or one is the other's first word: Grand
@@ -15285,8 +15824,37 @@ def _rowed(data: dict[str, Any]) -> dict[str, Any]:
 
 
 # What a box read on the page is asked with on the card
-_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "role", "twin", "row_text",
+_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "multiple", "role", "twin", "row_text",
                   "skill_row", "site_adds", "take_out")
+
+
+# An error as the browser raises it for a choice it couldn't find, and any error's own type before its words
+_NO_SUCH_CHOICE = re.compile(r"^(?:\w+: )?(.+?) doesn't match any (?:option|suggestion)(?:: (\[.*\]|None))?$", re.S)
+
+
+def _is_number(value: Any) -> bool:
+    """A finite number, as a file of ours should hold (json reads NaN and Infinity too)."""
+    return isinstance(value, (int, float)) and math.isfinite(value)
+
+
+def _in_plain_words(q: dict[str, Any]) -> dict[str, Any]:
+    """A card's question, its error said for the person: never an error's type or a list as Python writes it ("...
+    (ValueError: ['Nights'] doesn't match any option: [...])" showed on one). Its choices are the box's own."""
+    error = str(q.get("error") or "")
+    if not error:
+        return q
+    m = _NO_SUCH_CHOICE.match(error)
+    if m is None:
+        return {**q, "error": plain_error(error, bool(q.get("options")))}
+    given, choices = m[1], []
+    with contextlib.suppress(ValueError, SyntaxError):
+        value = ast.literal_eval(given)
+        given = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+    with contextlib.suppress(ValueError, SyntaxError):
+        choices = [str(o) for o in ast.literal_eval(m[2] or "[]") or []]
+    options = q.get("options") or choices
+    return {**q, **({"options": options} if options else {}), "error": f"the site's list has no \u201c{given}\u201d: "
+            + ("pick from its choices" if options else "give one of the site's own choices")}
 
 
 def _more_boxes_said(questions: list[dict[str, Any]]) -> str:

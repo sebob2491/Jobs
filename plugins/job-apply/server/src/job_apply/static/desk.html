@@ -679,6 +679,8 @@ body.aphome:not(.see)[data-page="home"] #home-cols { display: none; }
 .q { display: grid; gap: 4px; margin: 10px 0; }
 .q > span { font-size: 14px; }
 .q input[type=text], .q select { width: 100%; }
+.q .ticks { display: grid; gap: 4px; }
+.q .ticks label { display: flex; gap: 6px; align-items: flex-start; font-size: 14px; }
 .q .remember { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
 /* a terms box's whole terms, to read before agreeing: scrolling */
 .termstext { max-height: 14rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line, #8884); border-radius: 6px; padding: .5rem .7rem; font-size: .85rem; margin: .3rem 0; }
@@ -1470,14 +1472,14 @@ body.stopped > :not(#stopped) { display: none; }
               <div class="setrow">
                 <div><p class="t" id="at-once-name">Jobs at once</p>
                   <p class="s" id="at-once-said">How many applications the desk fills at the same time.</p></div>
-                <span class="seg" role="group" aria-labelledby="at-once-name" aria-describedby="at-once-said" title="Each in its own tab of the desk's browser window. Never two at one employer's site, and one at a time signs in, makes an account or waits on an emailed code. While a sign-in or code needs you, no other job starts and no other tab comes to the front, unless Keep other jobs going while one waits for me is on (then only while the desk reads a code from your inbox, or Claude from your Gmail).">
+                <span class="seg" role="group" aria-labelledby="at-once-name" aria-describedby="at-once-said" title="Each in its own tab of the desk's browser window. Never two at one employer's site, and one at a time signs in, makes an account or waits on an emailed code. While a sign-in, or a code only you can read, needs you, no other job starts and no other tab comes to the front, unless Keep other jobs going while one waits for me is on. A code the desk reads itself never holds the other employers' jobs.">
                   <button data-at-once="1" aria-pressed="false">1</button><button data-at-once="2" aria-pressed="false">2</button><button data-at-once="3" aria-pressed="false">3</button><button data-at-once="4" aria-pressed="false">4</button><button data-at-once="5" aria-pressed="false">5</button></span>
               </div>
               <div class="setrow">
                 <div><p class="t" id="dont-wait-name">Keep other jobs going while one waits for me</p>
-                  <p class="s" id="dont-wait-said">A sign-in or an emailed code waits on its card, and the other jobs carry on.</p>
+                  <p class="s" id="dont-wait-said">A sign-in, or a code only you can read, waits on its card, and the other jobs carry on.</p>
                   <p class="s" id="dont-wait-hint"></p></div>
-                <input type="checkbox" class="switch" id="dont-wait" aria-labelledby="dont-wait-name" aria-describedby="dont-wait-said dont-wait-hint" title="For a desk left to go through the list: a sign-in, or an emailed code only you can read, waits on its card and the other jobs go on, as if you'd pressed Later on each (never another job at the same site). A code the desk reads itself (from your inbox, or Claude from your Gmail) still holds them while it's looked for, a minute as a rule: one code at a time, so it never goes to another job">
+                <input type="checkbox" class="switch" id="dont-wait" aria-labelledby="dont-wait-name" aria-describedby="dont-wait-said dont-wait-hint" title="For a desk left to go through the list: a sign-in, or an emailed code only you can read, waits on its card and the other jobs go on, as if you'd pressed Later on each (never another job at the same site). A code the desk reads itself (from your inbox, or Claude from your Gmail) never holds other employers' jobs, with this on or off">
               </div>
               <div class="setrow">
                 <div><p class="t" id="learn-me-name">Remember the button I press when the desk is stuck</p>
@@ -3404,8 +3406,13 @@ function question(jobId, q, i, repeated = false, company = "") {
   // for this site, and remembered it would go in where your profile's answer is a choice
   const forced = !!q.unmatched;
   const opts = (q.options || []).filter((o) => o && !/^(select|choose|--|no selection$)/i.test(o));
+  // (a question that takes several: ticks, and what's ticked kept as a list in the hidden box the send reads)
+  const several = opts.length > 1 && !q.skill_row && (q.multiple && ["select", "listbox", "combobox"].includes(q.kind)
+    || q.kind === "checkbox_group" && /all (that|which) apply|select all|check all|check any|choose all/i.test(`${q.label} ${q.sublabel || ""} ${q.about || ""}`));
   let input;
-  if (q.kind === "checkbox") {
+  if (several) {
+    input = `<span class="ticks">${opts.map((o) => `<label><input type="checkbox" data-tick value="${esc(o)}"> ${esc(o)}</label>`).join("")}</span><input type="hidden" data-q="${esc(key)}" data-several>`;
+  } else if (q.kind === "checkbox") {
     input = `<select data-q="${esc(key)}"><option value=""></option><option>Yes</option><option>No</option></select>`;
   } else if (opts.length && (q.kind === "combobox" || opts.length > 25)) {
     // a long or searchable list (countries, schools): type to narrow it, or type an answer
@@ -3430,6 +3437,7 @@ function question(jobId, q, i, repeated = false, company = "") {
   // country picked)
   const place = q.whose || q.section;  // (the past job's name, where the form shows one the profile doesn't have)
   const where = `${place ? `${esc(place)}: ` : ""}${esc(q.label)}${q.sublabel ? ` (${esc(q.sublabel)})` : ""}`
+    + (q.optional ? " (optional)" : "")
     + (q.group ? ` (for ${esc(q.group)})` : "")
     + (q.skill_row ? ` (your level at “${esc(q.skill_row)}”)` : q.row_text ? ` (in the row “${esc(q.row_text)}”)`
       : q.after ? ` (the one after “${esc(q.after)}”)` : "");
@@ -3446,8 +3454,9 @@ function question(jobId, q, i, repeated = false, company = "") {
   const once = q.id_unsure || q.one_entrys || q.unnamed || (q.not_kept && !q.each_time) ? " For this application only." : "";
   const eachTime = q.unnamed ? `<span class="small">${once.trim()}</span>` : q.each_time ? `<span class="small">An answer that agrees to this is asked every time, never remembered.</span>` : "";
   // (no Remember to tick where the desk says it won't: unseen and off, so the answer is this application's alone)
-  const noKeep = !!(q.each_time || q.not_kept);
-  const about = q.about ? `<span class="small">“${esc(q.about)}”</span>${eachTime}`
+  const noKeep = !!(q.each_time || q.not_kept || several);
+  const about = several ? `${q.about ? `<span class="small">“${esc(q.about)}”</span>` : ""}<span class="small">Tick every one that applies. For this application only.</span>`
+    : q.about ? `<span class="small">“${esc(q.about)}”</span>${eachTime}`
     : eachTime ? eachTime
     : q.account ? `<span class="small">For this account only: never remembered.</span>`
     : q.employer_id ? `<span class="small">Leave empty to skip.${once}</span>`
@@ -3460,7 +3469,7 @@ function question(jobId, q, i, repeated = false, company = "") {
   // whether or not an offer has come)
   // (and, for one of several boxes the desk can't tell apart, asked once already: theirs to fill in the browser)
   if (q.in_browser) return `<p class="q"><span>${where}</span><span class="small">Fill this in yourself in the desk's browser window.</span></p>`;
-  const slot = repeated ? "" : `<div class="similar" data-similar-for="${esc(q.label)}" hidden></div>`;
+  const slot = repeated || several ? "" : `<div class="similar" data-similar-for="${esc(q.label)}" hidden></div>`;
   // (a terms box left to them: its terms in full, filled by termsSync, and for those the desk may agree to again, that
   // choice: its own tick, off until the person ticks it, never Remember's)
   const terms = (q.changed ? `<p class="small">These terms changed since you agreed to them on ${esc(q.changed)}.</p>` : "")
@@ -3468,9 +3477,10 @@ function question(jobId, q, i, repeated = false, company = "") {
       + `${q.covers?.length ? `<p class="small">These terms also say:</p><ul class="small">${q.covers.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}`
       + `${q.linked ? `<p class="small">The desk didn't read the pages these terms link to, and they can change.</p>` : ""}`
       + `<label class="nexttime"><input type="checkbox" data-agree-next="${esc(q.label)}"> Agree to these same terms next time at ${esc(q.next_time)}</label></div>` : "");
-  return `${slot}${terms}<label class="q"${q.employer_id ? ` data-optional-id="1"` : ""}><span>${where}${q.error ? ` <span class="small">(${esc(q.error)})</span>` : ""}</span>${about}${input}
+  const tag = several ? "div" : "label";  // (a label can't hold the ticks' own labels)
+  return `${slot}${terms}<${tag} class="q"${q.employer_id ? ` data-optional-id="1"` : ""}><span>${where}${q.error ? ` <span class="small">(${esc(q.error)})</span>` : ""}</span>${about}${input}
     ${repeated || q.id_unsure || q.unnamed ? "" : noKeep ? `<input type="checkbox" data-remember="${esc(q.label)}" hidden>` : `<span class="remember"${here ? ` title="${esc(here)}"` : ""}><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}${
-      here ? ` aria-describedby="${said}"` : ""}> ${keep}</span>`}</label>${here && !repeated && !q.id_unsure ? `<span class="vh" id="${said}">${esc(here)}</span>` : ""}`;
+      here ? ` aria-describedby="${said}"` : ""}> ${keep}</span>`}</${tag}>${here && !repeated && !q.id_unsure ? `<span class="vh" id="${said}">${esc(here)}</span>` : ""}`;
 }
 
 // An optional ID's Remember follows what's typed into its box (ticked with an ID, unticked empty) until the person
@@ -3483,6 +3493,16 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("change", (e) => {
   if (e.target.dataset?.remember !== undefined && e.target.closest?.("[data-optional-id]")) e.target.dataset.touched = "1";
+});
+
+// What a card's box gives: its words, or, for a question that takes several, the list of what is ticked
+const answerOf = (el) => el.dataset.several !== undefined && el.value ? JSON.parse(el.value) : el.value;
+const tickBoxes = (el) => [...el.closest(".q").querySelectorAll("[data-tick]")];
+document.addEventListener("change", (e) => {
+  if (e.target.dataset?.tick === undefined) return;
+  const box = e.target.closest(".q").querySelector("[data-several]");
+  const ticked = tickBoxes(box).filter((t) => t.checked).map((t) => t.value);
+  box.value = ticked.length ? JSON.stringify(ticked) : "";
 });
 
 // Enter in a card's one-line box would submit its form, which reloads the page: its own button sends the answers
@@ -4534,7 +4554,7 @@ function turnsSaid(list) {
 // in the state), and Change, which asks it as ever. Set on the cards as they are, never written in their HTML, so what
 // is being typed stays: a box the person is in, or has typed in, is never folded away
 const beforeChange = new Map();  // (a question whose Change was pressed: its job, stop and place, and its answer)
-const firstBox = (card) => card && [...card.querySelectorAll("[data-body] [data-q]")].find((el) => !el.closest("[data-asked][hidden], [data-skill-rows-list]:not([open])"));
+const firstBox = (card) => card && [...card.querySelectorAll("[data-body] [data-q]:not([data-several]), [data-body] [data-tick]")].find((el) => !el.closest("[data-asked][hidden], [data-skill-rows-list]:not([open])"));
 function beforeSync(runs = allRuns()) {
   const stops = new Set();
   for (const form of document.querySelectorAll("form[data-answer]")) {
@@ -4880,8 +4900,13 @@ function renderSide() {
   const workEntries = working.map(workCard);
   if (state.paused) workEntries.push({key: "p", html: `<div class="task small">Paused: ${queued} waiting. Press Carry on with the queue.</div>`});
   // (the jobs waiting their turn, each by its title and company, in a <details> kept open or closed as the person left it)
-  else if (queued) workEntries.push({key: "q" + waiting.map((r) => r.job_id).join(","), html: `<details id="queue-list">
-    <summary>${queued} more waiting their turn</summary><ul>${waiting.map((r) => `<li>${esc(r.title)} · ${esc(r.company)}</li>`).join("")}</ul></details>`});
+  // (one the desk holds back says why, with its own Carry on)
+  else if (queued) {
+    const why = (r) => (r.reason || "").startsWith("Waiting: ") ? r.reason : "", held = waiting.filter(why).length;
+    workEntries.push({key: "q" + waiting.map((r) => r.job_id).join(","), html: `<details id="queue-list">
+    <summary>${queued} more waiting their turn${held ? `, ${held} held (open to see why)` : ""}</summary><ul>${waiting.map((r) => `<li>${esc(r.title)} · ${esc(r.company)}${why(r)
+      ? `<br><span class="small">${esc(why(r))}</span> <button class="link" data-job="${r.job_id}" data-job-act="resume">Carry on</button>` : ""}</li>`).join("")}</ul></details>`});
+  }
   if (!workEntries.length) workEntries.push({key: "idle", html: `<div class="empty"><p>Nothing is being filled. Tick openings and press Apply.</p><a href="#openings">Go to Openings</a></div>`});
   patch($("work"), workEntries);
   const queueList = $("queue-list");
@@ -5822,7 +5847,7 @@ function renderHeader() {
   if (document.activeElement !== dontWait) dontWait.checked = !!s.dont_wait;
   $("dont-wait-hint").textContent = s.dont_wait
     ? "On: a sign-in, or a code only you can read, waits on its card while the rest go on."
-    : "Off: a sign-in or emailed code holds the other jobs until you're done, or 5 minutes pass.";
+    : "Off: a sign-in, or a code only you can read, holds the other jobs until you're done, or 5 minutes pass.";
   const learnMe = $("learn-me");
   if (document.activeElement !== learnMe && !learnMe.dataset.saving) learnMe.checked = !!s.learn_from_me;
   const similarMe = $("similar-me");
@@ -6304,7 +6329,10 @@ function renderSheet(needs) {
     const said = askedBy(row.jobs.map((j) => j.company)), span = el.querySelector("[data-asked]");
     if (span && span.textContent !== said) span.textContent = said;
     const was = typed.get(row.key), box = el.querySelector("[data-q]"), keep = el.querySelector("[data-remember]");
-    if (was && box && !box.value && was.value) box.value = was.value;
+    if (was && box && !box.value && was.value) {
+      box.value = was.value;
+      if (box.dataset.several !== undefined) for (const t of tickBoxes(box)) t.checked = answerOf(box).includes(t.value);
+    }
     if (was && keep && was.keep !== null && keep.checked !== was.keep) keep.checked = was.keep;
   }
 }
@@ -6316,7 +6344,7 @@ function sheetSave() {
     const remember = row.querySelector("[data-remember]")?.checked ?? !el.dataset.q.includes(" | ");
     const members = JSON.parse(row.dataset.members);
     // (an unmerged row's box sends its own key, as its card does: "section | label | sub-label" for a repeated label)
-    for (const m of members) items.push({job_id: m.job_id, label: members.length === 1 ? el.dataset.q : m.label, value: el.value, remember});
+    for (const m of members) items.push({job_id: m.job_id, label: members.length === 1 ? el.dataset.q : m.label, value: answerOf(el), remember});
   }
   if (!items.length) { alert("Answer at least one question first."); return; }
   act(async () => {
@@ -9425,7 +9453,7 @@ document.addEventListener("click", (e) => {
     // ("fill" is the old button's: a page open in a tab from before may still send it; it goes in a later version)
     const form = document.querySelector(`form[data-answer="${job}"]`);
     const all = [...(form ? form.querySelectorAll("[data-q]") : [])].map((el) => ({
-      label: el.dataset.q, value: el.value, similar: similarUsed.has(simKey(job, el.dataset.q)),
+      label: el.dataset.q, value: answerOf(el), similar: similarUsed.has(simKey(job, el.dataset.q)),
       remember: form.querySelector(`[data-remember="${CSS.escape(el.dataset.q)}"]`)?.checked ?? !el.dataset.q.includes(" | "),
       // (only where its terms are shown, and only by the person's own tick)
       ...((next) => next?.checked ? {agree_next: true, terms_id: next.dataset.termsId, terms_sha: next.dataset.termsSha} : {})(

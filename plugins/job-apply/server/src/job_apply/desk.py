@@ -3473,6 +3473,8 @@ class Desk:
                 begun.in_their_hands = True  # (Apply on a job begun before: its tab may hold what they did in it)
             try:
                 self.applier.enqueue(job_id, submit=submit, by=by)
+                if by == "person" and len(ids) == 1:  # (their press for this job alone, never a list's)
+                    self.applier.by_hand(job_id)
                 queued.append(job_id)
             except KeyError:  # no such job (a stale page)
                 continue
@@ -3724,7 +3726,8 @@ class Desk:
                 continue
             if its is not None and its.get("skill_row"):
                 run.take_out.pop(own_key(its), None)
-            if a.get("remember", True) and " | " not in label:  # (one box's own answer is never remembered)
+            # (never remembered: one box's own answer, nor several ticked, this application's alone as its card says)
+            if a.get("remember", True) and " | " not in label and not isinstance(value, list):
                 # an ID at this employer (a text box's) is remembered as it was given, for this employer alone
                 # (answers.yaml's `at`): it's never another's (with no employer named, it's for this application
                 # only). A text box whose words alone would ask the person's ID here but that is another's or someone

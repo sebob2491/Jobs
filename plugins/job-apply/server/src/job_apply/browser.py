@@ -52,8 +52,8 @@ from .formjs import (ACTED_JS, ALL_WORDS_JS, BOX_TERMS_JS, CAPTCHA_OVER_JS, CARD
                      CHOICE_ON_JS, CLICK_AS_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
                      LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, BOX_ORDER_JS, PEEK_JS,
                      PRESS_ONCE_JS, PRESS_ONLY_AS_JS, QUIET_JS,
-                     SITE_WORDS_JS, WORKDAY_PARTS_JS, NEAR_BOX_JS, STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS,
-                     TOUCH_MARK_JS,
+                     BANNER_WORDS_JS, SITE_WORDS_JS, WORKDAY_PARTS_JS, NEAR_BOX_JS, STEP_READ_JS, STEPS_BAR_JS,
+                     STEPS_LEFT_JS, TOUCH_MARK_JS,
                      TICKED_JS, TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
                      WORKDAY_PROMPT_JS, Unopened)
 from .review_check import _is_own, going_on_agrees, might_sign, sending_takes, signs_away, unfilled_signature
@@ -1319,6 +1319,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 # a loading indicator on show (Workday's dots while a step loads); not an embed's with nothing to fill
                 # (a chat widget's spinner: the review of 0.3.147)
                 result["busy"] = True
+            if data.get("veiled") and (frame is page.main_frame or data.get("fields")):
+                result["veiled"] = True  # (formjs's: a loading layer over the page or the form)
             if data.get("loading_window") and (frame is page.main_frame or data.get("fields")):
                 result["loading_window"] = True  # (formjs's: a window that says only that the site is loading)
             if data.get("empty_frame") and frame is page.main_frame:
@@ -1541,6 +1543,14 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         raise
                     await asyncio.sleep(0.2)
         return "\n\n".join(p for p in parts if p)[:max_chars]
+
+    async def banner_words(self) -> int:
+        """How many words the page's header, menus and footer hold (0 where they can't be read)."""
+        async with self._lock:
+            page = await self.page()
+            with contextlib.suppress(PlaywrightError, _Hung):
+                return int(await _bounded(page.main_frame.evaluate(BANNER_WORDS_JS)))
+        return 0
 
     async def words_apart(self) -> list[str]:
         """The words all_words puts after the page's own text wherever they are drawn (a child frame's, a web
@@ -2616,20 +2626,37 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 # (only once it's sent: a dialog's Upload that didn't go is pressed again on the next fill)
                 await loc.evaluate("(el, k) => { el.__jaUploaded = k; }", path.name, timeout=1500)
             return said
+        if isinstance(value, list) and kind not in ("select", "listbox", "combobox", "radio_group", "checkbox_group"):
+            value = ", ".join(str(each) for each in value)  # (several ticks' answer in a box to type in: its words)
+        if isinstance(value, list) and kind == "select":  # (a list that takes several: all of them picked at once)
+            options = field.get("options") or []
+            chosen = [choose_option(each, options) for each in value]
+            if not all(chosen):
+                raise ValueError(f"{value!r} doesn't match any option: {options[:40]}")
+            await loc.select_option(label=[str(c) for c in chosen])
+            return "selected " + ", ".join(str(c) for c in chosen)
+        if isinstance(value, list) and kind in ("listbox", "combobox"):  # (one pick after another)
+            return ", ".join([await self._fill_one(page, field, each, given) for each in value])
         if kind == "checkbox":
             want = value if isinstance(value, bool) else bool(polarity(value))
             await self._set_checked(loc, want)
             return "checked" if want else "unchecked"
         if kind in ("radio_group", "checkbox_group"):
             wanted = value if isinstance(value, list) else [value]
+            options = field.get("options") or []
             picked = []
-            for w in wanted:
-                choice = choose_option(w, field.get("options") or [], major=str(field.get("major") or ""))
+            for w in wanted:  # (every one matched before any is ticked: never half an answer in)
+                choice = choose_option(w, options, major=str(field.get("major") or ""))
                 if choice is None:
                     raise ValueError(f"{w!r} doesn't match any option: {field.get('options')}")
-                idx = field["options"].index(choice)
-                await self._set_checked(self._locator(page, f"{field['id']}.{idx}"), True)
                 picked.append(choice)
+            if kind == "checkbox_group" and isinstance(value, list):  # (a tick that isn't in the answer comes off)
+                for idx, option in enumerate(options):
+                    box = self._locator(page, f"{field['id']}.{idx}")
+                    if option not in picked and await box.is_enabled() and await box.evaluate(CHOICE_ON_JS):
+                        await self._set_checked(box, False)
+            for choice in picked:
+                await self._set_checked(self._locator(page, f"{field['id']}.{options.index(choice)}"), True)
             return "selected " + ", ".join(picked)
         if kind == "select":
             try:  # as the page has them now: a State list fills in once a Country is picked

@@ -240,9 +240,12 @@ def test_while_a_code_is_on_its_way_no_other_job_of_that_employer_starts_until_i
         first.need = "questions"
     elif end == "tab closed":
         first.page.is_closed = lambda: True
-    else:
+    else:  # (never found: the employer isn't asked for another by itself, until the person presses)
         first.paused_at = time.time() - pipeline.MAIL_WINDOW - 5
-    assert a._site_free(mate.job_id) and mate.reason == ""
+        first.mail_looked = time.time()  # (looked for once more as its window ended)
+        assert not a._site_free(mate.job_id) and a._site_free(elsewhere.job_id) and mate.reason
+        a.by_hand(mate.job_id)
+    assert a._site_free(mate.job_id) and (mate.reason == "" or end == "window over")
 
 
 def test_an_earlier_one_whose_window_is_over_gives_up_its_claim(desk):
@@ -425,8 +428,10 @@ def _shown(r, code="", errors=(), more=(), words="", headings=("Confirm Your Ide
 
 
 def _holding(desk, ago=120):
-    """A job holding the queue for its emailed code, and another employer's queued behind it, never begun here."""
+    """A job holding the queue for an emailed code only the person can read (one the desk reads holds nobody), and
+    another employer's queued behind it, never begun here."""
     a = desk.applier
+    a.mail_login = lambda: None
     r = desk.job(SAFE.format(1), "Example Market")
     _waits(a, r, code="email_code", reason="Type the code.")
     r.paused_at = r.active_at = time.time() - ago

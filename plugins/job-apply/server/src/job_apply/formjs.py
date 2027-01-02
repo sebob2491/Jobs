@@ -978,6 +978,44 @@ EXTRACT_JS = r"""
     }
     return /\?.*[\s.]\*\s*$/.test(said);
   };
+  // A mark that is a star and nothing else, never one a note about stars stands beside ("* Required fields")
+  const STAR_ALONE = /^\s*[*✱＊∗]+\s*$/;
+  const starMark = (m) => STAR_ALONE.test(m.textContent || '') && visible(m)
+    && !NOT_REQUIRED_CLASS.test(typeof m.className === 'string' ? m.className : '')
+    && !/required|mandatory|indicates?|denotes?/i.test((m.parentElement && m.parentElement.textContent) || '');
+  // Whether that star in wrapper n is this box's own: one star, no words after it but the box's own label (a footnote's,
+  // a legend's), none in a choice's label, and nothing in n that may be another's (a button, a list, a heading) but
+  // SuccessFactors' arrow of this very list. Where it can't be told, it isn't: the box is read as if no star stood there
+  const ownStar = (n, m, el, label) => {
+    if (/optional/i.test(label || '')) return false;
+    const stars = (x) => ((x.textContent || '').match(/[*✱＊∗]/g) || []).length;
+    const words = (t) => /[\p{L}\p{N}]/u.test(t || '');
+    if (stars(m) !== 1 || stars(m.parentElement) !== 1) return false;
+    const choice = m.closest('label');
+    if (choice && choice.control && /^(checkbox|radio)$/.test(choice.control.type)) return false;
+    const theList = (x) => {
+      const list = x.closest('.sfCascadingPicklist, .paginatedPicklistContainer');
+      return !!list && list.contains(el);
+    };
+    if ([...n.querySelectorAll('button, [aria-haspopup], h1, h2, h3, h4, h5, h6')]
+      .some((x) => x !== el && !el.contains(x) && !x.contains(el) && !theList(x))) return false;
+    // (a star alone in wrappers of its own is read by what follows those: a legend split in two)
+    let node = m;
+    while (node.parentElement !== n && !node.parentElement.contains(el) && !words(node.parentElement.textContent)) {
+      node = node.parentElement;
+    }
+    if (node !== m && /required|mandatory|indicates?|denotes?/i.test(node.parentElement.textContent || '')
+        && !node.parentElement.contains(el)) return false;
+    for (let after = node.nextSibling; after; after = after.nextSibling) {
+      const one = after.nodeType === 1;
+      if (one && (after === el || after.contains(el) || !visible(after))) continue;
+      const t = clean(after.textContent || '');
+      if (after.nodeType === 8 || !words(t) || (label && clean(label).includes(t))) continue;
+      const own = !one ? null : after.matches('label') ? after : after.querySelector('label');
+      if (!own || (own.control && own.control !== el)) return false;
+    }
+    return true;
+  };
   const isRequired = (el, label) => {
     // (and SAP's Gigya screen sets: data-required, their star a label of its own beside the question's, Edwards
     // Vacuum's "Make my profile visible to:", run 61)
@@ -993,12 +1031,21 @@ EXTRACT_JS = r"""
     // a wrapper of the box's own that says so (the owner's note 48, Oct 20: "Ready to submit" with required boxes still
     // empty): aria-required on the group or field around it, its class, or a marker in it beside the box ("<span
     // class="required">*</span>" outside the label, an <abbr title="required">)
-    for (const n of ownWrappers(el)) {
+    // (a list drawn in wrappers of its own, SuccessFactors' cascading pick list: its mark is looked for from around
+    // the whole of it)
+    let whole = null;
+    for (let n = el.parentElement; n; n = n.parentElement) {
+      if (n.matches('.sfCascadingPicklist, .paginatedPicklistContainer')) whole = n;
+    }
+    for (const n of [...ownWrappers(el), ...(whole ? ownWrappers(whole) : [])]) {
       if (n.getAttribute('aria-required') === 'true' || n.getAttribute('data-required') === 'true' || requiredClass(n)) return true;
       if ([...n.querySelectorAll('abbr[title*="equired" i], [class*="required" i], [class*="mandatory" i]')]
         .some((m) => visible(m) && (!m.contains(el) && requiredClass(m) && clean(m.textContent || '').length <= 12
           && !/optional/i.test(m.textContent || '')
           || m.matches('abbr[title*="equired" i]')))) return true;
+      // (a star in an element of its own, whatever its class: "requiredStar", or none)
+      if ([...n.querySelectorAll('span, sup, em, b, i, strong, abbr, div')]
+        .some((m) => !m.contains(el) && !m.children.length && starMark(m) && ownStar(n, m, el, label))) return true;
     }
     // Taleo's questionnaire: "1. Are you over the age of 18? . Required" (Kforce's, live, Oct 2026)
     if (/[?.:]\s*\.?\s*required\s*$/i.test(label || '')) return true;
@@ -1163,6 +1210,13 @@ EXTRACT_JS = r"""
       if (others.length) break;
       const copy = n.cloneNode(true);
       copy.querySelectorAll('label, legend, input, [role="listbox"], [role="option"], [aria-live]').forEach((x) => x.remove());
+      // (the box's required mark beside it is no choice: "*" or "(required)" in an element of its own, before or after
+      // all else there; never one within words, "A*", nor a choice that says "Required")
+      const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT), said = [];
+      while (walk.nextNode()) if (walk.currentNode.data.trim()) said.push(walk.currentNode);
+      const mark = (x) => !!x && x.parentNode !== copy && /^\s*(?:[*✱＊∗]+|\(required\))\s*$/i.test(x.parentNode.textContent);
+      while (mark(said[0])) said.shift().data = '';
+      while (mark(said[said.length - 1])) said.pop().data = '';
       const t = clean(copy.textContent);
       if (t && t.length < 120) return t;
     }
@@ -2208,6 +2262,13 @@ EXTRACT_JS = r"""
     }
     if (form ? formAside.get(form) : sideBox(el)) f.aside = true;
   }
+  // A chat's own input box (a hiring chatbot's, or a helper's in a corner): the desk never types into it, and it is
+  // none of the application's boxes. Never a question about chats: its whole label is the box's name, with no ":" or
+  // "?", and a required box is the application's
+  const CHAT_BOX = /^\s*chat(?: ?bot)? (?:user )?(?:input|message)(?: (?:box|field|area))?(?: with send button)?\s*$/i;
+  for (const f of fields) {
+    if ((f.kind === 'text' || f.kind === 'textarea') && !f.required && CHAT_BOX.test(f.label || '')) f.aside = f.chat = true;
+  }
   // Which <form> each box and button is in: its index among this document's forms, left out for one in none. What
   // ties an email box to its own form's button, never to another form's beside it in the same frame (a job alerts
   // sign-up above a password reset)
@@ -2525,7 +2586,7 @@ EXTRACT_JS = r"""
   // and a window over the page that says nothing but that the site is loading (ApplicantStack's "Loading, please wait"
   // while it reads a resume, SCREEN's, live), which may write over boxes behind it. Never a dialog with anything to
   // press or fill in it, or one that says anything else
-  const LOADING_SAID = /^(?:(?:loading|please wait|uploading|processing|parsing|reading)(?: (?:your|the) (?:resume|cv|file|application))?[\s,.!\u2026-]*)+$/i;
+  const LOADING_SAID = /^(?:(?:loading|please wait|uploading|processing|parsing|reading|saving|submitting)(?: (?:your|the) (?:resume|cv|file|application))?[\s,.!\u2026-]*)+$/i;
   // (on the screen, and modal or over the middle of the page or of the form, as openDialogs looks: never a chat's
   // corner or one off the screen)
   const covers = (el) => {
@@ -2549,10 +2610,40 @@ EXTRACT_JS = r"""
     .some((el) => visible(el) && !faded(el) && LOADING_SAID.test((el.innerText || '').replace(/\s+/g, ' ').trim())
       && ![...el.querySelectorAll('button, a[href], [role="button"], input:not([type="hidden"]), select, textarea')]
         .some((c) => c.getClientRects().length > 0) && covers(el));
+  // and a loading layer over the page or the form, on any site (a Phenom step's dark layer and spinner, which says
+  // nothing to assistive technology): a spinner, or a box around one, drawn over the middle, with nothing in it to
+  // press or fill and no words but that it's loading. A spinner beside the form, or in a button, is none
+  const SPINNING = LOADING + ', [role="progressbar"]:not([aria-valuenow]), [class*="spinner" i], [class*="loader" i], '
+    + '[class*="loading" i]';
+  // (a layer lies over a box or a button of the form: a box of the page marked busy that stands in its own place,
+  // under nothing, is none)
+  const liesOver = (n) => {
+    const r = n.getBoundingClientRect();
+    return [...document.querySelectorAll('input:not([type="hidden"]), select, textarea, button, [role="button"]')]
+      .some((c) => {
+        if (n.contains(c) || !visible(c)) return false;
+        const b = c.getBoundingClientRect();
+        return b.width > 0 && b.height > 0 && b.left < r.right && b.right > r.left && b.top < r.bottom
+          && b.bottom > r.top;
+      });
+  };
+  const layer = (el) => {
+    for (let n = el, d = 0; n && d < 5 && n !== document.body && n !== document.documentElement; n = n.parentElement, d++) {
+      if ([...n.querySelectorAll('input:not([type="hidden"]), select, textarea, button, a[href]')]
+        .some((c) => c.getClientRects().length > 0 && visible(c))) return false;
+      const words = (n.innerText || '').replace(/\s+/g, ' ').trim();
+      if (words && !LOADING_SAID.test(words)) return false;
+      const drawn = ['fixed', 'absolute'].includes(getComputedStyle(n).position);
+      if (drawn && visible(n) && !faded(n) && covers(n) && liesOver(n)) return true;
+    }
+    return false;
+  };
+  const veiled = [...document.querySelectorAll(SPINNING)].some((el) => visible(el) && !faded(el) && layer(el));
   /*TWINS*/
   return { fields, actions, errors, ...(PHENOM ? { phenom: true } : {}), ...(wanted.length ? { wanted } : {}), ...(notices.length ? { notices } : {}),
            ...(cardNotices.length ? { card_notices: cardNotices } : {}),
-           headings, dialogs, ...(busy ? { busy: true } : {}),
+           headings, dialogs, ...(busy || veiled ? { busy: true } : {}),
+           ...(veiled ? { veiled: true } : {}),
            ...(loadingWindow ? { loading_window: true } : {}),
            ...(empty ? { empty_frame: true } : {}), step: stepOf() };
 }
@@ -2747,6 +2838,15 @@ UNREAD_LINES_JS = r"""
 # The words of a page's own foot and menus (a site's terms of use, a link to its arbitration agreement), which are no
 # part of what its form says: each such part's, but for one in the form or a dialog, or that holds a button or a box. One
 # that is a foot by its class alone counts only below the page's last box and button: a "card-footer" is any part's
+# How many words a page's header, menus and footer hold, each counted once (pipeline._names_it_alone)
+BANNER_WORDS_JS = r"""
+() => {
+  const all = 'header, nav, footer, [role=banner], [role=navigation], [role=contentinfo]';
+  return [...document.querySelectorAll(all)].filter((el) => !el.parentElement.closest(all))
+    .reduce((sum, el) => sum + (el.innerText || '').split(/\s+/).filter(Boolean).length, 0);
+}
+"""
+
 SITE_WORDS_JS = r"""
 () => {
   const drawn = (el) => el.getClientRects().length > 0;

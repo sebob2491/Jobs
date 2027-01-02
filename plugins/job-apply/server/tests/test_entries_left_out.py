@@ -26,11 +26,10 @@ def profile(home, **over):
 
 
 def test_a_step_gone_past_without_the_persons_jobs_and_school_is_said_and_holds_the_send(srv):
-    first, r, sent = look_over_run(srv, "", page=PAGE, then=press_submit)
-    assert (first["status"], first["sent"]) == ("ready", 0), (first, r.log)
-    assert first["look_at"] == [LEFT] and first["card"] == [LEFT], first
-    assert "to look at before it's sent: entries left out" in r.log, r.log
-    assert (r.status, sent) == ("submitted", 1), (r.reason, r.log)  # (without them, on the person's own press)
+    first, r, sent = look_over_run(srv, "", page=PAGE)
+    assert (first["status"], first["code"], sent) == ("needs_you", "not_ready", 0), (first, r.log)
+    assert first["look_at"] == [LEFT], first
+    assert "your 2 jobs and your school aren't on this form" in first["reason"], first
 
 
 def test_only_the_kind_the_profile_has_is_said(srv, job_apply_home):
@@ -38,6 +37,15 @@ def test_only_the_kind_the_profile_has_is_said(srv, job_apply_home):
     first, r, _ = look_over_run(srv, "", page=PAGE)
     assert first["look_at"] == ["your job isn't on this form: add it on its step with Experience, or send it without "
                                 "it"], (first, r.log)
+    assert first["code"] == "not_ready", first
+
+
+def test_a_school_alone_left_off_is_said_and_left_for_the_persons_submit(srv, job_apply_home):
+    profile(job_apply_home, work_history=[])
+    first, r, sent = look_over_run(srv, "", page=PAGE, then=press_submit)
+    assert (first["status"], first["sent"]) == ("ready", 0), (first, r.log)
+    assert "to look at before it's sent: entries left out" in r.log, r.log
+    assert (r.status, sent) == ("submitted", 1), (r.reason, r.log)  # (without it, on the person's own press)
 
 
 @pytest.mark.parametrize("query", ["kept", "late", "other"])

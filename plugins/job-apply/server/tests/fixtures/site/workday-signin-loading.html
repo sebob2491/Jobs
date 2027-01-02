@@ -36,6 +36,7 @@
   const healed = q.has('heal') && (sessionStorage.getItem('seen') === '1' || reloaded);
   sessionStorage.setItem('seen', '1');
   const draw = () => {
+    document.querySelector('li').textContent = 'current step 7 of 7 Review';
     document.getElementById('step').innerHTML = '<h2>Review</h2><form onsubmit="return false"><label for="fn">First '
       + 'Name</label><input id="fn"><button type="submit">Submit</button></form>';
   };
