@@ -1780,7 +1780,7 @@ REPLACE_TRIES = 5
 
 
 def replace_file(tmp: str, target: Path) -> None:
-    """os.replace, tried again for half a second: Windows refuses to replace a file another program has open at that moment
+    """os.replace, tried again for half a second: Windows refuses to replace a file another program has open just then
     (another session's desk reading it on its poll), and a moment later it's free (the review of 0.3.210)."""
     for attempt in range(REPLACE_TRIES):
         try:
