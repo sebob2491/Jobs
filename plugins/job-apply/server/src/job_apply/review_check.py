@@ -1547,31 +1547,55 @@ _CLAIMS_BESIDE = re.compile(r"(?<!\bif )(?<!\bonce )(?<!\bwhen )(?<!\bshould )\b
                             r" was (?:not|never))\b", re.I)
 
 
+# (what past employers and references may say of the person is their reference check's, a whole sentence of it and no
+# more: a release from liability beside it is read as ever)
+_REFERENCES_SAY = re.compile(
+    r"^\W*(?:i (?:agree|consent|understand|authori[sz]e)(?: that| to)? )?(?:my )?(?:(?:former|past|previous|prior) )?"
+    r"(?:employers?|references)(?:,? and (?:the )?(?:references|(?:former |past )?employers)(?: (?:that )?i list)?)? "
+    r"(?:may |can |to )?(?:give|provide|furnish)s? (?:the (?:company|employer) )?(?:any )?information (?:about|on|"
+    r"concerning) me(?: to the (?:company|employer))?\W*$", re.I)
+
+
 def at_will_alone(text: str, own: Collection[str] = (), apart: Collection[str] = ()) -> bool:
-    """Do these words hold a plain at-will statement (never.says_at_will), and nothing beside it that is the person's:
-    no other terms of the job anywhere (never.OTHER_JOB_TERMS: pay cut or taken back, confidentiality, inventions), and
-    near it nothing the desk never agrees to, nor a sentence that binds them to more than an application's own statement
-    does (_binds_to_more)? `own`: other questions' words, which their answers give; `apart`: the words that can't be
-    placed on the page. What stands there is the person's with the statement, as it was before the desk took one."""
+    """Is a plain at-will statement here with nothing of the person's beside it (beside_at_will)?"""
+    return beside_at_will(text, own, apart) == ""
+
+
+def beside_at_will(text: str, own: Collection[str] = (), apart: Collection[str] = ()) -> str | None:
+    """The sentence that keeps a plain at-will statement the person's: "" where none does, None where these words hold
+    no such statement (never.says_at_will) and no other terms of the job. Read for it: other terms of the job anywhere
+    (never.OTHER_JOB_TERMS: pay cut or taken back, confidentiality, inventions), and near the statement anything the
+    desk never agrees to, or a sentence that binds them to more than an application's own statement
+    does (_binds_to_more).
+    `own`: other questions' words, which their answers give; `apart`: the words that can't be placed on the page. What
+    stands there is the person's with the statement, as it was before the desk took one."""
     whole = "\n".join([text, *apart])
-    if OTHER_JOB_TERMS.search(whole):
-        return False
+    if found := OTHER_JOB_TERMS.search(whole):
+        return next((x for x in _sentences(whole) if OTHER_JOB_TERMS.search(x)), found.group())
     said, near = list(_sentences(whole)), set[int]()
     starts = [0, *itertools.accumulate(len(s) + 1 for s in said)][:-1]
     here = [i for i, s in enumerate(said) if says_at_will(s)]
     for i in here:
         near.update(range(bisect.bisect_left(starts, starts[i] - NEAR_AT_WILL),
                           bisect.bisect_right(starts, starts[i] + len(said[i]) + NEAR_AT_WILL)))
-    return bool(here) and not any(
-        _CLAIMS_BESIDE.search(said[n]) or _never_for_them(rest, only=_BESIDE_AT_WILL | {"at-will"})
-        or _binds_to_more(_SITE_TERMS.sub("terms of use ", rest))
-        for n in near if not _asked(said[n]) and not _is_a_questions(said[n], own)
-        and (rest := _NOT_AGREEING.sub(" ", without_at_will(said[n]))).strip())
+    if not here:
+        return None
+    return next((
+        said[n] for n in sorted(near)
+        if not _asked(said[n]) and not _is_a_questions(said[n], own)
+        and (rest := _NOT_AGREEING.sub(" ", without_at_will(said[n]))).strip()
+        and (_CLAIMS_BESIDE.search(said[n]) or _never_for_them(rest, only=_BESIDE_AT_WILL | {"at-will"})
+             or not _REFERENCES_SAY.match(rest) and _binds_to_more(_SITE_TERMS.sub("terms of use ", rest)))), "")
 
 
-def _but_at_will(found: Iterable[str]) -> list[str]:
-    """Sentences that agree, less those that say only that employment is at will."""
-    return [s for s in found if re.search(r"\w", without_at_will(s))]
+def _but_at_will(found: list[str], text: str, own: Collection[str], apart: Collection[str] = ()) -> list[str]:
+    """Sentences that agree, less those that say only that employment is at will where nothing of the person's stands
+    beside them; where something does and no other sentence agrees, the one that holds it (beside_at_will), for the
+    card to quote."""
+    beside = beside_at_will(text, own, apart) if found else None
+    if beside is None:
+        return found
+    return [s for s in found if re.search(r"\w", without_at_will(s))] or ([beside] if beside else [])
 
 
 def applying_agrees(text: str, fields: Collection[dict[str, Any]] = (), at_will: bool = False) -> str:
@@ -1582,8 +1606,8 @@ def applying_agrees(text: str, fields: Collection[dict[str, Any]] = (), at_will:
     its answer agrees to or not. `fields`: the page's boxes. `at_will`: a statement that employment is at will, with
     nothing of the person's beside it (at_will_alone), isn't one either (settings.accept_notices)."""
     found = list(_agreements(text or "", fields))
-    if at_will and found and at_will_alone(text, _questions_words(fields)):
-        found = _but_at_will(found)
+    if at_will:
+        found = _but_at_will(found, text, _questions_words(fields))
     said = _the_first_that_counts(found)
     return said if len(said) <= WHY_SAID else said[:WHY_SAID - 1].rstrip() + "\u2026"
 
@@ -1790,8 +1814,8 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
         unopened = "\n".join(part for part in apart if isinstance(part, Unopened))
         covered += [s for s in [*_terms_say(unopened, own), *_terms_say(unopened, own, rights=True)]
                     if _gives_up(s)]
-    if at_will and covered and at_will_alone(text, _questions_words(others), apart):
-        covered = _but_at_will(covered)
+    if at_will:
+        covered = _but_at_will(covered, text, _questions_words(others), apart)
     return _the_first_that_counts(covered)[:ABOUT_WHOLE]
 
 

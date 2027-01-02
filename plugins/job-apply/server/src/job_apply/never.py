@@ -328,11 +328,12 @@ _PLAIN_WORDS = frozenset("""
     option or oral orally organization other otherwise our own part particular parties party period permitted person
     policies policy position practice practices president prior privacy procedure procedures prohibited promise
     promises provided purpose put read reason reasons receive received recognize regardless relationship remain
-    representation representations representative representatives resign resignation resources said school selecting
+    representation representations representative representatives resign resignation resources said says school
+    selecting
     set shall she should sign signed signing sole specific specified state stated statement statements status store
     subject submit submitting such supervisor team term terminable terminate terminated terminates termination terms
     than that the their them there therefore these they this those time to true under undersigned understand
-    understanding understood unless until upon us valid verbal vice voluntarily warning was we when whenever where
+    understanding understood unless until upon us valid verbal union vice voluntarily warning was we when whenever where
     whether which while who will with within without would writing written yes you your yourself
     """.split())
 # What is never a plain statement's, in any sentence beside one: pay, its cuts and what is taken from it or paid back,

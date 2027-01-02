@@ -2,6 +2,7 @@
 settings.accept_notices the desk takes a plain one as it does the terms it stands with. Every other agreement beside it,
 and the statement with the setting off, stays the person's."""
 
+import json
 import time
 import urllib.parse
 
@@ -9,9 +10,10 @@ import pytest
 
 from job_apply import config, never, pipeline, review_check
 from job_apply.desk import Desk
+from job_apply.pipeline import Applier
 
-from conftest import person_browser
-from test_pages_looked_over import _TICK, box_page, goes_through, quick  # noqa: F401 (quick: a fixture)
+from conftest import fixture_url, person_browser
+from test_pages_looked_over import _TICK, box_page, goes_through, quick, state, stored, until  # noqa: F401 (quick: a fixture)
 from test_pipeline import TRUTH, TRUTH_WORDS, notice_settings, run as run_loop
 
 pytestmark = pytest.mark.usefixtures("quick")
@@ -130,6 +132,14 @@ def test_a_send_that_takes_more_beside_it_still_waits(kind):
                                    "I am not under contract to any other employer."])
 def test_a_claim_in_a_sentence_of_its_own_beside_it_leaves_it_theirs(claim):
     assert not review_check.at_will_alone(f"{ALBERTSONS} {claim}")
+
+
+def test_the_card_quotes_the_sentence_that_holds_it_not_the_at_will_one(srv):
+    held = THEIRS["pay cut"]
+    r, left, ticked = box_page(srv, f"<p>{ALBERTSONS} {held}</p>" + _TICK.format(TERMS))
+    assert not ticked and held in left[0]["about"] and "at will" not in left[0]["about"].split("\u2026")[0], left
+    page = f"By submitting this application, {ALBERTSONS} {held}"
+    assert held in review_check.applying_agrees(page, [], at_will=True)
 
 
 def test_the_application_with_arbitration_beside_it_is_asked_and_not_sent(srv):
@@ -289,3 +299,48 @@ def test_remember_isnt_offered_for_an_answer_the_desk_wont_keep(srv, job_apply_h
     seen, words = run_loop(go())
     assert seen == [[TERMS, False, False], ["Requisition number", False, False], ["Desired shift", True, True]], seen
     assert words.count("Remember for later applications") == 1 and "For this application only." in words, words
+
+
+# A grocer's Oracle first step (made up): the terms box alone is on it, and what it agrees to stands hidden in the page
+def applies(srv, **query):
+    url = fixture_url("site/oracle-terms-box.html") + ("?" + urllib.parse.urlencode(query) if query else "")
+    job = srv.add_job(url=url, title="Technician", company="Example Fab")["job"]
+    applier = Applier(srv)
+    applier.auto_submit = True
+
+    async def go():
+        tab = await srv.browser.page()
+        await tab.goto(fixture_url("site/steps.html") + "?plan=words")
+        await tab.evaluate("localStorage.clear()")
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"], submit=True)
+            await until(lambda: r.status not in ("queued", "running") and r.job_id not in applier._slots,
+                        about=state(r))
+            return r, json.loads((await stored(r)).get("sent") or "null")
+        finally:
+            await applier.stop()
+    return run_loop(go())
+
+
+def test_an_applications_terms_window_is_ticked_and_the_run_goes_on(srv):
+    r, sent = applies(srv)
+    assert r.status == "submitted" and sent["agreed"] is True, (r.status, r.reason, r.look_at, r.questions, r.log)
+
+
+def test_with_the_setting_off_the_terms_window_is_left_to_the_person(srv, job_apply_home):
+    notice_settings(job_apply_home, accept_notices=False)
+    r, sent = applies(srv)
+    assert sent is None and r.status == "needs_you", (r.status, r.reason, r.log)
+
+
+@pytest.mark.parametrize("line, quoted", [
+    (THEIRS["arbitration"], "arbitration"),
+    (THEIRS["release"], "release the Company from all liability"),
+    (THEIRS["pay cut"], "reduce my wages"),
+])
+def test_one_such_line_in_the_terms_window_leaves_it_and_the_card_quotes_it(srv, line, quoted):
+    r, sent = applies(srv, extra=line)
+    assert sent is None and (r.status, r.need) == ("needs_you", "questions"), (r.status, r.reason, r.log)
+    assert quoted in r.questions[0]["about"] and r.agreed == [], r.questions
+    assert "yours to agree to" in r.reason and "profile" not in r.reason, r.reason
