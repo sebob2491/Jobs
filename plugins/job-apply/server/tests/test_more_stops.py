@@ -33,7 +33,7 @@ def test_a_high_schools_field_of_study_is_remembered_for_high_schools_only(srv, 
 
     (job_apply_home / "profile.yaml").write_text(
         "education_history:\n- {school: Example State University, degree: Bachelor of Science, major: Business}\n"
-        "- {school: Example High School, degree: High School Diploma}\n")
+        "- {school: Example High School, degree: High School Diploma}\n", encoding="utf-8")
     desk = Desk(srv)
     asked = [_box("Area of Study", "Education 2")]
     job = srv.add_job(url="https://example.com/h", title="Operator", company="Example Market")["job"]
@@ -116,7 +116,8 @@ def test_a_subsidiaries_question_is_asked_with_no_offered(job_apply_home):
 def test_the_card_carries_the_suggestion(srv, job_apply_home):
     from job_apply.pipeline import Run
 
-    (job_apply_home / "profile.yaml").write_text("work_history:\n- {company: Acme Widgets, title: Operator}\n")
+    (job_apply_home / "profile.yaml").write_text("work_history:\n- {company: Acme Widgets, title: Operator}\n",
+                                              encoding="utf-8")
     desk = Desk(srv)
     job = srv.add_job(url="https://example.com/w", title="Operator", company="Example Market")["job"]
     run = Run(job["id"], "Operator", "Example Market", status="running")
@@ -197,3 +198,26 @@ def test_the_page_counts_a_skills_block_as_one_too(srv, job_apply_home, monkeypa
     said, line = run(go())
     assert "1 question" in said and "with questions" not in said, said
     assert line.startswith("1 question from 1 job."), line
+
+
+def test_an_older_answer_under_a_numbered_block_may_be_a_colleges(job_apply_home):
+    kept = [{"match": "area of study", "question": "Area of Study", "answer": "Physics", "section": "Education 2"}]
+    assert autofill.resolve_field(_box("Area of Study", "Education 2"), _prof(kept), {}) is None
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_the_suggested_no_works_on_the_questions_sheet_too(srv, job_apply_home, monkeypatch):
+    r = {"job_id": 7, "company": "Example Market", "need": "questions", "status": "needs_you",
+         "questions": [{"id": "w", "kind": "select", "label": "Worked here or a subsidiary?", "required": True,
+                        "options": ["Yes", "No"], "suggest": "No"}]}
+
+    async def go():
+        async with _card(srv, monkeypatch, _stops_state(similar=False)) as (page, _):
+            return await page.evaluate("""(r) => {
+                renderSheet([r]);
+                const sheet = $("qsheet"), button = sheet.querySelector("[data-suggest-use]");
+                button.click();
+                return [...sheet.querySelectorAll("[data-q]")].map((x) => x.value);
+            }""", r)
+
+    assert run(go()) == ["No"]

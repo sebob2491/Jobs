@@ -5404,8 +5404,11 @@ def _high_schools_study(field: dict, prof: Profile, job: dict) -> Answer | None:
         if isinstance(item, dict) and item.get("study") == "high_school" and item.get("match") \
                 and (kept := _for_employer(item.get("answer"), job)) not in (None, ""):
             return Answer(kept, f"answers[{item['match']}]")
-    # (an answer given before this was kept as the high school's: under this very part of the form)
-    return _answer_bank(prof, str(field.get("label") or ""), job, field=field)
+    # (an answer given before these were kept as the high school's, under this very part of the form, where the part's
+    # name says high school: "Education 2" may have been a college's)
+    if _HIGH_SCHOOL_PART.fullmatch(norm(field.get("section"))):
+        return _answer_bank(prof, str(field.get("label") or ""), job, field=field)
+    return None
 
 
 # "Please indicate your age below", its whole name

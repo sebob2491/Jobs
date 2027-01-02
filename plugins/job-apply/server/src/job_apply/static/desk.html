@@ -3635,7 +3635,10 @@ async function similarSync() {
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.("[data-suggest-use]");
   if (!b) return;
-  const control = simControl(simForm(b), b.dataset.suggestUse);
+  // (the nearest part of the page with that question's box: a card's form, or the Questions sheet's row)
+  let part = b.parentElement;
+  while (part && !simControl(part, b.dataset.suggestUse)) part = part.parentElement;
+  const control = part && simControl(part, b.dataset.suggestUse);
   if (!control) return;
   similarPut(control, b.dataset.suggestValue);
   for (const type of ["input", "change"]) control.dispatchEvent(new Event(type, {bubbles: true}));
@@ -6292,7 +6295,7 @@ function passArrive(r) {
 // merged row as one item for each job in it, each with that job's own words
 function sheetRows(needs) {
   const rows = [], by = new Map();
-  let jobs = 0, count = 0;
+  let jobs = 0;
   for (const r of needs.filter((x) => x.need === "questions" && x.status === "needs_you")) {
     const qs = r.questions || [];
     const repeated = new Set(qs.map((q) => q.label).filter((l, i, all) => all.indexOf(l) !== i));
@@ -6308,9 +6311,8 @@ function sheetRows(needs) {
       rows.push(row);
     });
     if (any) jobs += 1;
-    count -= Math.max(0, rows.filter((x) => x.first === r && x.q.skill_row && r.skill_block).length - 1);
   }
-  return {rows, jobs, count: rows.length + count};
+  return {rows, jobs};
 }
 function askedBy(names) {
   const uniq = [...new Set(names.map((n) => n || "another employer"))];
@@ -6324,7 +6326,9 @@ function sheetId(key) {
   return `s${(h >>> 0).toString(36)}`;
 }
 function renderSheet(needs) {
-  const {rows, jobs, count} = sheetRows(needs || homeLists().needs);
+  const {rows, jobs} = sheetRows(needs || homeLists().needs);
+  const blocks = new Set();  // (a job's skills block is one question, however many rows it has)
+  const count = rows.filter((x) => !(x.q.skill_row && x.first.skill_block) || !blocks.has(x.first) && blocks.add(x.first)).length;
   $("qsheet-line").textContent = rows.length
     ? `${count} ${count === 1 ? "question" : "questions"} from ${jobs} ${jobs === 1 ? "job" : "jobs"}. One answer fills every job that asks it. Some are asked once for each employer.` : "";
   const going = goingRuns();
