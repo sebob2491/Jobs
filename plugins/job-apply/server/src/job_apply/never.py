@@ -348,6 +348,8 @@ OTHER_JOB_TERMS = re.compile("|".join((
     r"\bdeduct\w*", r"\bgarnish\w*", rf"\bwithh(?:o|e)ld\w*\b[^.;!?\n]{{0,60}}\b{_PAY}\b", r"\bforfeit\w*",
     r"\brepay\w*", r"\bpa(?:y|id|ying) back\b", r"\bclaw(?:ed|ing)?[- ]?back\b", r"\brecoup\w*",
     r"\bliquidated damages\b",
+    r"\b(?:collect|recover|offset|set off)\w*\b[^.;!?\n]{0,80}\bfrom (?:my|your|the|any|an employee's) (?:\w+ )?"
+    r"(?:pay|paychecks?|checks?|wages?|salary|earnings|compensation)\b(?! (?:history|records?|stubs?))",
     r"\breimburs\w*\b[^.;!?\n]{0,40}\b(?:company|employer|us|cost)", r"\btraining costs?\b",
     r"\bconfidential\w* (?:agreement|obligation|and proprietary|or proprietary|information|business)",
     r"\bconfidentiality\b",
@@ -393,8 +395,18 @@ _A_THING = re.compile(r"(?:program|plan|agreement|procedure|process|polic(?:y|ie
                       r"arrangement|term)s?", re.I)
 # (an agreement or a contract taken on beside it, in plain words: "I agree to the Employee Agreement"; one the sentence
 # says there is none of is _NO_CONTRACT's)
-_TAKES_ON = re.compile(r"\b(?:agree(?:s|ing)? to|accept\w*|enter\w* into|sign(?:s|ing)?)\b(?:[^\w.;!?\n]+[\w'-]+){0,5}?"
-                       r"[^\w.;!?\n]+(?:agreements?|contracts?)\b|\b(?:will|shall|must|agree) not (?:to )?sign\b", re.I)
+_TAKES_ON = re.compile(r"\b(?:agree(?:s|ing)? (?:to|with)|accept\w*|enter\w* into|sign(?:s|ing)?)\b"
+                       r"(?:[^\w.;!?\n]+[\w'-]+){0,5}?[^\w.;!?\n]+(?:agreements?|contracts?)\b|"
+                       r"\b(?:will|shall|must|agree) not (?:to )?sign\b|"
+                       r"\backnowledges? (?!that\b|and\b)(?:[\w'-]+ ){0,4}?(?:agreements?|contracts?)\b", re.I)
+# (but who may make one for the employer, "no supervisor has authority to enter into any agreement contrary to this",
+# "only the President may enter into an agreement", and what would change it, "unless I and the Company sign a written
+# agreement": nothing taken on)
+_WHO_MAY = re.compile(
+    r"\b(?:no|nobody|only)\b(?:(?!\b(?:I|me|my|you|your|we|but|agree\w*)\b)[^.;!?\n]){0,120}?"
+    r"\b(?:authority to|may|can|authori[sz]ed to) enter into (?:any|an|a) (?:\w+ )?(?:agreement|contract)\b|"
+    r"\bunless (?:(?:I|we|both|and|the|an?|of|company|employer|parties|president|officer) ){1,8}"
+    r"signs? a (?:written )?(?:agreement|contract)\b", re.I)
 _IS_THE_EMPLOYER = re.compile(r"\s+is an at[-\s\u2010-\u2015]will employer\b", re.I)
 
 
@@ -423,7 +435,7 @@ def _plain_at_will(said: str) -> bool:
             or _never_for_them(said, but={"at-will", BOX_WORDS}):  # (a right given up by a name: "Arbitration")
         return False
     if _OWN_CLAIM.search(_NOT_A_CLAIM.sub(" ", said)) or _STAYS_ON.search(said) or _SUBMITS_TO.search(said) \
-            or _TAKES_ON.search(_NO_CONTRACT.sub(" ", said)) \
+            or _TAKES_ON.search(_WHO_MAY.sub(" ", _NO_CONTRACT.sub(" ", said))) \
             or any(not _NEGATED.search(said, 0, m.start()) for m in _A_BINDING.finditer(said)):
         return False
     said = _SITE_DOCUMENT.sub("terms", _TERMINATED_TOO.sub(" ", said))

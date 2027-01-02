@@ -386,6 +386,19 @@ def test_the_window_as_it_is_holds_nothing():
     "The Company is not liable for any injury during the application process.",
     "We keep your information confidential and may reduce your pay.",
     "We collect hours worked and may change your position.",
+    "We process all disputes through final and binding arbitration.",
+    "We process every employment claim by arbitration and not by a jury.",
+    "We collect your waiver of a jury trial.", "We collect your release of all claims against the Company.",
+    "We collect your phone number to send automated calls and texts about jobs.",
+    "We collect phone numbers to send job alerts and marketing text messages.",
+    "We may process your contact details to add your name to our talent community.",
+    "We collect from every applicant a promise not to work for a competitor.",
+    "We may collect your consumer credit report.", "We may collect overpayments from your final paycheck.",
+    "We may collect the cost of uniforms from your wages.",
+    "If our arbitration program changes and needs your consent, we will ask for it before you are bound by binding "
+    "arbitration.",
+    "If you waive a jury trial, a change needs consent, we will ask for it.",
+    "If pay changes need consent, we will ask for it before reducing your pay.",
 ])
 def test_the_whole_window_of_an_at_will_line_is_read(where, line):
     assert line.rstrip(".") in window(line, where), window(line, where)
@@ -404,3 +417,28 @@ def test_a_harmless_line_of_its_privacy_notice_holds_nothing(where, line):
 def test_harmless_lines_in_the_window_still_let_the_run_go_on(srv):
     r, sent = applies(srv, extra="You may withdraw your consent to text messages at any time.")
     assert r.status == "submitted" and sent["agreed"] is True, (r.status, r.reason, r.look_at, r.questions)
+
+
+@pytest.mark.parametrize("line", ["We process all disputes through final and binding arbitration.",
+                                  "We collect your phone number to send automated calls and texts about jobs."])
+def test_what_is_collected_carries_no_agreement_past_the_window(srv, line):
+    r, sent = applies(srv, extra=line)
+    assert sent is None and (r.status, r.need) == ("needs_you", "questions"), (r.status, r.reason, r.log)
+
+
+@pytest.mark.parametrize("rest, plain", [
+    ("and that no supervisor has authority to enter into any agreement contrary to the foregoing.", True),
+    ("and that no representative of the Company has any authority to enter into any agreement for employment for any "
+     "specified period of time, or to make any agreement contrary to the foregoing.", True),
+    ("and that no supervisor other than the President has authority to enter into any agreement contrary to the "
+     "foregoing.", True),
+    ("unless I and the Company sign a written agreement.", True),
+    ("and only the President may enter into an agreement to the contrary in writing.", True),
+    ("and I agree with the Mutual Agreement.", False), ("and I acknowledge the Agreement and its terms.", False),
+    ("and I agree to enter into the Company's Mutual Agreement.", False),
+    ("and no supervisor may change this, and I enter into a contract with the Company.", False),
+    ("and that no supervisor can change this and I may enter into an agreement with the Company.", False),
+    ("and I will not sign with any other employer during my employment.", False),
+])
+def test_who_may_make_an_agreement_is_no_agreement_made(rest, plain):
+    assert never.says_at_will(f"I understand that my employment is at will {rest}") is plain

@@ -1559,22 +1559,29 @@ _REFERENCES_SAY = re.compile(
 # (nobody liable to the person, said beside it in the employer's voice)
 _NOT_LIABLE = re.compile(
     r"\b(?:not|never|no)\b[^.;!?\n]{0,30}\b(?:liable|liability)\b|\bnot (?:be )?held responsible\b", re.I)
-# Lines of a terms window's privacy notice that hold no box, each a whole sentence of its own and no more: what the
-# employer keeps confidential, how a consent is taken back, what it collects (with no verb that changes anything), that
-# it sells and shares nothing, that it will ask where a later change needs consent
+# What an employer's privacy notice says it collects, by name: nothing else may stand in such a line
+_COLLECTED = (r"(?:(?:your|the|any) )?(?:names?|contact (?:data|details|information)|"
+              r"(?:(?:postal|mailing|home|e-?mail) )?address(?:es)?|(?:tele)?phone numbers?|"
+              r"(?:personal|application|(?:job|work|employment)[- ]related) "
+              r"(?:data|information)|(?:work|employment|job|pay|salary|education) history|education|hours worked|"
+              r"licen[cs]es|(?:changes to )?your position)")
+# Lines of a terms window's privacy notice that hold no box, each a whole sentence of its own and every word of it one
+# of these: what the employer keeps confidential, how a consent is taken back, what it collects, that it sells and
+# shares nothing, that it will ask where a later change needs consent
 _HARMLESS = re.compile(
     r"(?:^|(?<=[.!?]\s)|(?<=\n))[ \t]*(?:"
     r"(?:we|the company) (?:will )?(?:keep|hold|maintain|treat)s? your (?:personal )?(?:information|data|details) "
     r"(?:strictly )?confidential|"
-    r"if (?:(?!\b(?:text|call|e-?mail|messag|market)\w*)[^.;!?\n]){0,80}?\bchang\w*\b[^.;!?\n]{0,40}?\bconsent\b, "
-    r"we (?:will|shall) (?:ask for|seek|obtain|request|get) (?:it|your consent)(?: before [^.;!?\n]{0,40})?|"
+    r"if (?:(?:a|any) (?:later |future |material )?change|(?:we (?:later )?change )?this (?:privacy )?(?:notice|policy)"
+    r"(?: changes)?)(?: to this (?:privacy )?(?:notice|policy))? (?:(?:in a way )?that |and (?:the change )?)?"
+    r"(?:calls for|needs|requires) your consent, we (?:will|shall) (?:ask for|seek|obtain|request|get) "
+    r"(?:it|your consent)(?: before (?:the|that|any) change (?:applies(?: to you)?|takes effect))?|"
     r"we do not (?:sell|share)(?: or (?:sell|share))? your personal (?:information|data)"
     r"(?:,? (?:and|or) (?:we )?(?:do not )?(?:sell|share) it)?"
     r"(?: for (?:cross[- ]context )?(?:behaviou?ral )?(?:advertising|marketing))?|"
     r"you (?:may|can) (?:withdraw|revoke) your consent to (?:receive )?(?:text messages|texts|calls|emails?)"
     r"(?: at any time)?|"
-    r"we (?:may )?(?:collect|process)(?:(?!\b(?:we|you|i|may|will|shall|can|must|agree\w*|reserve\w*|deduct\w*|"
-    r"withh\w*|reduc\w*|cut|lower\w*|forfeit\w*|repay\w*|recoup\w*|without|any time)\b)[^.;!?\n])*"
+    rf"we (?:may )?(?:collect|process) {_COLLECTED}(?:(?:, and|,| and) {_COLLECTED})*"
     r")(?=[.!?](?:\s|$)|\n|$)", re.I)
 
 
