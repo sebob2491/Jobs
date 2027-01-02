@@ -764,6 +764,8 @@ class Profile:
         history = [f.removeprefix("history.") for f, _ in PROFILE_FACTS if f.startswith("history.")]
         unsaid = [k for k in [*SERVICE_KEYS, *history] if self.get(f"history.{k}") is None]
         unsaid = list(dict.fromkeys(unsaid))  # (SERVICE_KEYS are facts too: each once)
+        if self.get("history.agency_or_contract_work") is True:
+            unsaid += [k.removeprefix("history.") for k in (PLACEMENTS, PLACEMENTS_WHOLE) if self.get(k) is None]
         if unsaid:
             gaps.append("history: " + ", ".join(unsaid))
         # (and a transcript, reference list or certificate it names that isn't there: never uploaded, so said. One it
@@ -848,6 +850,14 @@ PROFILE_FACTS: tuple[tuple[str, str], ...] = (
 # Each fact's group on the card, and the one line said above the group: what the rules do with a Yes and a No (each
 # checked against the rule that reads it: autofill's _background and _said_no for the background, _us_service for the
 # U.S. service, _no_is_unsaid for the two about employers)
+# The two more the card asks where the person has done agency, contract or temp work or an internship
+# (history.agency_or_contract_work true): the companies that work was at, and whether that list is whole
+PLACEMENTS = "history.agency_placements"
+PLACEMENTS_WHOLE = "history.all_agency_placements_listed"
+PLACEMENTS_ASK = ("List every company you worked at through a staffing agency, as a contractor or a temp, or as an "
+                  "intern: where you were placed, not the agency. One to a line.")
+NO_PLACEMENTS_YET = "List the companies you were placed at first, then answer this."
+PLACEMENTS_MAX = 60  # names, each of at most 120 characters
 FACT_GROUPS: dict[str, str] = {
     "history.us_military": "service", "history.us_government_employee": "service",
     "history.all_employers_listed": "employers", "history.agency_or_contract_work": "agency"}
@@ -856,8 +866,8 @@ FACT_NOTES: dict[str, str] = {
                   "details.",
     "service": "Your answer is given as it is.",
     "employers": 'Yes lets the desk answer "No" when an employer isn\'t on your list. No leaves each one to you.',
-    "agency": 'No lets the desk answer "No" to contract, agency, temp and intern wordings too. Yes leaves each one to '
-              "you.",
+    "agency": 'No lets the desk answer "No" to contract, agency, temp and intern wordings too. Yes asks where that work '
+              "was: with that list whole, the desk answers from it.",
 }
 # The employer-list fact's row while the profile names no employer: nothing to say Yes or No to yet
 NO_EMPLOYERS_YET = "Add your jobs to your profile first, then answer this."
@@ -883,7 +893,31 @@ def profile_facts(prof: Profile) -> list[dict[str, Any]]:
         if path == "history.all_employers_listed":
             fact.update(_employers_listed_ask(prof))
         out.append(fact)
+        if path == "history.agency_or_contract_work" and said is True:
+            out += _placement_facts(prof)
     return out
+
+
+def _placement_facts(prof: Profile) -> list[dict[str, Any]]:
+    """The two rows about the companies a placement was at: the list (kind "list": "answer" its names one to a line, ""
+    where the person says there are none beyond their employers, None where unsaid), then whether it is whole."""
+    from .autofill import _fact, _placements
+
+    names = _placements(prof)
+    listed = {"key": PLACEMENTS, "ask": PLACEMENTS_ASK, "kind": "list",
+              "answer": None if names is None else "\n".join(names), "group": "agency", "note": FACT_NOTES["agency"]}
+    said = _fact(prof, PLACEMENTS_WHOLE)
+    whole = {"key": PLACEMENTS_WHOLE, "answer": "Yes" if said is True else "No" if said is False else None,
+             "group": "agency", "note": FACT_NOTES["agency"]}
+    if names is None:
+        whole.update(ask=NO_PLACEMENTS_YET, blocked=True)
+    elif names:
+        whole["ask"] = (f"You listed: {', '.join(names)}. Is that every company you worked at through an agency, as a "
+                        "contractor or a temp, or as an intern?")
+    else:
+        whole["ask"] = ("You listed no company beyond your employers. Is that right: you never worked at any other "
+                        "company through an agency, as a contractor or a temp, or as an intern?")
+    return [listed, whole]
 
 
 def _employers_listed_ask(prof: Profile) -> dict[str, Any]:
@@ -901,15 +935,31 @@ def _employers_listed_ask(prof: Profile) -> dict[str, Any]:
                    "agencies, temp work, internships and military service?"}
 
 
-def save_profile_fact(path: str, answer: str | None) -> None:
+def _placement_names(answer: Any) -> list[str] | None:
+    """The list of placements as saved from the desk: a list of names ([] for none beyond the employers listed), each
+    once; None to take it out. A ValueError for anything else."""
+    if answer is None or answer == "":
+        return None
+    if not isinstance(answer, list) or not all(isinstance(n, str) for n in answer):
+        raise ValueError("The companies have to be a list of names.")
+    names = list(dict.fromkeys(" ".join(n.split()) for n in answer if n.strip()))
+    if len(names) > PLACEMENTS_MAX or any(len(n) > 120 for n in names):
+        raise ValueError("That list is too long: one company name to a line.")
+    return names
+
+
+def save_profile_fact(path: str, answer: str | list[str] | None) -> None:
     """One of PROFILE_FACTS answered from the desk (the Common questions card): "Yes" is true, "No" false, and ""
     or None takes the answer out (null). Written as set_setting writes, every other line and comment kept; only the
     path named, except that a U.S. military "Yes" also says military service (as setup does). A ValueError, in plain
     words, for a path that isn't a fact, an answer that isn't Yes or No, no profile, or a layout it can't change."""
-    if path not in dict(PROFILE_FACTS):
+    if path not in dict(PROFILE_FACTS) and path not in (PLACEMENTS, PLACEMENTS_WHOLE):
         raise ValueError("That question can't be answered here.")
-    if answer in (None, ""):
-        value: bool | None = None
+    value: bool | list[str] | None
+    if path == PLACEMENTS:
+        value = _placement_names(answer)
+    elif answer in (None, ""):
+        value = None
     elif answer in ("Yes", "No"):
         value = answer == "Yes"
     else:
@@ -925,8 +975,17 @@ def save_profile_fact(path: str, answer: str | None) -> None:
 
             if not _profile_employers(Profile.load()):
                 raise ValueError(NO_EMPLOYERS_YET)  # (a whole list that names nobody: a profile not filled in yet)
+        if path == PLACEMENTS_WHOLE and value is True:
+            from .autofill import _placements
+
+            if _placements(Profile.load()) is None:
+                raise ValueError(NO_PLACEMENTS_YET)
         text = file.read_text(encoding="utf-8")
         try:
+            # (a changed list is no longer the one said to be whole: asked again)
+            if path == PLACEMENTS and Profile.load().get(PLACEMENTS_WHOLE) is not None \
+                    and Profile.load().get(PLACEMENTS) != value:
+                text = set_yaml_value(text, tuple(PLACEMENTS_WHOLE.split(".")), None)
             text = set_yaml_value(text, tuple(path.split(".")), value)
             if path == "history.us_military" and value is True:
                 text = set_yaml_value(text, ("background", "military"), True)

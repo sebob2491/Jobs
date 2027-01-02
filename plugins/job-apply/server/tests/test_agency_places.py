@@ -1,10 +1,15 @@
 """The companies an agency, contract, temp job or internship placed the person at, listed once and said to be whole:
 "Have you worked here before?" is answered from that list. Made-up names only: the repo is public."""
 
+import time
+
 import pytest
+from conftest import browser_available, open_desk, person_browser, run
 
 from job_apply import autofill as a
+from job_apply import config
 from job_apply.config import Profile
+from job_apply.desk import Desk
 
 PLACED = "Example Market"
 
@@ -109,3 +114,72 @@ def test_the_not_staff_box_and_a_list_of_companies_see_the_placements():
     field = {"label": "Have you ever worked for any of the following companies?",
              "options": ["Acme Staffing", PLACED, "None of the above"]}
     assert a._worked_for_listed(field, profile(), {"company": "Sample Foods"}) == (True, None)
+
+
+def _write(home, agency="true"):
+    (home / "profile.yaml").write_text(
+        "personal:\n  first_name: Sam\n  last_name: Rivera\nwork_history:\n  - {title: Clerk, company: Acme Staffing}\n"
+        f"history:\n  all_employers_listed: true\n  agency_or_contract_work: {agency}  # temp jobs\n", encoding="utf-8")
+
+
+def _facts():
+    return {f["key"]: f for f in config.profile_facts(Profile.load())}
+
+
+def test_the_two_are_asked_only_after_agency_work_and_saved(job_apply_home):
+    _write(job_apply_home, "false")
+    assert config.PLACEMENTS not in _facts() and config.PLACEMENTS_WHOLE not in _facts()
+    assert not any("placements" in g for g in Profile.load().profile_gaps())
+    _write(job_apply_home)
+    assert _facts()[config.PLACEMENTS]["answer"] is None and _facts()[config.PLACEMENTS_WHOLE]["blocked"]
+    assert any("agency_placements, all_agency_placements_listed" in g for g in Profile.load().profile_gaps())
+    with pytest.raises(ValueError):
+        config.save_profile_fact(config.PLACEMENTS_WHOLE, "Yes")  # (no list to be whole yet)
+    config.save_profile_fact(config.PLACEMENTS, [" Example  Market ", "", "Example Market"])
+    assert Profile.load().get(config.PLACEMENTS) == [PLACED]
+    assert PLACED in _facts()[config.PLACEMENTS_WHOLE]["ask"]
+    config.save_profile_fact(config.PLACEMENTS_WHOLE, "Yes")
+    assert answer("Have you ever worked at Example Market?", Profile.load()) == "Yes"
+    config.save_profile_fact(config.PLACEMENTS, [PLACED])  # (the same list saved again: still whole)
+    assert Profile.load().get(config.PLACEMENTS_WHOLE) is True
+    config.save_profile_fact(config.PLACEMENTS, [])  # (none beyond the employers: a changed list, asked again)
+    assert Profile.load().get(config.PLACEMENTS) == [] and Profile.load().get(config.PLACEMENTS_WHOLE) is None
+    assert _facts()[config.PLACEMENTS]["answer"] == ""
+    assert "# temp jobs" in (job_apply_home / "profile.yaml").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_the_page_saves_and_shows_the_list(srv, job_apply_home):
+    _write(job_apply_home)
+    desk = Desk(srv)
+    desk.applier.start = lambda: None
+    desk.search.update(status="done", at=time.time())
+    box, whole = f"[data-factlist='{config.PLACEMENTS}']", f"[data-fact='{config.PLACEMENTS_WHOLE}']"
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page(viewport={"width": 1200, "height": 900})
+                await open_desk(page, desk, "answers")
+                await page.wait_for_selector(box, state="attached")
+                await page.evaluate("document.getElementById('bank-more').open = true")
+                await page.fill(f"{box} textarea", "Example Market\nSample Foods")
+                await page.click(f"{box} [data-factsave]")
+                await page.wait_for_selector(whole, state="attached")
+                await page.select_option(whole, "Yes")
+                await page.wait_for_selector(f"#bank-given {whole}", state="attached")
+                await page.click("#bank-done > summary")
+                shown = await page.input_value(f"#bank-given {box} textarea")
+                await page.fill(f"#bank-given {box} textarea", "")
+                await page.check(f"#bank-given {box} [data-none]")
+                await page.click(f"#bank-given {box} [data-factsave]")
+                await page.wait_for_selector(f"#bank-rest {whole}", state="attached")  # (asked again)
+                none = await page.is_checked(f"{box} [data-none]")
+                await browser.close()
+                return shown, none
+        finally:
+            await desk.stop()
+
+    assert run(go()) == ("Example Market\nSample Foods", True)
+    assert Profile.load().get(config.PLACEMENTS) == []
