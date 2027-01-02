@@ -222,10 +222,10 @@ def test_a_file_that_cannot_be_written_is_said_not_raised(job_apply_home, monkey
 
 @pytest.mark.usefixtures("quick")
 def test_a_press_on_a_stale_card_keeps_nothing(srv, job_apply_home, listed):  # noqa: F811
-    listed()
+    listed(extra=LINE)
     desk = Desk(srv)
     desk.search.update(status="done", at=10**10)
-    job = srv.add_job(url=address(), title="Technician", company="Example Market")["job"]
+    job = srv.add_job(url=address(extra=LINE), title="Technician", company="Example Market")["job"]
 
     async def go():
         await desk.start(port=0, open_browser=False)
