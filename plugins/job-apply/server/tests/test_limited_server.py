@@ -345,7 +345,13 @@ class _Switched(BaseHTTPRequestHandler):
                 b"<button type=submit>Submit application</button></form></body></html>")
         if status == "api":  # (the page loads, and its own calls are still refused)
             status = 429 if self.path == "/api" else 200
-            body = b"<html><body><h1>Technician</h1><script>fetch('/api')</script></body></html>"
+            body = (b"<html><body><h1>Technician</h1>" + getattr(self.server, "more", b"")
+                    + b"<script>fetch('/api')</script></body></html>")
+        elif status == "search":
+            status, body = 429, b"<h1>429 Too Many Requests</h1><input type=search aria-label='Search jobs'>"
+        elif status == "home":
+            status, body = 200, (b"<h1>Careers</h1><h2>Welder</h2><p>Build things</p>"
+                                 b"<a href='/job/2/apply'>Apply now</a>")
         self.send_response(status)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
@@ -591,3 +597,115 @@ def test_what_may_have_gone_is_kept_as_the_limit_is_met(srv):
     applier.runs[first].email_step = True
     r = _pass_ends(applier, first, FAB, 429)
     assert r.limited and r.limit_sent
+
+
+def _limited_job(srv, monkeypatch, play, first=429, path="/careers/job/1", more=b""):
+    """A job met by a limit in a real browser, then `play(one, site, at, carry_on)`."""
+    monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    site = ThreadingHTTPServer(("127.0.0.1", 0), _Switched)
+    site.status, site.hits, site.more = first, [], more
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    at = f"http://127.0.0.1:{site.server_address[1]}"
+    job = _job(srv, at + path)
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+
+        async def rests(passes):
+            await until(lambda: applier._began > passes and one.status not in ("queued", "running")
+                        and not applier._slots, about=lambda: (one.status, one.reason))
+
+        async def carry_on():
+            passes = applier._began
+            site.hits.clear()
+            applier.resume(job)
+            await rests(passes)
+        try:
+            one = applier.enqueue(job)
+            await rests(0)
+            await play(one, site, at, carry_on)
+        finally:
+            await applier.stop()
+
+    try:
+        run(go())
+    finally:
+        site.shutdown()
+        site.server_close()
+
+
+browser = pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+
+
+@browser
+def test_an_email_that_may_have_gone_is_remembered_as_the_limit_is_met_again(srv, monkeypatch):
+    async def play(one, site, at, carry_on):
+        one.email_step, one.limit_sent, site.status = True, "sent", "api"
+        await one.page.reload()
+        for _ in range(3):
+            await carry_on()
+            assert "/careers/job/1" not in site.hits, (site.hits, one.reason)
+            assert one.status == "needs_you", (one.status, one.reason)
+    _limited_job(srv, monkeypatch, play, more=b"<script>setInterval(() => fetch('/api'), 400)</script>")
+
+
+@browser
+def test_on_the_sites_home_after_an_email_no_other_jobs_apply_is_pressed(srv, monkeypatch):
+    async def play(one, site, at, carry_on):
+        one.email_step, one.limit_sent, site.status = True, "sent", "home"
+        await one.page.goto(at + "/careers")
+        for _ in range(2):
+            await carry_on()
+            assert not any("job" in h for h in site.hits) and one.code == "server_limit", (site.hits, one.reason)
+    _limited_job(srv, monkeypatch, play)
+
+
+@browser
+@pytest.mark.parametrize("box", [
+    "<iframe id=e></iframe>"
+    "<script>document.getElementById('e').contentDocument.body.contentEditable = true</script>",
+    "<div id=e></div><script>{const r = document.getElementById('e').attachShadow({mode: 'closed'}); "
+    "r.innerHTML = '<input>'; window.typedIn = r.firstChild}</script>",
+    "<div id=e role=slider aria-valuenow=0 onclick='this.setAttribute(\"aria-valuenow\", 4)'>*****</div>",
+], ids=["frame", "shadow", "slider"])
+def test_words_typed_where_the_desk_cant_read_are_never_loaded_over(srv, monkeypatch, box):
+    async def play(one, site, at, carry_on):
+        site.status = "api"
+        await carry_on()
+        assert one.code == "server_limit", (one.code, one.reason)
+        await one.page.evaluate("window.here = 1; (window.typedIn || document.getElementById('e')).focus()")
+        await one.page.click("#e")
+        await one.page.keyboard.type("typed by me")
+        for _ in range(2):
+            await carry_on()
+            assert await one.page.evaluate("window.here") == 1 and "/careers/job/1" not in site.hits, site.hits
+            assert "Reload the page" in one.reason, one.reason
+        site.status = 200  # (and a reload of theirs is the way on)
+        await one.page.reload()
+        await carry_on()
+        assert one.need == "questions", (one.need, one.reason)
+    _limited_job(srv, monkeypatch, play, more=box.encode())
+
+
+@browser
+@pytest.mark.parametrize("gone", ["account", "sent"])
+def test_with_its_tab_closed_an_account_alone_doesnt_end_the_job(srv, monkeypatch, gone):
+    async def play(one, site, at, carry_on):
+        one.accounts_tried, one.limit_sent, site.status = 1, gone, 200
+        await one.page.close()
+        await carry_on()
+        assert ("/careers/job/1" in site.hits) == (gone == "account"), (site.hits, one.reason)
+    _limited_job(srv, monkeypatch, play)
+
+
+@browser
+def test_a_refusal_with_a_search_box_says_the_limit_each_time(srv, monkeypatch):
+    async def play(one, site, at, carry_on):
+        for _ in range(3):
+            assert "too many requests" in one.reason.lower(), one.reason
+            await carry_on()
+        site.status = 200
+        await carry_on()
+        assert one.need == "questions", (one.need, one.reason)
+    _limited_job(srv, monkeypatch, play, first="search")

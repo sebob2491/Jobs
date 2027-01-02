@@ -181,9 +181,11 @@ a shorter line elsewhere, or not having been read.
   restart, and no job already begun is carried on by itself into it, with one exception: one the person got past its
   sign-in, code, check or watched stop in its tab counts as theirs to carry on, and goes there. The person's own Apply,
   Carry on or Try now still goes at once, and the limited job itself is never tried again by itself. Their Carry on for
-  it opens its page afresh only where the tab is for certain as the stop left it (no page loaded there since, no box on
-  it, nothing typed, changed, sent or opened from it) and nothing may have gone by the time the limit was met (an
-  email, an account, a press that may have sent the application; kept while that stop stands). Otherwise it loads
+  it opens its page afresh only over the site's own refusal (HTTP 429), where the tab is for certain as the stop left
+  it (no page loaded there since, no form's box on it, nothing typed, changed, sent or opened from it) and nothing may have gone by the time the limit was met (an
+  email, an account, a press that may have sent the application; kept while that stop stands, but not over a restart
+  of the desk, which keeps only a send that may have gone). Where its tab is gone, an account alone doesn't stop the
+  job being opened again: none is made twice. Otherwise it loads
   nothing over the tab: it goes on in it as it is, or a card says what to do. A page that loads after it while its own
   calls are still refused counts as the limit met again. The checks'
   desktop and phone notices are gathered into one ("N checks are waiting for you") once nothing else is being filled
