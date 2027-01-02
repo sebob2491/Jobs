@@ -1,17 +1,23 @@
 """The choice to agree to the same terms next time fails closed (the review of Jan 2 2027): it's offered only where
-every word that could be agreed to was read. Made-up pages: each has one thing the desk can't read, or words it once
-left out."""
+the terms are on the shipped list of texts that were read, by the sums of their label, words and links, and every part
+of them was read. Made-up pages."""
 
+import asyncio
+import hashlib
 import json
+import subprocess
+import sys
 import types
+from pathlib import Path
 
 import pytest
+import yaml
 
 from job_apply import agreements, config
 from job_apply.desk import Desk
-from job_apply.formjs import BOX_TERMS_JS
 
 from conftest import fixture_url, person_browser
+from test_same_terms import COVERS, LINE, address, drive, kept, listed, read_box  # noqa: F401 (listed: a fixture)
 from test_pages_looked_over import quick, state, until  # noqa: F401 (quick: a fixture)
 from test_pipeline import run as run_loop
 
@@ -34,27 +40,44 @@ def page(mid="", label=WHOLE, tail="", top="", after=""):
 
 
 def read(srv, html):
-    async def go():
-        tab = await srv.browser.page()
-        await tab.goto(fixture_url("site/steps.html") + "?plan=words")
-        await tab.set_content(html)
-        return await tab.locator("#agree").evaluate(BOX_TERMS_JS)
-    return run_loop(go())
+    return read_box(srv, fixture_url("site/steps.html") + "?plan=words", "#agree", html)
+
+
+def sums(got):
+    return agreements.digests(got["label"], got["html"], got["links"])
+
+
+def win(body=TERMS):
+    return page("", LINK.format("#"), window(body))
 
 
 SHADOW = ("<x-t></x-t><script>document.querySelector('x-t').attachShadow({mode: 'open'}).innerHTML = "
           "'<p>See the <a href=v1.pdf>Conditions</a></p>'</script>")
+CLOSED = ("<x-c></x-c><script>customElements.define('x-c', class extends HTMLElement { constructor() { super(); "
+          "this.attachShadow({mode: 'closed'}).innerHTML = '<p>You give up every claim</p>'; } })</script>")
+CSS = "<style>.x::after{content:'you give up every claim'}</style><p class=x></p>"
 UNREAD = {
-    "embed": page("<embed src='t.pdf' type='application/pdf'>"),
-    "frame": page("<iframe srcdoc='<p>Words.</p>'></iframe>"),
-    "picture": page("<img src=t.png width=300 height=200>"),
-    "picture in a window": page("", LINK.format("#"), window(TERMS + "<img src=t.png alt=''>")),
-    "shadow root": page(SHADOW),
-    "words drawn by css": "<style>.x::after{content:'you give up every claim'}</style>" + page("<p class=x></p>"),
-    "words css takes from an attribute": ("<style>.x::after{content:attr(data-w)}</style>"
-                                          + page("<p class=x data-w='You give up every claim'></p>")),
+    "embed": win(TERMS + "<embed src='t.pdf' type='application/pdf'>"),
+    "frame": win(TERMS + "<iframe srcdoc='<p>Words.</p>'></iframe>"),
+    "picture": win(TERMS + "<img src=t.png width=300 height=200>"),
+    "a picture with words for it, larger than a logo": win(TERMS + "<img src=t.png alt='Page 2' width=700 height=900>"),
+    "a picture of no known size": win(TERMS + "<img src=t.png alt=''>"),
+    "a background picture": win(TERMS + "<div style='background-image:url(t.png);height:90px'></div>"),
+    "a canvas": win(TERMS + "<canvas></canvas>"),
+    "a video": win(TERMS + "<video></video>"),
+    "shadow root": win(TERMS + SHADOW),
+    "a closed shadow root": win(TERMS + CLOSED),
+    "words drawn by css": win(TERMS + CSS),
+    "words css takes from an attribute": win(TERMS + "<style>.y::after{content:attr(data-w)}</style>"
+                                             "<p class=y data-w='You give up every claim'></p>"),
+    "a comment among the terms": win(TERMS + "<!-- more -->"),
+    "a script among the terms": win(TERMS + "<script>1</script>"),
+    "a style among the terms": win(TERMS + "<style>p{display:none}</style>"),
+    "a picture in the label": page("", WHOLE + " <img src=t.png width=300 height=200>"),
     "words in a tooltip": page("", WHOLE + " <span title='The rest is that you give up every claim'>(i)</span>"),
     "href beside a window of that title": page("", LINK.format("full.pdf"), window()),
+    "a title that only holds the link's words": page(
+        "", "I agree with the <a href='#'>Terms</a>", window(title="Terms of the Program")),
     "a span that opens": page("", "I agree to the <span onclick=\"window.open('t.html')\">Terms</span>"),
     "a second document unlinked": page("", LINK.format("#") + " and the Privacy Policy", window()),
     "filled when opened": page("", LINK.format("#w1"), window(TERMS + "<div id=w1></div>")),
@@ -63,11 +86,8 @@ UNREAD = {
     "words above": page(TERMS, ABOVE),
     "words elsewhere on this page": page(TERMS, "I agree to everything on this page"),
     "two links in the label": page("", LINK.format("#") + " and <a href=#>more</a>", window()),
-    "a link elsewhere in the form": page("<p>The <a href='program.pdf'>Solutions Program</a>.</p>"),
-    "a named page linked in the window": page("", LINK.format("#"), window(
-        TERMS + "<a href='https://x.example/d'>Dispute Agreement</a>")),
-    "a named address linked in the window": page("", LINK.format("#"), window(
-        TERMS + "<a href='https://x.example/arbitration.pdf'>here</a>")),
+    "a link that runs a script": win(TERMS + "<a href='javascript:more()'>more</a>"),
+    "a box to type in": win(TERMS + "<label>Full name <input></label>"),
 }
 
 
@@ -76,171 +96,101 @@ def test_what_cannot_be_read_leaves_the_box_to_the_person(srv, what):
     assert read(srv, UNREAD[what])["missing"], what
 
 
-def offered(got):
-    return not got["missing"] and not agreements.speaks(got["rest"])
-
-
-JURY = "I waive my right to a jury trial."
-OTHER = "<label><input type=checkbox id=adult> I am at least 18 years old</label>"
-PHONE_LESS = "The Company may text my mobile phone with job offers."
-NOT_OFFERED = {
-    "a waiver elsewhere": page(f"<p>{JURY}</p>{OTHER}"),
-    "folded away": page(f"<div style='display:none'><p>{JURY}</p></div><button type=button>More</button>"),
-    "below the buttons": page(after=f"<p>{JURY}</p>"),
-    "in a button": page("<h3><button type=button>By agreeing I give up my right to a jury trial</button></h3>"),
-    "in a read-only box": page("<textarea readonly>Any dispute is decided by binding arbitration.</textarea>"),
-    "in a filled box": page("<input readonly value='I give up every claim against the Company.'>"),
-    "a document clickable": page("<div onclick='more()'>Applicant Privacy Policy</div>"),
-    "a text line by no phone box": page(f"<p>{PHONE_LESS}</p><p>One.</p><p>Two.</p>", top="<p>Three.</p>"),
-    "a question about texts": page("<fieldset><legend>May we text you about jobs?</legend></fieldset>"),
-    "a footer that says what applying agrees to": page(after="<footer>By applying you agree to our rules.</footer>"),
-}
-
-
-@pytest.mark.parametrize("what", sorted(NOT_OFFERED))
-def test_words_elsewhere_that_speak_of_agreeing_leave_it_to_the_person(srv, what):
-    assert not offered(read(srv, NOT_OFFERED[what])), what
-
-
-def win(body=TERMS):
-    return page("", LINK.format("#"), window(body))
-
-
-OFFERED = {
+READ = {
     "the label is the whole of it": page(),
     "a window": win(),
-    "a logo that says what it is": win("<img src=l.png alt='Example Fab' width=80 height=40>" + TERMS),
+    "a logo that says what it is": win("<img src=l.png alt='Example Market' width=80 height=40>" + TERMS),
     "a small drawing": win("<svg width=16 height=16><path d='M0 0'/></svg>" + TERMS),
     "an anchor and a mail address": win(TERMS + "<a href='#s2'>Section 2</a> <a href='mailto:p@example.com'>write</a>"),
-    "another box and a counter": page(OTHER + "<span>3 of 40 characters</span><p>Night Clerk, Store 12</p>"),
-    "a footer": page(after="<footer><a href='/privacy'>Privacy Policy</a> <a href='https://x.example/'>Home</a></footer>"),
-    "a line about texts beside a phone box": page(
-        f"<label for=ph>Mobile Phone</label><input id=ph><p>{PHONE_LESS}</p>"),
+    "frames, pictures and links outside it": page(
+        "<iframe srcdoc='<p>w</p>'></iframe><img src=t.png width=300 height=200><a href='d.pdf'>Supporting Documents</a>",
+        LINK.format("#"), window()),
+    "a window linking an agreement by name": win(TERMS + "<a href='https://x.example/arbitration.pdf'>here</a>"),
 }
 
 
-@pytest.mark.parametrize("what", sorted(OFFERED))
-def test_the_two_shapes_are_offered(srv, what):
-    got = read(srv, OFFERED[what])
-    assert offered(got), got
+@pytest.mark.parametrize("what", sorted(READ))
+def test_what_can_be_read_whole(srv, what):
+    assert not read(srv, READ[what])["missing"], what
 
 
-def test_a_title_or_a_counter_does_not_change_what_is_agreed_to(srv):
-    one, two = (read(srv, page(f"<p>{x}</p>", LINK.format("#"), window())) for x in ("Night Clerk", "Day Baker"))
-    assert (one["windows"], one["links"]) == (two["windows"], two["links"])
+def oracle(outside="", inside="", title="Terms and Conditions", buttons="<button>Agree</button> <button>×</button>"):
+    return page("", LINK.format("#"), (
+        f"<div role=dialog style='display:none'><h2>{title}</h2>{outside}"
+        f"<div class='app-dialog__content basic-formatter'>{TERMS}{inside}</div>{buttons}</div>"))
 
 
-def test_the_pages_a_window_links_to_are_listed(srv):
-    got = read(srv, win(TERMS + "<a href='https://x.example/privacy'>our privacy page</a>"))
-    assert offered(got) and got["links"] == ["our privacy page (https://x.example/privacy)"], got
+def test_oracles_content_element_is_the_text_and_only_its_title_and_buttons_stand_outside(srv):
+    got = read(srv, oracle())
+    assert not got["missing"] and got["html"].startswith('<div class="app-dialog__content'), got
+    assert agreements.text_of(got["html"]) == agreements.text_of(TERMS)
+    for bad in ({"outside": "<p>You also waive a jury.</p>"}, {"title": "You waive a jury"},
+                {"buttons": "<button>I give up my claims</button>"}, {"outside": "<a href='https://x.example/'></a>"},
+                {"buttons": "<input type=button value='I give up my claims'>"}):
+        assert read(srv, oracle(**bad))["missing"], bad
 
 
-HELD = [
-
-    "Any dispute is resolved only by a neutral arbitrator.",
-    "Every claim goes to a neutral decision maker whose ruling is final and binding.",
-    "Disputes are settled by a private judge and not in a court.",
-    "I will hold the Company and its agents harmless.",
-    "I discharge all former employers from any liability.",
-    "I give up all claims against the Company.",
-    "I covenant not to sue the Company.",
-    "My typed name is my signature.",
-    "The cost of uniforms will be taken out of my paycheck.",
-    "The Company may text my mobile phone with job offers.",
-    "Message and data rates may apply.",
-    "We may use your information for marketing purposes.",
-    "You will hear of offers from our partners.",
-    "We may sell your personal information to third parties.",
-    "We share applicant details with our affiliates.",
-    "Any invention I make belongs to the Company.",
-    "May we send you text messages?",
-    "Will you waive your right to a jury trial?",
-    "I agree to have any dispute decided by an impartial third party rather than in a courtroom.",
-    "I agree to settle any dispute by alternative dispute resolution.",
-    "All employment claims must be submitted to JAMS for a decision both sides must accept.",
-    "The rules of the AAA apply.",
-    "Disputes are resolved through the Dispute Resolution Program.",
-    "I will bring claims only in my individual capacity.",
-    "Claims may not be joined or combined with those of other applicants.",
-    "I release any person or organization from any and all liability.",
-    "I absolve the Company of all responsibility.",
-    "I hereby release and forever discharge the Company.",
-    "I hereby hold the Company free from any liability.",
-    "No person giving information shall have any liability to me.",
-    "I agree that no former employer shall be liable for anything it says about me.",
-    "By entering my name I am signing this agreement.",
-    "Sign and date this form.",
-    "Applicant Signature",
-    "I authorize the Company to share my application with other employers.",
-    "Your details may be passed to other companies that are hiring.",
-    "I agree that the Company may contact me about future openings.",
-    "I agree to be called about other jobs.",
-]
+def test_the_sums_count_every_character_and_link(srv):
+    one = sums(read(srv, oracle()))
+    for inside in ("<p style='display:none'>Hidden.</p>", "\u00ad", "\u200b", "\u2060", "\ufeff"):
+        assert sums(read(srv, oracle(inside=inside)))["text"] != one["text"], repr(inside)
+    assert sums(read(srv, oracle(inside="\n\t<br>&nbsp;")))["text"] == one["text"]
+    assert sums(read(srv, oracle(inside="<a href='https://x.example/'></a>")))["links"] != one["links"]
 
 
-@pytest.mark.parametrize("line", HELD)
-def test_these_are_never_agreed_to_ahead(line):
-    assert agreements.held_by("I agree to the terms above", line)
+def test_the_words_shown_have_a_line_at_each_break_and_the_pictures_words(srv):
+    got = read(srv, win(TERMS + "<div>no<br>jury</div><table><tr><th>A1</th><td>B2</td></tr></table>"
+                        "<dl><dt>C3</dt><dd>D4</dd></dl><pre>E5</pre><blockquote>F6</blockquote>"
+                        "<img src=l.png alt='Example Market' width=80 height=40>"))
+    (said,) = got["windows"]
+    assert "no\njury\nA1\nB2\nC3\nD4\nE5\nF6" in said and "Example Market" in said, said
 
 
-LET_THROUGH = [
-    "My electronic signature will have the same authority and legal effect as my original signature.",
-    "Employment depends on my passing a drug screen and a background check after an offer is made.",
-    "Some positions need a medical examination, and I must show documents that prove my identity.",
-    "I authorize my past employers and the references I name to give the Company information about me.",
-]
-STILL_THEIRS = [
-    "I authorize my references to give information and I release them from any liability.",
-    "Type your full name below as your electronic signature.",
-    "Any dispute is decided by binding arbitration.",
-    "I waive my right to a jury trial.",
-    "I authorize the Company to conduct a background check on me.",
-    "I have read the Background Check Disclosure under the Fair Credit Reporting Act.",
-    "I consent to the Company obtaining a consumer report about me.",
-    "You agree to receive text messages from the Company.",
-    "We may share your application with other employers.",
-]
+def test_the_text_is_the_elements_tags_as_spaces_and_entities_decoded():
+    markup = "<div a='1>0'>A&amp;B<br>C&nbsp;&nbsp;\n D<p title=\"x\">E</p></div>"
+    assert agreements.text_of(markup) == "A&B C D E"
+    got = agreements.digests(" I  agree\n", markup, ["b:2", "a:1", "b:2"])
+    sha = lambda x: hashlib.sha256(x.encode()).hexdigest()  # noqa: E731
+    assert got == {"label": sha("I agree"), "text": sha("A&B C D E"), "links": sha("a:1\nb:2")}
 
 
-@pytest.mark.parametrize("line", LET_THROUGH)
-def test_what_the_owner_let_through_is_offered(line):
-    assert agreements.held_by("I agree to the terms", line) == ""
+def test_a_mail_link_written_with_percent_and_a_colon_is_hashed_as_the_browser_gives_it(srv):
+    written = "mailto:Email%20Address:%20privacy@example.com"
+    got = read(srv, win(TERMS + f"<a href='{written}'>write</a>"))
+    assert got["links"] == [written], got["links"]
+    assert sums(got)["links"] == hashlib.sha256(written.encode()).hexdigest()
 
 
-@pytest.mark.parametrize("line", STILL_THEIRS)
-def test_what_stays_the_persons(line):
-    assert agreements.held_by("I agree to the terms", line)
+def test_the_shipped_list_reads_and_holds_the_first_entry():
+    entries = yaml.safe_load(agreements.KNOWN.read_text(encoding="utf-8"))
+    for e in entries:
+        assert set(e) == {"label", "text", "links", "covers", "read"} and e["covers"], e
+        assert all(len(e[k]) == 64 for k in ("label", "text", "links"))
+    label = "I agree with the Terms and Conditions and Applicant Privacy Notice"
+    assert entries[0]["label"] == agreements.digests(label, "", [])["label"]
+    assert agreements.known(entries[0]) == entries[0]["covers"]
+    assert agreements.known({**entries[0], "links": "0" * 64}) is None
 
 
-def test_a_box_to_type_in_inside_the_window_keeps_it_theirs(srv):
-    assert read(srv, win(TERMS + "<label>Full name <input></label>"))["missing"]
+def test_the_script_prints_the_sums_the_desk_compares(srv):
+    got = sums(read_box(srv, address(extra=LINE)))
+    server = Path(__file__).resolve().parents[1]
+    saved = server / "tests/fixtures/site/oracle-terms-box.html"
+    out = subprocess.run([sys.executable, str(server / "scripts/terms_digest.py"), str(saved), "Terms and Conditions"],
+                         capture_output=True, text=True, check=True, timeout=120).stdout
+    plain = sums(read_box(srv, address()))
+    assert f"label sha256: {got['label']}" in out and f"text sha256: {plain['text']}" in out, out
+    assert f"links sha256: {plain['links']}" in out and "missing: False" in out and "mailto:" in out
 
 
-DENIALS = ["We do not sell your personal information.",
-           "We do not sell your personal data, and we do not share it for marketing.",
-           "We will never use your information for marketing purposes."]
-
-
-@pytest.mark.parametrize("line", DENIALS)
-def test_a_sentence_that_only_denies_is_passed_over(line):
-    assert agreements.held_by("I agree", line) == ""
-
-
-@pytest.mark.parametrize("line", [
-    "We do not sell your personal information except to our partners.",
-    "We do not sell your information, but we may share it with advertisers for marketing.",
-    "We never sell your data without telling you, and you agree to receive marketing emails.",
-    "We will not sell your data and will send you promotional messages."])
-def test_a_denial_with_more_to_it_is_not(line):
-    assert agreements.held_by("I agree", line)
-
-
-def test_a_bare_name_and_date_after_the_box_sign_it():
-    box = {"id": "b", "kind": "checkbox", "label": "I agree"}
-    name, date = ({"id": i, "kind": "text", "label": x} for i, x in (("n", "Full name"), ("d", "Date")))
-    assert agreements.held_by("I agree", "", [box, name, date], "b") == "Full name"
-    assert agreements.held_by("I agree", "", [box, date], "b") == "Date"
-    assert agreements.held_by("I agree", "", [name, box], "b") == ""
+@pytest.mark.parametrize("where", ["beside", "top"])
+@pytest.mark.parametrize("words", ["By clicking Submit you waive your right to a jury trial.",
+                                   "By applying you agree that any dispute is decided by binding arbitration."])
+def test_words_outside_the_window_that_say_more_is_agreed_to_leave_the_send_to_the_person(srv, listed, where, words):
+    listed(extra=LINE)
+    drive(srv, agree=True, extra=LINE)
+    r, sent, _, _ = drive(srv, extra=LINE, n="2", **{where: f"<p>{words}</p>"})
+    assert sent is None and r.status in ("needs_you", "ready"), (r.status, r.look_at, r.log)
 
 
 def test_a_day_that_is_no_day_is_not_kept(job_apply_home):
@@ -271,10 +221,11 @@ def test_a_file_that_cannot_be_written_is_said_not_raised(job_apply_home, monkey
 
 
 @pytest.mark.usefixtures("quick")
-def test_a_press_on_a_stale_card_keeps_nothing(srv, job_apply_home):
+def test_a_press_on_a_stale_card_keeps_nothing(srv, job_apply_home, listed):
+    listed()
     desk = Desk(srv)
     desk.search.update(status="done", at=10**10)
-    job = srv.add_job(url=fixture_url("site/oracle-terms-box.html"), title="Technician", company="Example Fab")["job"]
+    job = srv.add_job(url=fixture_url("site/oracle-terms-box.html"), title="Technician", company="Example Market")["job"]
 
     async def go():
         await desk.start(port=0, open_browser=False)
@@ -301,7 +252,3 @@ def test_a_press_on_a_stale_card_keeps_nothing(srv, job_apply_home):
     run_loop(go())
 
 
-def test_the_sentence_by_the_phone_option_is_that_options():
-    said = "By giving a mobile number you agree to get updates about your application by SMS."
-    assert not agreements.speaks(f"Communicate by phone instead\n{said}\nNEXT")
-    assert agreements.speaks(f"Email Address\n{said}\nNEXT")

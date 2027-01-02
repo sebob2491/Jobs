@@ -132,6 +132,9 @@ const asked = new URLSearchParams(location.search);
 // (?html= adds markup to the terms; ?long=1 makes them 14,000 characters with a fifth web link; ?busy=1 puts on the
 // page, outside the window, a cookie banner, a network's button in a frame, a logo without words for it and a link)
 const more = document.getElementById('more');
+// (?beside= adds markup to the page beside the form's button, outside the window)
+if (asked.get('beside')) document.getElementById('f').insertAdjacentHTML('beforeend', asked.get('beside'));
+if (asked.get('top')) document.body.insertAdjacentHTML('afterbegin', asked.get('top'));
 if (asked.get('html')) more.insertAdjacentHTML('beforeend', asked.get('html'));
 if (asked.get('long')) more.insertAdjacentHTML('beforeend', '<p><a href="https://example.net/notice">notice</a></p>'
   + '<p>We keep what you tell us about a job only as long as the law asks us to.</p>'.repeat(120));
