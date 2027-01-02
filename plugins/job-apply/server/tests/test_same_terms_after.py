@@ -229,7 +229,8 @@ def test_a_file_that_cannot_be_opened_loses_nothing(job_apply_home, monkeypatch)
 
 
 @pytest.mark.parametrize("raw", ["[" * 200000,
-                                 '[{"place":"p","sha":"\\ud800","employer":"e","on":"2027-01-01","about":"a"}]'])
+                                 '[{"place":"p","sha":"\\ud800","employer":"e","on":"2027-01-01","about":"a"}]'],
+                         ids=["deep", "surrogate"])
 def test_a_broken_file_is_none(job_apply_home, raw):
     path = config.home() / agreements.FILE
     path.parent.mkdir(parents=True, exist_ok=True)
