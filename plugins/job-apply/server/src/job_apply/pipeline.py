@@ -10921,6 +10921,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self.srv.browser.stay_in(run.page)
         press.held = ""
         data = _rowed(await self.srv.inspect_form(include_dropdown_options=False))
+        if data.get("veiled"):  # (a loading layer came up since the first look: nothing is pressed through it)
+            if await self._veiled(run, data) is _Then.STOP:
+                return False
+            data = _rowed(await self.srv.inspect_form(include_dropdown_options=False))
         if press.in_their_hands() == "theirs":  # (pressed meanwhile: the page is what that led to)
             await self._hands_off(run, press, time.monotonic())
             return False

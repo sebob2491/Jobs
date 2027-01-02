@@ -4,7 +4,7 @@ still wants something". A loading layer is waited for, and one that stays is sai
 import pytest
 
 from conftest import fixture_url, run
-from test_look_over import quick, state, until  # noqa: F401 (a fixture)
+from test_look_over import look_over_run, quick, state, until  # noqa: F401 (a fixture)
 
 from job_apply import pipeline
 from job_apply.pipeline import Applier
@@ -48,3 +48,21 @@ def test_a_loading_layer_that_stays_is_said_as_a_page_still_loading(srv, monkeyp
 def test_a_spinner_in_a_corner_is_no_loading_layer(srv, monkeypatch):
     r, _ = stopped(srv, "side", monkeypatch, 3)
     assert r.code == "button_greyed", (r.reason, r.log)
+
+
+def test_a_layer_come_up_before_the_send_is_waited_for_and_nothing_is_pressed_through_it(srv, monkeypatch):
+    monkeypatch.setattr(pipeline, "LOADING_LAYER_WAIT", 3)
+    looks = Applier._to_look_at
+
+    async def veiled_after(self, run_, data):
+        found = await looks(self, run_, data)
+        if not getattr(run_, "_veiled_once", False):
+            run_._veiled_once = True
+            await run_.page.evaluate("document.body.insertAdjacentHTML('beforeend', '<div style=\"position:fixed;"
+                                     "inset:0\"><div class=\"spinner\" style=\"position:absolute;top:45%;left:45%;"
+                                     "width:40px;height:40px;border:4px solid\"></div></div>')")
+        return found
+
+    monkeypatch.setattr(Applier, "_to_look_at", veiled_after)
+    first, r, sent = look_over_run(srv, "")
+    assert (r.status, r.code, sent) == ("needs_you", "page_not_loaded", 0), (r.reason, r.log)
