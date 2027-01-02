@@ -230,11 +230,14 @@ a shorter line elsewhere, or not having been read.
   the desk creates an account with that system's saved password, ticking only the site's terms
   (never a newsletter). It also ticks a box that consents only to making the account itself with
   the person's email and password, and to nothing else, in its own words or the page's (the owner's yes, Jan 1 2027).
-  Only with `accept_notices` too. A box whose words say it ("I agree to creating a candidate home account") is read with
-  all the page's words that answer to it (above, below, folded, framed, in unopened windows), and is the person's where
-  any sentence there asks agreement to, or says the sharing of, anything but making the account; a bare "I consent"
-  only where every line of the page (its foot and menus aside) is about making the account. Terms only linked, and
-  words the desk can't read, leave it to the person. And it resets a saved password the site refuses, through the site's own
+  That is a bare "I consent" whose words above don't name the site's terms, or "I consent to give information and
+  creation of the account ..."; only with `accept_notices` too, and only where every line of the page is about making
+  the account. Left out of that reading, each only with no word of agreeing or sharing: the page's header, job title,
+  robots' box, foot and menus, and a cookie line. For this consent alone, terms only linked, any other link or closed
+  fold in the form or near the box (but Sign In, Forgot password, Back to Job Posting), a link in its label and words
+  the desk can't read leave it to the person; so does a page that says more just before the press, and the box is
+  unticked. A box that says "I agree to creating a candidate home account" is ticked as a terms box is, with
+  `manage_accounts`, its page's words read as any box's. And it resets a saved password the site refuses, through the site's own
   "Forgot password" and its emailed link. An account there from before that still needs verifying
   (the site refuses the sign-in for it: Workday's "Verify your account before you sign in") isn't
   reset: with the inbox watched the desk presses the site's own "Resend Account Verification",

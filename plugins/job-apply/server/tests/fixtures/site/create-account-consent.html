@@ -46,6 +46,9 @@
     arbitration: () => folded('By creating an account you agree to binding arbitration and waive a jury trial.'),
     share: () => above('We share your information with our affiliates and third parties for marketing. By checking the box you agree to this.'),
     drug: () => above('A drug test is required. I consent to drug and alcohol testing as a condition of employment.'),
+    privacy: () => above('By creating an account you agree to our Privacy Policy.'),
+    // (drawn once the box is ticked, after it was read)
+    late: () => document.getElementById('input-7').addEventListener('change', () => add(words, '<p>By ticking this box you agree to share your details.</p>'), {once: true}),
     link: () => add(words, '<a href="terms.html">Terms and Conditions</a>'),
   }[q.get('also')] || (() => {}))();
   document.getElementById('create').addEventListener('submit', (e) => {

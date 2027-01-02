@@ -126,8 +126,9 @@ class AccountsMixin:
         @staticmethod
         async def _until(seconds: float, step: float, check: Callable[[], Awaitable[bool]]) -> bool: ...
 
-        async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False,
-                              names: Collection[str] = ()) -> list[dict[str, Any]]: ...
+        async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False) -> list[dict[str, Any]]: ...
+
+        async def _still_only_account(self, boxes: list[dict[str, Any]]) -> bool: ...
 
         async def _box_page(self) -> tuple[str, dict[str, dict[str, Any]], Collection[str]]: ...
 
@@ -188,7 +189,7 @@ class AccountsMixin:
                 return False
             form, _ = await self._look(text=False)  # (as it is once accepted)
             data = pipeline._password_view(form)
-        terms = await self._said_terms(pipeline._terms_boxes(data), names=(run.title, run.company))
+        terms = await self._said_terms(pipeline._terms_boxes(data))
         boxes = terms + pipeline._new_candidate_boxes(data, run.company) + pipeline._other_positions_boxes(data)
         own = [a for a in data.get("actions") or [] if a.get("account_form") or a.get("in_account_form")
                or a.get("form_submit") and a.get("after_password")]
@@ -199,6 +200,8 @@ class AccountsMixin:
         if boxes and not (await srv.fill_form([{"id": f["id"], "value": pipeline._tick(f)} for f in boxes])).get("ok"):
             return False
         await self._account_left(run, [str(f["id"]) for f in boxes])
+        if not await self._still_only_account(terms):
+            return False
         run.did("pressed", button)
         try:
             await srv.browser.click(button["id"], allow_submit=True)  # (the form's own button: it creates the account)
@@ -343,8 +346,7 @@ class AccountsMixin:
                              pipeline._security_asked(data) and not pipeline._security_answered(data))
         if pipeline._may_manage_accounts() and not run.account_finished and not captcha and not security and not why:
             now, _ = await self._look(text=False)
-            terms = await self._said_terms(pipeline._terms_boxes(pipeline._account_view(now)),
-                                           names=(run.title, run.company))
+            terms = await self._said_terms(pipeline._terms_boxes(pipeline._account_view(now)))
             boxes = terms + pipeline._other_positions_boxes(pipeline._account_view(now))
             pressable = None
             run.did("picked", boxes)
@@ -369,6 +371,9 @@ class AccountsMixin:
                            "it asks security questions too, whose answers are yours to choose")
             if pressable is not None:
                 await self._account_left(run, [str(f["id"]) for f in boxes])
+                if not await self._still_only_account(terms):
+                    pressable, why = None, "its page says more beside the box than when I read it"
+            if pressable is not None:
                 run.did("pressed", pressable)
                 try:
                     await srv.browser.click(pressable["id"], allow_submit=True)  # (it creates the account)
@@ -522,7 +527,7 @@ class AccountsMixin:
         if view == "consent":
             agrees = pipeline._consent_boxes(data)
             # (read with the words it answers to, as any account's terms box)
-            ticked = await self._said_terms(agrees, in_window=True, names=(run.title, run.company))
+            ticked = await self._said_terms(agrees, in_window=True)
             if len(ticked) < len(agrees):
                 other = next(f for f in agrees if str(f["id"]) not in {str(t["id"]) for t in ticked})
                 return await self._account_theirs(run, data, f"{pipeline._cap(site)} has no account for your email "
@@ -557,6 +562,10 @@ class AccountsMixin:
                 run.did("typed", box)
                 await srv.fill_form([{"id": box["id"], "value": address}])
         await self._account_left(run, [str(f["id"]) for f in (*ticked, *pipeline._other_positions_boxes(data))])
+        if not await self._still_only_account(ticked):
+            return await self._account_theirs(run, data, f"{pipeline._cap(site)} says more beside its box than when I "
+                                              "read it, so I unticked it: it's yours to agree to or not",
+                                              code="account_theirs")
         run.did("pressed", button)
         try:
             # (its agreement's "Submit" sends that agreement only: the application isn't on the page yet)

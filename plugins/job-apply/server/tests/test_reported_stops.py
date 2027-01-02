@@ -1,5 +1,8 @@
 """Stops reported from real runs (0.4.108), each on a made-up page."""
 
+import re
+from pathlib import Path
+
 import pytest
 from conftest import browser_available, fixture_url, run
 from test_pipeline import manage_accounts, saved_password, state, until
@@ -51,7 +54,7 @@ def _ticks(srv, url, before=None):
         data = await srv.inspect_form(include_dropdown_options=False)
         if before:
             before()
-        return await applier._said_terms(pipeline._terms_boxes(data), names=("FSE", "Example Fab"))
+        return await applier._said_terms(pipeline._terms_boxes(data))
 
     return run(go())
 
@@ -63,29 +66,93 @@ def test_a_consent_to_the_account_is_ticked_on_a_page_that_says_no_more(srv, job
 
 
 @pytest.mark.parametrize("also", ["below", "texts", "arbitration", "share", "drug", "link"])
-@pytest.mark.parametrize("label", ["", "bare", "home"])
+@pytest.mark.parametrize("label", ["", "bare"])
 def test_a_consent_on_a_page_that_says_more_is_the_persons(srv, job_apply_home, label, also):
     manage_accounts(job_apply_home)
     assert _ticks(srv, fixture_url(CONSENT) + f"?label={label}&also={also}") == []
 
 
-@pytest.mark.parametrize("label", ["", "bare", "home"])
-def test_a_consent_on_a_page_whose_words_cant_be_read_is_the_persons(srv, monkeypatch, job_apply_home, label):
+@pytest.mark.parametrize("also", ["texts", "arbitration"])
+def test_a_candidate_home_box_over_a_folded_sign_up_or_waiver_is_the_persons(srv, job_apply_home, also):
     manage_accounts(job_apply_home)
-
-    async def unread(max_chars):
-        raise RuntimeError("a frame whose words don't come")
-
-    assert _ticks(srv, fixture_url(CONSENT) + f"?label={label}",
-                  lambda: monkeypatch.setattr(srv.browser, "all_words", unread)) == []
+    assert _ticks(srv, fixture_url(CONSENT) + f"?label=home&also={also}") == []
 
 
-@pytest.mark.parametrize("setting", ["_may_accept_notices", "_may_manage_accounts"])
-@pytest.mark.parametrize("label", ["", "bare", "home"])
-def test_a_consent_to_the_account_needs_both_settings(srv, monkeypatch, job_apply_home, label, setting):
+def test_a_candidate_home_box_needs_only_manage_accounts_and_passes_a_privacy_line(srv, monkeypatch, job_apply_home):
     manage_accounts(job_apply_home)
-    monkeypatch.setattr(pipeline, setting, lambda: False)
-    assert _ticks(srv, fixture_url(CONSENT) + f"?label={label}") == []
+    monkeypatch.setattr(pipeline, "_may_accept_notices", lambda: False)
+    assert len(_ticks(srv, fixture_url(CONSENT) + "?label=home&also=privacy")) == 1
+
+
+HIDDEN = "By ticking this box you agree to receive marketing emails."
+MORE = {
+    "spanish": "<p>Al crear una cuenta, acepta recibir ofertas y compartir sus datos con terceros.</p>",
+    "japanese": "<p>\u30a2\u30ab\u30a6\u30f3\u30c8</p>",
+    "cookie_mix": "<p>We use cookies and share your details with partner companies.</p>",
+    "passed_on": "<p>Your details are passed on to staffing agencies and our partner companies.</p>",
+    "hear": "<p>With an account you will hear from us about new roles.</p>",
+    "arbitrator": "<p>You understand that claims go to an arbitrator.</p>",
+    "privacy_line": "<p>By creating an account you agree to our Privacy Policy.</p>",
+    "link": '<a href="x.html">Learn more</a>',
+    "link_of_account_words": '<a href="x.html">Account information</a>',
+    "picture_link": '<a href="x.html" aria-label="Terms"><svg width="16" height="16"></svg></a>',
+    "tooltip": f'<span title="{HIDDEN}">?</span>',
+    "picture_words": f'<img alt="{HIDDEN}" width="300" height="40" src="data:,">',
+    "fold": f'<button type="button" aria-expanded="false">Account information</button><div hidden>{HIDDEN}</div>',
+    "read_only": "<textarea readonly>We share details</textarea>",
+    "footer": "<footer><p>By creating an account you agree that we share your details.</p></footer>",
+    "nav": '<div role="navigation"><p>By creating an account you agree to share your details.</p></div>',
+    "workday_header": '<div data-automation-id="header">By ticking the box you agree to text messages.</div>',
+}
+
+
+def _page(tmp_path, label, below):
+    foot = below if below.startswith("<footer>C") else ""  # (a site's foot, after its form)
+    page = tmp_path / "account.html"
+    page.write_text(
+        '<!doctype html><meta charset="utf-8"><h2>Create Account</h2><form><label for="e">Email Address</label><br>'
+        '<input id="e" type="email"><br><label for="p">Password</label><br><input id="p" type="password"><br>'
+        f'<input type="checkbox" id="b"><label for="b">{label}</label>{"" if foot else below}<br>'
+        f'<button type="submit">Create Account</button></form>{foot}', encoding="utf-8")
+    return page.as_uri()
+
+
+OWN = "I consent to give information and creation of the account with my email and password."
+
+
+@pytest.mark.parametrize("more", sorted(MORE))
+@pytest.mark.parametrize("label", [OWN, "I consent"])
+def test_any_line_but_the_accounts_and_any_other_link_or_fold_leaves_it(srv, job_apply_home, tmp_path, label, more):
+    manage_accounts(job_apply_home)
+    assert _ticks(srv, _page(tmp_path, label, MORE[more])) == []
+
+
+@pytest.mark.parametrize("below", [
+    "", '<p>Already have an account? <a href="in.html">Sign In</a></p><a href="f.html">Forgot your password?</a>',
+    "<footer>Careers. All rights reserved.</footer>", "<p>We use cookies to remember your language.</p>"])
+@pytest.mark.parametrize("label", [OWN, "I consent"])
+def test_the_known_links_a_plain_foot_and_a_cookie_line_are_passed(srv, job_apply_home, tmp_path, label, below):
+    manage_accounts(job_apply_home)
+    assert len(_ticks(srv, _page(tmp_path, label, below))) == 1
+
+
+@pytest.mark.parametrize("label", [OWN, "I consent"])
+def test_a_captured_workday_create_account_is_ticked(srv, job_apply_home, tmp_path, label):
+    manage_accounts(job_apply_home)
+    captured = (Path(__file__).parent / "fixtures/live/live-intel.html").read_text(encoding="utf-8")
+    at = re.search(r'<[^>]*data-automation-id="click_filter"', captured).start()
+    page = tmp_path / "intel.html"
+    page.write_text(f'{captured[:at]}<input type="checkbox" id="zzb"><label for="zzb">{label}</label>{captured[at:]}',
+                    encoding="utf-8")
+    assert len(_ticks(srv, page.as_uri())) == 1
+
+
+@pytest.mark.parametrize("label", ["", "bare"])
+def test_words_added_before_the_press_leave_the_box_unticked(srv, monkeypatch, job_apply_home, label):
+    r, ticked = _filled(srv, monkeypatch, job_apply_home, f"{CONSENT}?label={label}&also=late",
+                        "() => document.getElementById('input-7').checked")
+    assert not ticked and r.need == "sign_in", (r.reason, r.log)
+    assert not any(line.startswith("created your account") for line in r.log), r.log
 
 
 def test_the_card_says_only_what_is_near_a_bare_consent_and_not_unrelated_folded_parts(
@@ -147,6 +214,9 @@ def test_the_sites_error_after_a_check_is_not_loaded_again(srv, monkeypatch, job
 def _filled(srv, monkeypatch, job_apply_home, page, read):
     """The desk's run of a fixture to its stop, and what `read` finds in the page then."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    if "account" in page:
+        saved_password(monkeypatch)
+        manage_accounts(job_apply_home)
     name, mark, query = page.partition("?")
     job = srv.add_job(url=fixture_url(name) + mark + query, title="FSE", company="Example Fab")["job"]
     applier = Applier(srv)

@@ -2621,6 +2621,46 @@ VISIBLE_TEXT_JS = r"""
 
 # Every word the page shows, for a look that mustn't miss any (Browser.all_words): the drawn words, those of open shadow
 # roots (innerText leaves them out), and what a box that can't be typed in says (a site's terms in a read-only box)
+# A Workday page's own marked parts that aren't the form's: its header, the job's title, the robots' box, its foot
+WORKDAY_PARTS_JS = r"""
+() => [...document.querySelectorAll('[data-automation-id=header], [data-automation-id=jobTitleHeading], ' +
+    '[data-automation-id=beecatcher], [data-automation-id=footerContainer]')]
+  .map((el) => el.matches('input') && el.parentElement.querySelectorAll('input').length === 1 ? el.parentElement : el)
+  .map((el) => (el.innerText || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()).filter(Boolean)
+"""
+# What a box's form, and the page near the box, hold beside their words: null where the box's label holds a link, or
+# there's a link or a closed fold but the page's known ones; else what's said in names, tooltips, pictures' words and
+# read-only boxes
+NEAR_BOX_JS = r"""
+(box) => {
+  const drawn = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const links = 'a, area, [role=link]';
+  if ([...(box.labels || [])].some((l) => l.querySelector(links))) return null;
+  const aside = 'header, nav, footer, [role=contentinfo], [role=navigation], [data-automation-id=header], ' +
+    '[data-automation-id=footerContainer]';
+  const form = box.closest('form');
+  let near = box;
+  while (near.parentElement && near !== document.body && (near.parentElement.innerText || '').length <= 1500)
+    near = near.parentElement;
+  const all = new Set([near, form].filter(Boolean).flatMap((root) => [root, ...root.querySelectorAll('*')]));
+  const known = /^\W*(?:(?:already have an account\W*)?sign in|forgot(?: your)? password|back to job posting|skip to main content)\W*$/i;
+  const said = [];
+  for (const el of all) {
+    const shut = el.matches('[aria-expanded=false], details:not([open])');
+    if (!drawn(el) || !(form && form.contains(el)) && el.closest(aside)) continue;
+    const names = [el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('alt')];
+    if (el.readOnly && typeof el.value === 'string') names.push(el.value);
+    if (shut || el.matches(links)) {
+      const all_of = [...names, el.innerText, ...[...el.querySelectorAll('[alt], [title], [aria-label]')]
+        .flatMap((c) => [c.getAttribute('aria-label'), c.getAttribute('title'), c.getAttribute('alt')])]
+        .map((s) => (s || '').trim()).filter(Boolean);
+      if (!all_of.length || !all_of.every((s) => known.test(s))) return null;
+    }
+    said.push(...names.filter((s) => s && s.trim()));
+  }
+  return said;
+}
+"""
 ALL_WORDS_JS = r"""
 (apart) => {
   // `apart`: only the words that aren't the page's own text, so that what's drawn elsewhere can be told apart (true), or

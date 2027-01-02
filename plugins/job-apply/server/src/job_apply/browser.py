@@ -49,7 +49,8 @@ from .browser_uploads import AGAIN, NotShown, UploadsMixin
 from .formjs import (ACTED_JS, ALL_WORDS_JS, CAPTCHA_OVER_JS, CARDS_TOUCHED_JS, STILL_THERE_JS, CHALLENGE_JS,
                      CHOICE_ON_JS, CLICK_AS_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
                      LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, PRESS_ONCE_JS, PRESS_ONLY_AS_JS, QUIET_JS,
-                     SITE_WORDS_JS, STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS, TOUCH_MARK_JS,
+                     SITE_WORDS_JS, WORKDAY_PARTS_JS, NEAR_BOX_JS, STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS,
+                     TOUCH_MARK_JS,
                      TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
                      WORKDAY_PROMPT_JS, Unopened)
 from .review_check import _is_own, going_on_agrees, might_sign, sending_takes, signs_away, unfilled_signature
@@ -1430,6 +1431,20 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 if words.count(part) == 1:  # (one the form says too can't be told from it, so it stays)
                     words = words.replace(part, " ")
         return words
+
+    async def account_page(self, element_id: str, max_chars: int) -> tuple[str, list[str], list[str]] | None:
+        """For a consent to making the account: every word of the page (all_words), the parts of it that may be its
+        header or foot (SITE_WORDS_JS, WORKDAY_PARTS_JS), and what's said beside the words near the box (NEAR_BOX_JS).
+        None where a link or a closed fold there leaves the box to the person."""
+        async with self._lock:
+            page = await self.page()
+            words = await self._every_word(page, max_chars)
+            said = await _bounded(self._locator(page, element_id).evaluate(NEAR_BOX_JS))
+            if said is None:
+                return None
+            parts = [*await _bounded(page.main_frame.evaluate(SITE_WORDS_JS)),
+                     *await _bounded(page.main_frame.evaluate(WORKDAY_PARTS_JS))]
+            return words, parts, said
 
     async def _every_word(self, page: Page, max_chars: int) -> str:
         parts = []

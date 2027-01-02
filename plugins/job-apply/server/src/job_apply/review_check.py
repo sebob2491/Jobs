@@ -1793,34 +1793,37 @@ _ACCOUNT_WORDS = frozenset((
     "page password please re required requirements sign special symbol the this to up uppercase user "
     "username verify welcome when with you your yes").split())
 # A Create Account page's other lines that say nothing of what's agreed to, each whole: the steps bar, the way back
-_ACCOUNT_PAGE = re.compile(r"\W*(?:(?:current |completed )?step \d+ of \d+|my information|my experience|"
-                           r"application questions|voluntary disclosures|self[- ]identify|review|back to job posting|"
-                           r"skip to main content|english|search for jobs)\W*", re.I)
-# What a sentence says where it asks for agreement, or says what's done with the person's details
-_ASKS = re.compile(r"\b(?:agree\w*|consent\w*|acknowledg\w*|certif\w*|authori[sz]\w*|accept\w*|terms|conditions|"
-                   r"privacy|polic(?:y|ies)|notices?|shar(?:e[sd]?|ing)|sell\w*|disclos\w*|box|"
-                   r"by (?:checking|ticking|clicking|creating|signing|registering|submitting))\b", re.I)
+_STEP_NAMES = r"(?:create account/sign in|my information|my experience|application questions|voluntary disclosures|"\
+              r"self[- ]identify|review)"
+_ACCOUNT_PAGE = re.compile(rf"\W*(?:(?:(?:current |completed )?step \d+ of \d+\s*)?{_STEP_NAMES}|"
+                           r"(?:current |completed )?step \d+ of \d+|back to job posting|skip to main content|english|"
+                           r"search for jobs|application progress)\W*", re.I)
+# Words of agreeing, sharing or being reached: a header, foot or cookie line with any of them is read like the rest
+_AGREES_OR_SHARES = re.compile(
+    r"\b(?:agree\w*|consent\w*|accept\w*|acknowledg\w*|certif\w*|authori[sz]\w*|shar(?:e[sd]?|ing)|sell\w*|"
+    r"disclos\w*|provid\w*|partners?|affiliat\w*|third.part\w*|text(?:s|ed|ing)?|sms|calls?|receiv\w*|send\w*|"
+    r"market\w*|test\w*|screen\w*|check(?:ed|s)?|arbitrat\w*|waiv\w*|terms|conditions|"
+    r"by (?:creating|ticking|checking|clicking|signing|registering|submitting|selecting|continuing|pressing|using))\b",
+    re.I)
 
 
-def only_the_account(words: str, apart: Collection[str], names: Collection[str], strict: bool) -> bool:
-    """Is what a page says about a consent to making the account no more than that? `strict` (a bare "I consent",
-    which says nothing of its own): every line of the page and of what is `apart` (folded, framed, unopened) is about
-    making the account, and it says so. Otherwise (a box whose own words say it: ACCOUNT_ITSELF) every sentence that
-    asks for agreement, or says what's done with their details, is. `names`: the job's title and the employer's name,
-    a line of their own."""
-    if not words.strip():
-        return False
-    said = {norm(name) for name in names if name}
+def says_nothing_agreed(part: str) -> bool:
+    """May a page's header or footer be left out of only_the_account's lines: English letters only, and no word of
+    agreeing or sharing?"""
+    return not _AGREES_OR_SHARES.search(part) and all(c.isascii() for c in part if c.isalpha())
+
+
+def only_the_account(lines: Collection[str]) -> bool:
+    """Is every line of a page about making the account, and one of them says "account"? A cookie line with no word of
+    agreeing or sharing is passed (the banner keeps its own rule)."""
     found = False
-    for s in _sentences("\n".join([words, *apart])):
+    for s in _sentences("\n".join(lines)):
         mine = set(re.findall(r"[^\W\d_]+", s.lower()))
         found = found or "account" in mine
-        if mine <= _ACCOUNT_WORDS or _ACCOUNT_PAGE.fullmatch(s) or norm(s) in said:
-            continue
-        # (a cookie banner keeps its own rule)
-        if strict or _ASKS.search(s) and not re.search(r"\bcookies?\b", s, re.I):
+        if not (mine <= _ACCOUNT_WORDS or _ACCOUNT_PAGE.fullmatch(s)
+                or re.search(r"\bcookies?\b", s, re.I) and not _AGREES_OR_SHARES.search(s)):
             return False
-    return found or not strict
+    return found
 
 
 def _making_it_signs_up(above: str) -> str:

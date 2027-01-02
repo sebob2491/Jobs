@@ -89,6 +89,7 @@ from .review_check import (
     names_agreement,
     only_at_will_above,
     only_the_account,
+    says_nothing_agreed,
     signatures_in,
     takes_it_for_them,
     waiver_above,
@@ -10076,8 +10077,42 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
         await self._until(ACCOUNT_DRAW_WAIT, WAIT_STEP / 4 if elsewhere else WAIT_STEP, drawn)
 
-    async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False,
-                          names: Collection[str] = ()) -> list[dict[str, Any]]:
+    async def _account_lines(self, box_id: str, window: str | None, apart: Collection[str]) -> list[str] | None:
+        """The lines a consent to making the account is judged by (only_the_account): every word of the page (or the
+        box's `window`'s), less a header or foot that says nothing agreed to, and what's `apart` and beside the words.
+        None where they can't be read, or a link or a closed fold leaves the box to the person."""
+        try:
+            read = await self.srv.browser.account_page(box_id, PAGE_WORDS)
+        except Exception:
+            return None
+        if read is None or len(read[0]) >= PAGE_WORDS:
+            return None
+        words, parts, said = read
+        if window is not None:
+            words = window
+        for part in sorted(set(parts), key=len, reverse=True):
+            if words.count(part) == 1 and says_nothing_agreed(part):
+                words = words.replace(part, "\n")
+        return [line.strip() for part in (words, *apart, *said) for line in part.splitlines() if line.strip()]
+
+    async def _still_only_account(self, boxes: list[dict[str, Any]]) -> bool:
+        """Just before the press that makes the account: does the page still say no more beside a consent to it than
+        when it was ticked? Where it says more, or can't be read, the box is unticked, for the person."""
+        for box in boxes:
+            if "account_lines" not in box:
+                continue
+            with contextlib.suppress(Exception):
+                _, there, apart = await self._box_page()
+                if str(box["id"]) in there:
+                    window = await self.srv.browser.window_words(box["id"]) if box["in_window"] else None
+                    lines = await self._account_lines(box["id"], window, apart)
+                    if lines is not None and set(lines) <= set(box["account_lines"]) and only_the_account(lines):
+                        continue
+            await self.srv.fill_form([{"id": box["id"], "value": False}])
+            return False
+        return True
+
+    async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False) -> list[dict[str, Any]]:
         """A Create Account form's terms boxes, less a bare one ("I agree", "I consent") or one agreeing to "the
         documents above" (Air Liquide's) whose words just above it say what it agrees to and that's more than the
         site's terms: job alerts, a talent network, texts, marketing (the safety audit of Oct 12). Those are the
@@ -10085,8 +10120,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         application's own box is (review_check.box_agrees: a jury trial given up, or autodialed calls taken, in the
         words above "I agree to the Terms and Conditions"), or whose page can't be read. `in_window`: a box in a modal
         window is read with that window's words alone (an email-first site's agreement step). A consent to making the
-        account and nothing else, in its own words (ACCOUNT_ITSELF) or, for a bare one, the page's, needs
-        accept_notices too, and the page to say no more (only_the_account; `names`: the job's title and employer)."""
+        account that's read no other way (a bare one the words above don't tick, or one whose own words name "email")
+        needs accept_notices too, and every line of the page to be about the account (_account_lines)."""
         if not boxes:
             return []
         kept = []
@@ -10102,17 +10137,18 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             bare = bool(_BARE_AGREE.match(label) or _READ_ABOVE.search(label) or _READ_UNDERSTOOD.match(label))
             # (gone, or not read: not ticked; agreed to, or read and understood, anything else: the person's)
             above = await self.srv.browser.words_before(box["id"]) or "" if bare else ""
-            account = (bool(ACCOUNT_ITSELF.fullmatch(label))
+            # (one the terms' own words refuse for its "email", or a bare one the words above don't tick)
+            account = (bool(ACCOUNT_ITSELF.fullmatch(label)
+                            and _never_for_them(_LASTS.sub(" ", label), only=_BOX_KINDS))
                        or bool(_BARE_AGREE.match(label)) and not _terms_above(above))
+            extra: dict[str, Any] = {}
             if account:
                 if not (_may_accept_notices() and _may_manage_accounts()):
                     continue
-                own_words = window if window is not None else ""
-                if window is None:
-                    with contextlib.suppress(Exception):
-                        own_words = await self.srv.browser.own_words(PAGE_WORDS)
-                if len(own_words) >= PAGE_WORDS or not only_the_account(own_words, apart, names, strict=bare):
+                lines = await self._account_lines(box["id"], window, apart)
+                if lines is None or not only_the_account(lines):
                     continue
+                extra = {"account_lines": lines, "in_window": window is not None}
             if bare and account:
                 if box_agrees(said, others, now, apart):
                     continue
@@ -10132,7 +10168,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 if box_agrees(said, others, now, apart):
                     continue
                 above = words_above(said, now, AGREED_WORDS, apart)
-            kept.append({**box, "words_above": above})  # (what it agrees to, kept with the agreement: Run.agreed)
+            kept.append({**box, **extra, "words_above": above})  # (what it agrees to, kept with it: Run.agreed)
         return kept
 
     async def _screening_pause(self, run: Run, data: dict[str, Any], form: str, also: str = "") -> None:
