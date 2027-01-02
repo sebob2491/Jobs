@@ -14239,9 +14239,9 @@ def test_gmail_mail_meets_the_shared_sender_split_between_jobs_waiting_on_one_se
 
     async def go():
         await _serve(srv, _GMAIL_PAGES, [])
-        earlier = await _gmail_job(srv, applier, paused_at=now - 300)
+        earlier = await _gmail_job(srv, applier, company="Alpha Etch", paused_at=now - 300)
         r = await _gmail_job(srv, applier, paused_at=now - 100)
-        later = await _gmail_job(srv, applier, paused_at=now)
+        later = await _gmail_job(srv, applier, company="Beta Litho", paused_at=now)
         r.others_mail = lambda domain, subject: "Other Litho" in subject  # (_another_employers_mail's answer)
         applier.claude_seen()
         await applier._check_mail(r)
@@ -14472,7 +14472,8 @@ def test_a_window_searched_up_to_another_jobs_wait_isnt_closed_once_that_job_sto
     async def go():
         await _serve(srv, _GMAIL_PAGES, [])
         r = await _gmail_job(srv, applier, paused_at=now - 200)
-        later = await _gmail_job(srv, applier, paused_at=now - 150)  # (waiting on the same senders, from later on)
+        # (another employer's, waiting on the same senders, from later on)
+        later = await _gmail_job(srv, applier, company="Beta Litho", paused_at=now - 150)
         for run_ in (r, later):
             run_.others_mail = None
         applier._inbox_takes.append((now - 100, _shared_sender_job(srv, applier)))  # (the step that closes it)

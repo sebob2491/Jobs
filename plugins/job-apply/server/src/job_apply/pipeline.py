@@ -4592,7 +4592,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._log(run, "its page now offers its Submit, so the desk no longer carries on by itself from this stop")
             return False
         return (self._twice(run, _obstacle_gone(watch, data, text))
-                and time.time() - max(run.active_at, run.tab_changed) >= CARRY_ON_SETTLE)
+                and time.time() - run.active_at >= CARRY_ON_SETTLE)
 
     def _watch(self, run: Run, data: dict[str, Any], **marks: Any) -> bool:
         """Called right after a _pause for a stop in WATCHED_STOPS, with the page it stopped on: its tab is watched (by
@@ -6110,7 +6110,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
     def _note_activity(run: Run, data: dict[str, Any]) -> None:
         """The address and what's in the boxes of a paused tab, as looked at: something put in a box that was there
         before is the person at work in it (Run.active_at); any other change (a dialog with boxes of its own, a
-        countdown, a box the site emptied, another address) may be the page's own (Run.tab_changed). Never either (a
+        countdown, a box the site emptied, another address) may be the page's own (Run.tab_changed), and is theirs only
+        at a stop that holds the queue for no one (not a sign-in's or a code's: HANDS_ON). Never either (a
         bot check that reloads itself with a new token in its address isn't, nor the desk's own code typed there or
         link opened, while its page settles: the re-check of jobs at once, the person taken to be at that tab). Its code
         box holding another code than the desk's is the person's, settled or not (one the site turned down, the right
@@ -6123,7 +6124,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         boxes = _tab_boxes(data)
         if run.tab_mark and mark != run.tab_mark and not settling:
             run.tab_changed = time.time()
-            if _typed_in(run.tab_boxes, boxes):
+            if run.need not in HANDS_ON or _typed_in(run.tab_boxes, boxes):
                 run.active_at = run.tab_changed
         run.tab_mark, run.tab_boxes = mark, boxes
 

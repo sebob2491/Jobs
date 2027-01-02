@@ -553,8 +553,9 @@ class MailMixin:
             if at <= run.paused_at or job_id == run.job_id:
                 continue
             other = self.runs.get(job_id)
-            if other is not None and self._same_employer(other, run):
-                continue  # (that one's turn comes after this one's: _mail_first)
+            if (other is not None and self._same_employer(other, run) and other.status == "needs_you"
+                    and other.need == "email_code"):
+                continue  # (it waits too: whose mail is whose goes by turns, _mail_first)
             if other is None or mailbox.senders_meet(self._mail_senders(other), senders):
                 return at
         return None
