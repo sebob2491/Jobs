@@ -1619,10 +1619,7 @@ def _no_is_unsaid(prof: Profile, job: dict, label: str, asked: str) -> bool:
     if any(re.search(rf"(^| ){re.escape(k)}( |$)", whole) for k in {_employer_key(c) for c in places} if k):
         return True  # (an employer of theirs named in it: "...Freeport-McMoRan, including Phelps Dodge?")
     company = str(job.get("company") or "")
-    names = {_employer_key(re.sub(r"\([^)]*\)", " ", company)), *employer_aliases(company),
-             *employer_related(company)} - {""}
-    said = " | ".join(norm(v) for v in _profile_words(prof))
-    if any(re.search(rf"(^| ){re.escape(n)}( |$)", said) for n in names):
+    if _named_in_profile(prof, company):
         return True  # (this employer written somewhere in the profile: "Technician (placed at Micron)")
     if any(_may_be_employer(c, r) for r in employer_related(company) for c in places):
         return True  # (a job at its parent or predecessor: whether that counts here is the person's to say)
@@ -1635,6 +1632,15 @@ def _no_is_unsaid(prof: Profile, job: dict, label: str, asked: str) -> bool:
         if not (_fact(prof, "history.us_government_employee") is False and _said_no(prof, "government_employee")):
             return True  # (a government job the work history may not list)
     return False
+
+
+def _named_in_profile(prof: Profile, company: str) -> bool:
+    """Is this employer, or one its entry says it is related to, written anywhere in the profile's jobs and
+    schools?"""
+    names = {_employer_key(re.sub(r"\([^)]*\)", " ", company)), *employer_aliases(company),
+             *employer_related(company)} - {""}
+    said = " | ".join(norm(v) for v in _profile_words(prof))
+    return any(re.search(rf"(^| ){re.escape(n)}( |$)", said) for n in names)
 
 
 def _profile_employers(prof: Profile) -> list[str]:
@@ -5448,7 +5454,32 @@ def _entry_slot(field: dict, prof: Profile) -> tuple[str, int, list[dict], str |
     attr = _entry_attr(field, key)
     if n == 0 and attr is None and field.get("phenom"):
         return None  # (a step's other questions are the page's own)
-    return key, n, profile_entries(prof, key), attr
+    entries = profile_entries(prof, key)
+    if attr == "major" and key == "education_history" and (shown := field.get("school_shown")):
+        # (the block's School box says which school it is, whatever its number: none of the profile's, or several, ask)
+        at = [i for i, e in enumerate(entries, 1)
+              if e.get("school") and choose_option(str(e["school"]), [str(shown)], names=True) is not None]
+        n = at[0] if len(at) == 1 else 0
+    return key, n, entries, attr
+
+
+# A School box that names no school: its block's number still says which is meant
+_SCHOOL_NOT_LISTED = re.compile(r"(?:(?:my )?school (?:is )?)?(?:not (?:listed|found|in (?:the )?list)|other)"
+                                r"(?: school)?(?: (?:school )?not listed)?")
+
+
+def with_schools(fields: list[dict]) -> list[dict]:
+    """The page's boxes, each school block's field-of-study box told which school the block's own School box shows
+    already (`school_shown`: a site may list schools in another order than the profile)."""
+    def of_school(f: dict, attr: str) -> bool:
+        block = None if f.get("phenom") else _numbered_block(f)
+        return block is not None and block[0] == "education_history" and _entry_attr(f, block[0]) == attr
+
+    shown = {str(f["section"]): str(f["value"]) for f in fields
+             if of_school(f, "school") and not is_empty_value(f.get("value"))
+             and not _SCHOOL_NOT_LISTED.fullmatch(norm(str(f["value"])))}
+    return [{**f, "school_shown": shown[str(f["section"])]} if of_school(f, "major") and str(f["section"]) in shown
+            else f for f in fields]
 
 
 def held_jobs_end(field: dict, prof: Profile) -> bool:
@@ -5465,6 +5496,10 @@ _STUDY_ASKED = re.compile(r"(?:your )?(?:major|area of study|field of study)(?: 
 _HIGH_SCHOOL_PART = re.compile(r"(?:your )?(?:high school|secondary (?:school|education)|ged)"
                                r"(?: (?:or )?(?:ged|equivalent|equivalency|education|information|details|history|"
                                r"diploma))*(?: \d)?")
+# ...and the plain names of a school's numbered block ("Education 2", "School History 1"), whose number says which of
+# the profile's schools it is: never "Graduate School 2" or "Vocational School 2"
+_SCHOOLS_BLOCK = re.compile(r"(?:(?:your )?(?:education(?:al)?|academic|schools?|history|background|details|"
+                            r"information|entry|of) ?)+\d+")
 
 
 def high_school_study(field: dict, prof: Profile) -> bool:
@@ -5478,6 +5513,7 @@ def high_school_study(field: dict, prof: Profile) -> bool:
         return True
     slot = _entry_slot(field, prof)
     return slot is not None and slot[0] == "education_history" and 0 < slot[1] <= len(slot[2]) \
+        and _SCHOOLS_BLOCK.fullmatch(norm(field.get("section"))) is not None \
         and degree_key(str(slot[2][slot[1] - 1].get("degree") or "")) == "high_school"
 
 
@@ -5485,6 +5521,8 @@ def _high_schools_study(field: dict, prof: Profile, job: dict) -> Answer | None:
     """The high school's field of study: the profile's for that school, else what the person answered for a high school
     before (answers.yaml's `study`), else None, asked. Never education.major, which may be a college's."""
     slot = _entry_slot(field, prof)
+    if field.get("school_shown") and slot is not None and slot[1] == 0:
+        return None  # (its block shows a school that is none of the profile's, or may be several)
     schools = [e for e in profile_entries(prof, "education_history")
                if degree_key(str(e.get("degree") or "")) == "high_school"]
     if slot is not None and 0 < slot[1] <= len(slot[2]) and slot[2][slot[1] - 1] in schools:
@@ -5500,7 +5538,10 @@ def _high_schools_study(field: dict, prof: Profile, job: dict) -> Answer | None:
     # (an answer given before these were kept as the high school's, under this very part of the form, where the part's
     # name says high school: "Education 2" may have been a college's)
     if _HIGH_SCHOOL_PART.fullmatch(norm(field.get("section"))):
-        return _answer_bank(prof, str(field.get("label") or ""), job, field=field)
+        # (only one kept with its part: one written by hand has none, and may be a college's)
+        kept_there = [i for i in _listed(prof.get("answers")) if isinstance(i, dict) and i.get("section")]
+        return _answer_bank(Profile({**prof.data, "answers": kept_there}),
+                            str(field.get("label") or ""), job, field=field)
     return None
 
 
@@ -5508,6 +5549,10 @@ def _high_schools_study(field: dict, prof: Profile, job: dict) -> Answer | None:
 _AGE_ASKED = re.compile(
     r"(?:(?:please )?(?:indicate|select|confirm|specify|choose|state) (?:your )?age|(?:what is )?your age|age)"
     r"(?: (?:range|group))?(?: (?:below|from the (?:list|options)(?: below)?))?")
+# a part of the form that is the applicant's own: never "Patients", "Equipment", "Child 1"
+_AGE_PART = re.compile(r"(?=.*\b(?:personal|general|application|eligibility|screening|questions?)\b)"
+                       r"(?:(?:your|my|personal|applicant|candidate|general|additional|application|eligibility|pre|"
+                       r"screening|information|info|details|data|questions?|questionnaire) ?)+")
 _AGE_OR_OLDER = re.compile(r"(?:yes )?(?:i am |i m )?(?:(?:at least|over) (\d\d)(?: years)?(?: of age| old)?|"
                            r"(\d\d)(?: years)?(?: of age| old)?(?: or| and)? (?:older|over|above)|(\d\d) ?plus)")
 _AGE_UNDER = re.compile(r"(?:no )?(?:i am |i m )?(?:under|younger than|less than) (?:the age of )?(\d\d)"
@@ -5522,7 +5567,8 @@ def _age_choice(field: dict, prof: Profile) -> str | None:
     Of several such "or older" ones, all true, the one that says most. Never a band, and none where a choice can't be
     read: asked."""
     if field.get("kind") not in _CHOICE_KINDS - {"checkbox", "checkbox_group"} \
-            or anothers_section(field.get("section")) \
+            or field.get("whose") \
+            or (part := norm(field.get("section"))) and not _AGE_PART.fullmatch(part) \
             or not _AGE_ASKED.fullmatch(norm(clean_label(field.get("label") or ""))):
         return None
     over_18 = _fact(prof, "work_authorization.over_18")
@@ -5549,8 +5595,10 @@ def _age_choice(field: dict, prof: Profile) -> str | None:
 
 def suggested_no(field: dict, prof: Profile, job: dict) -> str | None:
     """"Have you ever worked for <this employer> or any of its subsidiaries or affiliates?", asked (the profile can't
-    know them): the box's own "No", offered on the card for the person to press, where the profile names employers and
-    none of them is or may be this one. Never chosen or sent by itself, and for no wider a question."""
+    know them): the box's own "No", offered on the card for the person to press, where the profile says no job was
+    through an agency, doesn't say its list of employers is partial, names employers, and none of them, nor a placement,
+    is or may be this one or a related one, which it names nowhere else. Never chosen or sent by
+    itself, and for no wider a question."""
     company = str(job.get("company") or "")
     names = [n for n in (norm(re.sub(r"\([^)]*\)", " ", company)), norm(company), *employer_aliases(company)) if n]
     if not names:
@@ -5563,8 +5611,13 @@ def suggested_no(field: dict, prof: Profile, job: dict) -> str | None:
     if not re.fullmatch(asked, norm(clean_label(field.get("label") or ""))):
         return None
     past = [norm(c) for c in _profile_employers(prof) if c]
+    placed = _placements(prof)
     keys = {_employer_key(a) for a in names}
-    if not past or _fact(prof, "history.agency_or_contract_work") is True \
+    if not past or _fact(prof, "history.agency_or_contract_work") is not False \
+            or _fact(prof, "history.all_employers_listed") is False \
+            or placed is None and prof.get("history.agency_placements") not in (None, "", []) \
+            or _may_be_placed(prof, company) or _named_in_profile(prof, company) \
+            or any(_may_be_employer(c, r) for r in employer_related(company) for c in [*past, *(placed or [])]) \
             or any(_may_be_employer(c, norm(company)) or _employer_key(c) in keys
                    or any(re.search(rf"\b{re.escape(n)}\b", c) for n in names) for c in past):
         return None
@@ -8130,9 +8183,9 @@ _ROWS_OWN = ("section", "page_section", "whose", "row_key", "label", "sublabel")
 def in_rows(fields: list[dict], prof: Profile) -> list[dict]:
     """The page's boxes with their rows' words (_with_rows: `whose` too) and nothing else changed, for everything
     that reads a page: a card's question carries them, and the person's answer is found by them again (placed_key)."""
-    return [f if new is f else {**{k: v for k, v in f.items() if k not in ("whose", "row_key")},
-                                **{k: new[k] for k in _ROWS_OWN if k in new}}
-            for f, new in zip(fields, _with_rows(fields, prof))]
+    return with_schools([f if new is f else {**{k: v for k, v in f.items() if k not in ("whose", "row_key")},
+                                             **{k: new[k] for k in _ROWS_OWN if k in new}}
+                         for f, new in zip(fields, _with_rows(fields, prof))])
 
 
 def _with_context(fields: list[dict]) -> list[dict]:
@@ -8873,7 +8926,7 @@ def plan_autofill(fields: list[dict], prof: Profile, job: dict | None = None, ov
     asked on its card: the desk's own No to a sign-up (declinable_sign_up) never goes to one. `may_decline` False: it
     goes to none (a path that can't say so in the job's log). `asked_apart`: the questions this application's cards
     asked whose answers were remembered, with the boxes asked (not_asked)."""
-    fields = _with_context(_with_rows([f for f in fields if not f.get("aside")], prof))
+    fields = with_schools(_with_context(_with_rows([f for f in fields if not f.get("aside")], prof)))
     fields = [{**f, "unasked": True} if not_asked(f, asked_apart) else f for f in fields]
     file_inputs = sum(1 for f in fields if f.get("kind") == "file")
     to_fill: list[dict] = []
@@ -9177,7 +9230,7 @@ def _asked(f: dict) -> dict:
     # "twin" and "row_text": without them the card asked "Type*" three times over, and no answer given there ever
     # found its box again)
     return asked_with(f, ("id", "kind", "label", "section", "sublabel", "required", "options", "role", "unseen",
-                          "twin", "row_text", "skill_row", "site_adds", "around", "above", *TAKES,
+                          "twin", "row_text", "skill_row", "site_adds", "around", "above", "school_shown", *TAKES,
                           *(("heading", "named_by") if f.get("phenom") else ())))
 
 

@@ -80,10 +80,13 @@ def skill_block(questions: list[dict[str, Any]], prof: config.Profile) -> dict[s
             "rows": rows}
 
 
-def asked_count(questions: list[dict[str, Any]]) -> int:
-    """How many questions a card says it asks: its skills block (skill_block) is one, however many rows it has."""
-    rows = sum(bool(q.get("skill_row") and not q.get("in_browser")) for q in questions)
-    return len(questions) - (rows - 1 if rows >= SKILL_BLOCK_ROWS else 0)
+def asked_count(questions: list[dict[str, Any]], whole: list[dict[str, Any]] | None = None) -> int:
+    """How many questions a card says it asks: its skills block (skill_block) is one, however many rows it has.
+    Whether there is a block goes by the `whole` card, where `questions` are those left of it."""
+    def rows(asked: list[dict[str, Any]]) -> int:
+        return sum(bool(q.get("skill_row") and not q.get("in_browser")) for q in asked)
+    here, block = rows(questions), rows(questions if whole is None else whole) >= SKILL_BLOCK_ROWS
+    return len(questions) - (here - 1 if here and block else 0)
 
 
 def would_fill(run: Run, field: dict[str, Any], answer: Any = None) -> bool:

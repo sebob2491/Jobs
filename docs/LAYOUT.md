@@ -23,7 +23,7 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
   - `window.py`: the desk's own window: the person's Edge or Chrome started with the page's address and a size and
     nothing else (never the browser the desk fills forms in; `settings.desk_window: tab` opens a tab instead);
   - `autofill.py`: answers from the profile; a high school's field of study is its own kind of remembered answer
-    (`study` in `answers.yaml`), and a card's own "Suggested: No" (`suggested_no`) is only ever pressed by the person;
+    (`study` in `answers.yaml`), a field of study goes by the school its block shows (`with_schools`), and a card's own "Suggested: No" (`suggested_no`) is only ever pressed by the person;
   - `limited.py`: how long a server that answered "too many requests" is left alone (Workday by its numbered server,
     others by exact host; 30 minutes, 2 hours, 6 hours, then the person, for 7 days), kept in `limited-sites.json`; the Applier
     holds queued jobs by it (`_held_limited`, `_note_limit`; after the last hold each gets a

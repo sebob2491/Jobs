@@ -2,6 +2,7 @@
 "worked here or a subsidiary?" question, an emailed code not found, and the count on a skills card."""
 from __future__ import annotations
 
+import json
 import time
 from types import SimpleNamespace
 
@@ -13,7 +14,7 @@ from test_mail_wait import _waiting
 from job_apply import autofill, config, mailbox
 from job_apply.config import Profile
 from job_apply.desk import Desk
-from job_apply.pipeline import MAIL_READ_QUIET, _asks_said
+from job_apply.pipeline import MAIL_READ_QUIET, Run, _asks_said, reason_now
 
 _SCHOOLS = [{"school": "Example State University", "degree": "Bachelor of Science", "major": "Business"},
             {"school": "Example High School", "degree": "High School Diploma"}]
@@ -29,8 +30,6 @@ def _box(label, section, kind="text"):
 
 
 def test_a_high_schools_field_of_study_is_remembered_for_high_schools_only(srv, job_apply_home):
-    from job_apply.pipeline import Run
-
     (job_apply_home / "profile.yaml").write_text(
         "education_history:\n- {school: Example State University, degree: Bachelor of Science, major: Business}\n"
         "- {school: Example High School, degree: High School Diploma}\n", encoding="utf-8")
@@ -70,9 +69,10 @@ def test_the_two_are_kept_side_by_side(job_apply_home):
     assert len(config.saved_answers()) == 1
 
 
-def _age(options, over_18=None, over_21=None, label="Please indicate your age below", kind="select"):
+def _age(options, over_18=None, over_21=None, label="Please indicate your age below", kind="select",
+         **box):
     facts = {k: v for k, v in (("over_18", over_18), ("over_21", over_21)) if v is not None}
-    got = autofill.resolve_field({"id": "a", "kind": kind, "label": label, "options": options, "required": True},
+    got = autofill.resolve_field({"id": "a", "kind": kind, "label": label, "options": options, "required": True, **box},
                                  Profile({"work_authorization": facts}), {})
     return got.value if got else None
 
@@ -94,7 +94,8 @@ def test_an_age_list_is_answered_only_where_one_choice_is_certain():
 
 
 def test_a_subsidiaries_question_is_asked_with_no_offered(job_apply_home):
-    prof = Profile({"work_history": [{"company": "Acme Widgets", "title": "Operator"}]})
+    no_agency = {"agency_or_contract_work": False}
+    prof = Profile({"work_history": [{"company": "Acme Widgets", "title": "Operator"}], "history": no_agency})
     job = {"company": "Example Market"}
     label = "Have you ever worked for Example Market or any of its subsidiaries/affiliates?"
     field = {"id": "w", "kind": "radio_group", "label": label, "options": ["Yes", "No"], "required": True}
@@ -108,15 +109,14 @@ def test_a_subsidiaries_question_is_asked_with_no_offered(job_apply_home):
                   "Have you ever worked for Other Fab or any of its subsidiaries?"):
         assert autofill.suggested_no({**field, "label": other}, prof, job) is None, other
     for companies in (["Example Market"], ["Example Market Distribution"]):
-        theirs = Profile({"work_history": [{"company": c} for c in companies]})
+        theirs = Profile({"work_history": [{"company": c} for c in companies], "history": no_agency})
         assert autofill.suggested_no(field, theirs, job) is None, companies
     assert autofill.suggested_no(field, Profile({}), job) is None
 
 
 def test_the_card_carries_the_suggestion(srv, job_apply_home):
-    from job_apply.pipeline import Run
-
-    (job_apply_home / "profile.yaml").write_text("work_history:\n- {company: Acme Widgets, title: Operator}\n",
+    (job_apply_home / "profile.yaml").write_text("work_history:\n- {company: Acme Widgets, title: Operator}\n"
+                                              "history: {agency_or_contract_work: false}\n",
                                               encoding="utf-8")
     desk = Desk(srv)
     job = srv.add_job(url="https://example.com/w", title="Operator", company="Example Market")["job"]
@@ -221,3 +221,161 @@ def test_the_suggested_no_works_on_the_questions_sheet_too(srv, job_apply_home, 
             }""", r)
 
     assert run(go()) == ["No"]
+
+
+def _schools(*shown, label="Area of Study"):
+    """School blocks in the site's order: each a School box showing `shown`, and a field of study box."""
+    return [box for n, school in enumerate(shown, 1) for box in (
+        {"id": f"s{n}", "kind": "text", "label": "School", "section": f"Education {n}", "value": school,
+         "required": True},
+        {**_box(label, f"Education {n}"), "id": f"m{n}", "value": ""})]
+
+
+_KEPT = [{"match": "area of study", "question": "Area of Study", "answer": "General Studies", "section": "",
+          "study": "high_school"}]
+
+
+def _planned(fields, prof):
+    plan = autofill.plan_autofill(fields, prof, {"company": "Other Fab"})
+    return ({x["id"]: x["value"] for x in plan["to_fill"] if x["id"].startswith("m")},
+            [q["id"] for q in plan["needs_input"] if q["id"].startswith("m")])
+
+
+def test_a_field_of_study_goes_by_the_school_its_block_shows():
+    prof = _prof(_KEPT)  # (the profile: the university first; the site: the high school first)
+    assert _planned(_schools("Example High School", "Example State University"), prof) == (
+        {"m1": "General Studies", "m2": "Business"}, [])
+    for not_said in ("", "Other", "School not listed"):  # (the block's number, as before)
+        assert _planned(_schools(not_said, not_said), prof) == ({"m1": "Business", "m2": "General Studies"}, [])
+    assert _planned(_schools("Example Trade School", "Example State University"), prof) == ({"m2": "Business"}, ["m1"])
+    twice = Profile({"education_history": [_SCHOOLS[0], {**_SCHOOLS[0], "degree": "Master of Science"}]})
+    assert _planned(_schools("Example State University"), twice) == ({}, ["m1"])
+
+
+def test_both_studies_asked_on_one_card_are_each_kept_for_their_school(srv, job_apply_home):
+    (job_apply_home / "profile.yaml").write_text(
+        "education_history:\n- {school: Example State University, degree: Bachelor of Science}\n"
+        "- {school: Example High School, degree: High School Diploma}\n", encoding="utf-8")
+    desk = Desk(srv)
+    fields = _schools("Example High School", "Example State University")
+    asked = autofill.plan_autofill(fields, Profile.load(), {"company": "Example Market"})["needs_input"]
+    job = srv.add_job(url="https://example.com/h", title="Operator", company="Example Market")["job"]
+    run = Run(job["id"], "Operator", "Example Market", status="needs_you", need="questions",
+              questions=[q for q in asked if q["id"] == "m2"])
+    desk.applier.runs[job["id"]] = run
+    desk.answer(job["id"], [{"label": "Area of Study", "value": "Physics", "remember": True}])
+    assert [(a["answer"], a.get("study")) for a in config.saved_answers()] == [("Physics", None)]
+    assert autofill.resolve_field(_box("Major", "High School"), Profile.load(), {"company": "Other Fab"}) is None
+
+
+def test_every_read_of_a_page_tells_the_study_box_its_school():
+    told = autofill.in_rows(_schools("Example High School"), _prof(_KEPT))
+    assert told[1].get("school_shown") == "Example High School"
+    assert autofill.resolve_field(told[1], _prof(_KEPT), {}).value == "General Studies"
+
+
+@pytest.mark.parametrize("section", ["Graduate School 2", "Undergraduate School 2", "University Education 2",
+                                     "Vocational School 2", "Highest Education 2", "Reference School 2"])
+def test_a_blocks_number_says_a_high_school_only_under_a_plain_name(section):
+    assert autofill.resolve_field(_box("Major", section), _prof(_KEPT), {}) is None
+
+
+@pytest.mark.parametrize("section", ["Education 2", "School 2", "Education History 2", "Educational Background 2"])
+def test_a_plain_block_of_the_high_schools_takes_its_field_of_study(section):
+    assert autofill.resolve_field(_box("Major", section), _prof(_KEPT), {}).value == "General Studies"
+
+
+def test_an_entry_written_by_hand_never_reaches_a_high_schools_box():
+    hand = [{"match": "major|field of study", "answer": "Physics"}]
+    for section in ("High School", "Secondary Education", "GED"):
+        assert autofill.resolve_field(_box("Major", section), _prof(hand), {}) is None, section
+    old = [{"match": "major", "question": "Major", "answer": "General Studies", "section": "High School"}]
+    assert autofill.resolve_field(_box("Major", "High School"), _prof(old), {}).value == "General Studies"
+
+
+@pytest.mark.parametrize("section", ["Patients", "Equipment", "Child 1", "Patient Experience"])
+def test_an_age_under_another_things_section_is_asked(section):
+    assert _age(["Under 18", "18 or older"], True, section=section) is None
+
+
+def test_an_age_is_the_applicants_own_only_with_no_one_elses_mark():
+    assert _age(["Under 18", "18 or older"], True, whose="Reference") is None
+    for section in ("", "Personal Information", "General Questions", "Application", "Eligibility", "Screening",
+                    "Pre-Screening Questions"):
+        assert _age(["Under 18", "18 or older"], True, section=section) == "18 or older", section
+
+
+_SUBSIDIARY = {"id": "w", "kind": "radio_group", "options": ["Yes", "No"], "required": True,
+               "label": "Have you ever worked for Example Market or any of its subsidiaries/affiliates?"}
+
+
+@pytest.mark.parametrize("history, job_says", [
+    ({}, ""), ({"agency_or_contract_work": True}, ""),
+    ({"agency_or_contract_work": False, "all_employers_listed": False}, ""),
+    ({"agency_or_contract_work": False, "agency_placements": ["Example Market"]}, ""),
+    ({"agency_or_contract_work": False}, "Placed at Example Market"),
+])
+def test_no_is_not_offered_where_the_profile_may_say_otherwise(history, job_says):
+    prof = Profile({"work_history": [{"company": "Acme Widgets", "description": job_says}], "history": history})
+    assert autofill.suggested_no(_SUBSIDIARY, prof, {"company": "Example Market"}) is None
+
+
+@pytest.mark.parametrize("how", ["found, not used", "passed over", "doubted", "senders changed"])
+def test_a_mail_that_came_is_never_said_as_none_found(srv, job_apply_home, monkeypatch, how):
+    a, r = _waiting(srv, monkeypatch)
+    found = mailbox.Found("code", "123456", "mail.example.com", time.time()) if how == "found, not used" else None
+
+    def search(*args, **kwargs):
+        if how in ("passed over", "senders changed"):
+            kwargs["passed"].add("spent")
+        return found
+
+    async def peek(page):
+        return {"fields": [], "actions": []}, "Enter the code"
+
+    async def unused(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(mailbox, "search", search)
+    monkeypatch.setattr(a.srv.browser, "peek", peek)
+    monkeypatch.setattr(a, "_use_mail", unused)
+    if how == "doubted":  # (a code's page: only there can a code be another application's)
+        monkeypatch.setattr(a, "_code_boxes", lambda run, data: ["code"])
+        monkeypatch.setattr(a, "_others_code", lambda run, senders, others, doubts: doubts.append("another's"))
+    r.page = SimpleNamespace(is_closed=lambda: False, url="https://example.com/code")
+    r.mail_checked = 0.0
+    run(a._look_in_mail(r, None))
+    assert r.mail_looks == 1, r.mail_last
+    if how == "senders changed":
+        a._senders_changed(r)
+        assert not r.mail_passed
+    r.mail_doubt = ""
+    r.paused_at -= MAIL_READ_QUIET + 1
+    said = a.mail_wait(r)[1]
+    assert "looked in your inbox once" in said and "found no mail" not in said, said
+    json.dumps(r.public())
+    a._pause(r, "email_code", "The site emailed you a code.", code="email_code")  # (a new code's wait)
+    assert not r.mail_came
+
+
+def test_a_skills_block_stays_one_question_once_some_rows_are_answered():
+    asked = _skills(6)
+    said = _asks_said(asked)
+    card = Run(1, "Operator", "Example Market", status="needs_you", need="questions", questions=asked, reason=said)
+    assert reason_now(card, {0, 1}, False).startswith("1 question your profile doesn't answer.")
+
+
+def test_one_high_schools_answer_is_the_persons_other_high_schools_too():
+    two = Profile({"education_history": [{"school": "Example High School", "degree": "High School Diploma"},
+                                         {"school": "Example Adult School", "degree": "GED"}], "answers": _KEPT})
+    for n in (1, 2):
+        assert autofill.resolve_field(_box("Major", f"Education {n}"), two, {}).value == "General Studies"
+
+
+def test_an_ordinary_page_as_read_tells_the_study_box_its_school(job_apply_home):
+    from job_apply.pipeline import _rowed
+
+    told = _rowed({"fields": _schools("Example High School")})["fields"]
+    assert told[1].get("school_shown") == "Example High School"
+    plain = {"fields": _schools("")}
+    assert _rowed(plain) is plain

@@ -236,12 +236,12 @@ READING_SAYS = {"code": "Reading the emailed code from your inbox",
 
 def _looks_says(run: Run) -> str:
     """How often and when the inbox was read for an email that hasn't come: counts and times alone, never a subject, an
-    address or a mail's words. That nothing was found is said only where no mail of the site's senders was passed over
-    nor doubted."""
+    address or a mail's words. That nothing was found is said only where no mail of the site's senders may have come
+    in this wait: found, passed over, doubted or another job's."""
     if not run.mail_looks or not run.mail_read_at:
         return ""
     times = "once" if run.mail_looks == 1 else f"{run.mail_looks} times"
-    none = "" if run.mail_passed or run.mail_doubt or run.code_refused_at else \
+    none = "" if run.mail_came or run.mail_passed or run.mail_doubt or run.code_refused_at else \
         ", and found no mail from this site's known senders"
     return (f" The desk looked in your inbox {times}, last at "
             f"{time.strftime('%H:%M', time.localtime(run.mail_read_at))}{none}.")
@@ -2161,6 +2161,7 @@ class Run:
     mail_last: str = ""
     # when the last of those looks that read the inbox was, for the card of an email that didn't come
     mail_read_at: float = 0.0
+    mail_came: bool = False  # a mail of its senders came in this wait, or may have, used or not
     # when its mail was last looked for (found or not); and how long its looks were held off meanwhile (another job
     # under way in a step that may email), and since when they are now: its waits don't run on while they are
     mail_looked: float = 0.0
@@ -2382,7 +2383,7 @@ class Run:
                                 "said_in", "listed", "first_step", "led_off",
                                 "hand_stop", "hand_press", "hand_heard", "hand_listening",
                                 "hand_bound", "learned_tried", "similar", "stop_boxes", "page_view",
-                                "offer_n", "mail_told", "mail_theirs", "mail_read_at",
+                                "offer_n", "mail_told", "mail_theirs", "mail_read_at", "mail_came",
                                 "mail_texted", "mail_doubt", "code_lost", "form_shapes", "rechecked", "before_apply",
                                 "filled_with", "mail_seen", "wont_take", "wants_resume", "carried_for",
                                 # (the person's answers for this application alone, as typed on its card: never sent
@@ -2758,8 +2759,9 @@ def _never_kept(q: dict[str, Any]) -> bool:
     return bool(kept_for_one_application(label, str(q.get("kind") or "text"), q) or asks_citizenship_status(label))
 
 
-def _asks_said(asks: list[dict[str, Any]]) -> str:
-    """What a questions card says of the questions it asks: how many, and what becomes of the answers."""
+def _asks_said(asks: list[dict[str, Any]], whole: list[dict[str, Any]] | None = None) -> str:
+    """What a questions card says of the questions it asks: how many, and what becomes of the answers. `whole`: all
+    the card's questions, where `asks` are those left of them (asked_count)."""
     them = "it" if len(asks) == 1 else "them"
     # (an optional question of theirs alone, an ID at this employer: Save and carry on with it left empty leaves it
     # empty)
@@ -2779,7 +2781,7 @@ def _asks_said(asks: list[dict[str, Any]]) -> str:
     # quoted on the card)
     agreeing = sum(bool(q.get("theirs")) for q in asks)
     why = (f"{len(asks)} {'box is' if len(asks) == 1 else 'boxes are'} yours to agree to" if agreeing == len(asks)
-           else f"{_count(asked_count(asks), 'question')} your profile doesn't answer"
+           else f"{_count(asked_count(asks, whole), 'question')} your profile doesn't answer"
            + (f" ({agreeing} of them yours to agree to)" if agreeing else ""))
     return (f"{why}. Answer {them} here: the desk fills "
             f"{them} in{keeps}"
@@ -2796,11 +2798,11 @@ def reason_now(run: Run, before: Collection[int], resume: bool, by_itself: bool 
     left = [q for i, q in enumerate(run.questions) if i not in before and not q.get("in_browser")]
     said = run.reason
     if before and run.need == "questions":
-        said = said.replace(_asks_said(asked), _asks_said(left) if left else
+        said = said.replace(_asks_said(asked), _asks_said(left, asked) if left else
                             "Everything it asks is answered from before. Press Save and carry on.")
     elif before:
         for noun in ("question", "other question"):
-            said = said.replace(_also_asks(asked_count(asked), noun), _also_asks(asked_count(left), noun))
+            said = said.replace(_also_asks(asked_count(asked), noun), _also_asks(asked_count(left, asked), noun))
     if run.wants_resume and resume:
         said = _NO_RESUME.sub(". You have a resume now: press Carry on, and it goes in.", said)
         said = said.replace(f" {ADD_RESUME_ASKS}", "").replace(f" {ADD_RESUME}", "")
@@ -7661,7 +7663,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._code_holds()["limited"][key] = time.time() + LIMITED_HOLD
             self._keep_code_holds()
         run.mail_told, run.mail_theirs, run.mail_texted, run.mail_looks = False, False, False, 0
-        run.mail_read_at = 0.0
+        run.mail_read_at, run.mail_came = 0.0, False
         run.mail_passed = set()
         run.mail_looked, run.mail_held, run.mail_held_at = 0.0, 0.0, 0.0
         run.mail_mate, run.mail_turn_at, run.mail_wants, run.tab_url = False, 0.0, "", ""
@@ -16273,15 +16275,17 @@ def question_key(label: str) -> str:
 
 def _rowed(data: dict[str, Any]) -> dict[str, Any]:
     """One of Phenom's pages as read, a row's boxes under their row's section, as the plan names them: the person's
-    answers, and what went in, are found by it. Any other page is as it was."""
+    answers, and what went in, are found by it. Any other page is as it was, but for a school block's field-of-study
+    box, told the school its block shows (autofill.with_schools)."""
     if not any(isinstance(f, dict) and f.get("phenom") for f in data.get("fields") or []):
-        return data
+        fields = data.get("fields") or []
+        return data if (told := autofill.with_schools(fields)) == fields else {**data, "fields": told}
     return {**data, "fields": in_rows(data["fields"], config.Profile.load())}
 
 
 # What a box read on the page is asked with on the card
-_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "multiple", "role", "twin", "row_text",
-                  "skill_row", "site_adds", "take_out")
+_QUESTION_KEYS = ("id", "school_shown", "kind", "label", "section", "sublabel", "options", "multiple", "role", "twin",
+                  "row_text", "skill_row", "site_adds", "take_out")
 
 
 # An error as the browser raises it for a choice it couldn't find, and any error's own type before its words
