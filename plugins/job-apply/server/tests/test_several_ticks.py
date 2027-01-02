@@ -106,3 +106,17 @@ def test_one_choice_the_group_lacks_ticks_nothing(srv):
 def test_several_answers_in_a_box_to_type_in_are_words(srv):
     (_, typed), said = filled(srv, "site/several-ticks-ticked.html", [["Days"], ["Days", "Nights"]])
     assert typed == "Days, Nights", said
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_a_question_the_site_does_not_require_is_said_to_be_optional(srv, job_apply_home, monkeypatch):
+    data = _stops_state(similar=False)
+    q = next(r["run"] for r in data["listings"] if r.get("run") and r["run"]["job_id"] == 1)["questions"][1]
+    q.update(label="Do you keep a tidy bench?", kind="radio_group", options=["Yes", "No"], required=False,
+             optional=True)
+
+    async def go():
+        async with _card(srv, monkeypatch, data) as (page, _):
+            return await page.inner_text('form[data-answer="1"]')
+
+    assert "Do you keep a tidy bench? (optional)" in run(go())

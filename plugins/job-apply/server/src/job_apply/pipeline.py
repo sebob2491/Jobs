@@ -12660,8 +12660,10 @@ def _applies_by_chat(data: dict[str, Any], over: Any) -> bool:
 
 
 def _open_questions(data: dict[str, Any]) -> list[dict[str, Any]]:
-    """The questions a page still shows with no answer, required or not, as a card asks them."""
-    return [{**asked_with(f, _QUESTION_KEYS), "required": True} for f in _application_boxes(data)
+    """The questions a page still shows with no answer, as a card asks them: one the site doesn't require is marked
+    optional, the person's to leave."""
+    return [{**asked_with(f, _QUESTION_KEYS), "required": bool(f.get("required")),
+             **({} if f.get("required") else {"optional": True})} for f in _application_boxes(data)
             if not (f.get("aside") or f.get("disabled") or f.get("readonly") or _page_chrome(f))
             and f.get("kind") not in ("file", "password", "checkbox") and clean_label(f.get("label") or "")
             and (is_empty_value(f.get("value")) or unset_choice(f))]

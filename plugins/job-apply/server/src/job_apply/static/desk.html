@@ -3410,6 +3410,7 @@ function question(jobId, q, i, repeated = false, company = "") {
   // country picked)
   const place = q.whose || q.section;  // (the past job's name, where the form shows one the profile doesn't have)
   const where = `${place ? `${esc(place)}: ` : ""}${esc(q.label)}${q.sublabel ? ` (${esc(q.sublabel)})` : ""}`
+    + (q.optional ? " (optional)" : "")
     + (q.group ? ` (for ${esc(q.group)})` : "")
     + (q.skill_row ? ` (your level at “${esc(q.skill_row)}”)` : q.row_text ? ` (in the row “${esc(q.row_text)}”)`
       : q.after ? ` (the one after “${esc(q.after)}”)` : "");

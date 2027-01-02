@@ -19,7 +19,8 @@ def test_no_name_and_a_button_that_may_send_is_not_ready(srv):
     assert (first["status"], first["code"], sent) == ("needs_you", "not_ready", 0), (first, r.log)
     assert "isn't sure this is the whole application" in first["reason"], first
     assert "then press Carry on" in first["reason"], first
-    assert any("tidy bench" in q for q in asked(r)), r.questions  # (optional, and asked all the same)
+    bench = next(q for q in r.public()["questions"] if "tidy bench" in q["label"])
+    assert (bench["required"], bench.get("optional")) == (False, True), bench  # (optional, and asked all the same)
 
 
 def test_an_answer_given_on_that_card_goes_in(srv):
