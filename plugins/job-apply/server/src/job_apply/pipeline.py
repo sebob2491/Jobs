@@ -2056,6 +2056,7 @@ class Run:
     # the employer's own mail domains, from its list (looked up once), and _another_employers_mail's answer for this
     # job (False: not looked up yet): the desk's own, never in public() (a frozenset and a function aren't JSON's)
     employer_mail: frozenset[str] | None = None
+    mail_named: frozenset[str] = frozenset()  # domains named for this job alone (its employer has no name)
     mail_passed: set[str] = field(default_factory=set)  # why mail from an allowed sender wasn't used (PASSED_SAYS)
     others_mail: Any = False
     # what the desk's looks in the inbox came to, for the live check's LIVE_INBOX line (not the person's)
@@ -2241,7 +2242,8 @@ class Run:
                                 "entries_whole",
                                 "take_out", "took_out", "row_pressed", "rows_left", "skill_words",
                                 "account_answers", "past_places", "ends_looked", "form_at", "left_wrong",
-                                "employer_mail", "mail_passed", "others_mail", "went_in", "left_page", "begun_before",
+                                "employer_mail", "mail_named", "mail_passed", "others_mail", "went_in", "left_page",
+                                "begun_before",
                                 "cards_open", "cards_by_hand",
                                 "agreed", "draft_pages",
                                 "submit_pressed",

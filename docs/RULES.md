@@ -288,15 +288,17 @@ a shorter line elsewhere, or not having been read.
     one, its card names them and says no other address is read; a mail from one of them that wasn't used is said in
     words, never with its code or subject. Only the person may add a domain, on that card ("It came from ..."), with
     the page's own key: never Claude, a list update or a web page. It is kept for that employer alone
-    (`mail_from.json`), and never a public mail service's, their own address's or anything but a plain domain. The desk
+    (`mail_from.json`), and never a public mail service's, their own address's, a shared ending's or host's, or anything but a plain domain; they can remove it there. Under a
+    placeholder employer name ("Confidential") it is taken for that job alone and not kept. The desk
     reads no more of the inbox to find it out. A job system's shared domain named this way still goes by the subject
     (another employer's named there is passed over);
   - the employer's own domain may mail its customers their sign-in codes too, so its mail (and one the person
     named) comes after the job system's (a sender under one of the system's domains is the system's): the system's
     own wins, even when older, unless the site turned its code down
     or it was used. A code from such a domain is passed over, and the card says so, where its words are about another
-    kind of account (a customer's, bank, guest, rewards or billing one, or "sign in to your ... account") with nothing
-    of a job, application, candidate, career or "confirm your identity";
+    kind of account (a customer's, bank, guest, rewards, billing, card or loan one, or "sign in to your ... account";
+    the employer's own name aside) with nothing of a job, application, candidate, career, talent, employment or hiring
+    in its subject or in or beside the code's sentence, nor "confirm your identity" there away from banking and guests;
   - never ask for a password in chat (the desk page holds them).
   - a site password is shown on the desk page only when the person presses Show or Copy there, on a desk opened on
     its own (never inside Claude); the inbox app password and the API key are never shown, and the password routes

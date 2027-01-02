@@ -91,6 +91,9 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     its settings in desk.json, why it does nothing (`why_not`), how it slows and stops itself (from the ledger and the
     history), and `/api/autopilot`; what a restart or a closed browser does to its jobs is pipeline's
     (`_restore_job`, `_fill_again`, `_again_later`);
+  - `mail_from.json` (the desk's own folder, not the repo): the sender domains the person named on a job's card, by
+    employer; written only by that card's routes (`name_mail_domain`, `forget_mail_domain`), never under a
+    placeholder employer name.
   - `mailbox.py`: emailed codes, and the confirmation and password-reset links (one message's checks, `pick`, shared
     with the messages Claude reads in Gmail for the desk's mail requests: `pipeline_mail.MailAsk`, `mail_requests`,
     `give_mail`, and `mailwatch.py`, the `job-apply-wait-mail` watch Claude runs in the background). Where one

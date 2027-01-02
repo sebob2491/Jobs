@@ -83,7 +83,8 @@ _STARTS = frozenset({"resume", "retry", "submit", "round", "usual_resume", "lett
 # The job actions that are the person's own presses for a job (Applier.touched counts each); not Show, a round's tab,
 # or the report, which open or read things and decide nothing
 _TOUCHES = frozenset({"resume", "retry", "later", "skip", "unskip", "submit", "usual_resume", "letter_ok",
-                      "letters_off", "apply_anyway", "applied", "apply_again", "went_in", "mail_from"})
+                      "letters_off", "apply_anyway", "applied", "apply_again", "went_in", "mail_from",
+                      "mail_forget"})
 OPEN_URL_MOST = 2000  # the longest address /api/open hands to the person's usual browser
 # The desk's own window is started with a one-time code in its address, never the page's key: a program's command
 # line can be read by the computer's other accounts for as long as it runs. A code is good for one use and this many
@@ -1619,6 +1620,9 @@ class Desk:
             elif action == "mail_from":  # "It came from ...": where the emailed code's mail came from, as they saw
                 said = (await self._body(request)).get("domain")
                 return JSONResponse({"ok": True, "note": a.name_mail_domain(job_id, str(said or ""))})
+            elif action == "mail_forget":  # "Remove" beside a domain they named
+                said = (await self._body(request)).get("domain")
+                return JSONResponse({"ok": True, "note": a.forget_mail_domain(job_id, str(said or ""))})
             elif action == "retry":  # Try now, on a job waiting to be tried again after the site's error
                 a.retry_now(job_id)
             elif action == "later":
@@ -4230,6 +4234,7 @@ class Desk:
             shown["texted"] = self.applier.runs[waiting].mail_texted  # (a code sent to the phone: no inbox has it)
             shown["gmail_note"] = self.applier.gmail_note(waiting)  # (and why Claude no longer does, when it doesn't)
             shown["mail_from"], shown["mail_passed"] = self.applier.mail_from_shown(self.applier.runs[waiting])
+            shown["mail_named"] = self.applier.mail_named_shown(self.applier.runs[waiting])
         made = self._rows(prof, profile_problem, settings, t, self.seen_since)
         seen, home, home_problem = made["seen"], made["home"], made["home_problem"]
         rows = _Rows(made, runs)

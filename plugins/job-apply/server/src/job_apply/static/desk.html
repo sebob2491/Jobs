@@ -3474,6 +3474,15 @@ document.addEventListener("submit", async (e) => {
   } catch (err) { toast(err.message || "That wasn't kept."); }
 });
 
+document.addEventListener("click", async (e) => {
+  const button = e.target.closest?.("[data-mail-forget]");
+  if (!button) return;
+  try {
+    const out = await api(`/api/job/${button.dataset.job}/mail_forget`, {domain: button.dataset.mailForget});
+    toast(out.note);
+  } catch (err) { toast(err.message || "That wasn't removed."); }
+});
+
 // Suggested answers (similar.py): a question the desk found to mean the same as one the person answered before has
 // `similar` in its run. The earlier question and the person's answer come only from /api/similar, asked once per
 // job when a question first shows it (and again when the set of offered questions changes, or the card is drawn
@@ -4483,7 +4492,7 @@ const ROW_ICON = {questions: ["i-ask", "indigo"], sign_in: ["i-key", "amber"], e
   maybe_duplicate: ["i-alert", "amber"], posting_changed: ["i-alert", "amber"]};
 // (whose mail the desk looks for while a job waits for an emailed code, and where the person says theirs came from)
 const mailSenders = (r) => r.status === "needs_you" && (r.mail_from || []).length
-  ? `<div data-mail-senders><p class="small">The desk looks for mail from ${esc(r.mail_from.join(", "))}. A code from any other address isn't read.</p>${r.mail_passed ? `<p class="small">${esc(r.mail_passed)}</p>` : ""}<form data-mail-form="${r.job_id}"><label class="small">It came from <input data-mail-domain="${r.job_id}" placeholder="example.com" autocomplete="off" spellcheck="false" maxlength="100"></label> <button class="btn sm" type="submit">Look again</button></form></div>` : "";
+  ? `<div data-mail-senders><p class="small">The desk looks for mail from ${esc(r.mail_from.join(", "))}. A code from any other address isn't read.</p>${(r.mail_named || []).map((d) => `<p class="small">You added ${esc(d)}. <button class="btn sm" type="button" data-mail-forget="${esc(d)}" data-job="${r.job_id}">Remove</button></p>`).join("")}${r.mail_passed ? `<p class="small">${esc(r.mail_passed)}</p>` : ""}<form data-mail-form="${r.job_id}"><label class="small">It came from <input data-mail-domain="${r.job_id}" placeholder="example.com" autocomplete="off" spellcheck="false" maxlength="100"></label> <button class="btn sm" type="submit">Look again</button></form></div>` : "";
 function taskCard(r, list) {
   const [said, cls] = runPill(r);
   // (its emailed code or link, asked of Claude in the chat: read through the Gmail connector, typed in by the desk)

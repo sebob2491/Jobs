@@ -421,7 +421,8 @@ def search(address: str, password: str, since: float, allowed: set[str], want: s
            look_back: float = LOOK_BACK, others: Callable[[str, str], bool] | None = None,
            split: float | None = None, spent: Callable[[str, str, float], bool] | None = None,
            passed: set[str] | None = None, own: set[str] | frozenset[str] = frozenset(),
-           system: set[str] | frozenset[str] = frozenset()) -> Found | None:
+           system: set[str] | frozenset[str] = frozenset(),
+           employer: str = "") -> Found | None:
     """The newest code (want="code"), confirmation link (want="link") or password reset link
     (want="reset") from an allowed
     sender that arrived after `since` (a time.time()) less `look_back`, and before `before`
@@ -434,12 +435,14 @@ def search(address: str, password: str, since: float, allowed: set[str], want: s
     box, host = connect(address, password)
     try:
         args = (since, allowed, want, allowed_link, before, look_back)
-        found = _scan(box, "INBOX", *args, others=others, split=split, spent=spent, passed=passed, own=own, system=system)
+        found = _scan(box, "INBOX", *args, others=others, split=split, spent=spent, passed=passed, own=own,
+                      system=system, employer=employer)
         if found is None or _theirs(found.sender, own, system):
             try:
                 junk = junk_folder(box)
                 spam = _scan(box, quoted(junk), *args, signed_only=True, others=others,
-                             split=split, spent=spent, passed=passed, own=own, system=system) if junk else None
+                             split=split, spent=spent, passed=passed, own=own, system=system,
+                             employer=employer) if junk else None
             except imaplib.IMAP4.error:  # a Spam folder that won't open: the inbox's answer stands
                 spam = None
             if spam is not None and (found is None or not _theirs(spam.sender, own, system)
@@ -470,7 +473,8 @@ def _scan(box: imaplib.IMAP4, folder: str, since: float, allowed: set[str], want
           signed_only: bool = False, others: Callable[[str, str], bool] | None = None,
           split: float | None = None, spent: Callable[[str, str, float], bool] | None = None,
           passed: set[str] | None = None, own: set[str] | frozenset[str] = frozenset(),
-           system: set[str] | frozenset[str] = frozenset()) -> Found | None:
+           system: set[str] | frozenset[str] = frozenset(),
+           employer: str = "") -> Found | None:
     """search's answer from one folder. `signed_only` (the Spam folder, where mail that only claims a
     sender ends up): only mail the mail service found really sent from its sender's domain (DMARC, or
     DKIM signed by that domain, in its Authentication-Results)."""
@@ -505,7 +509,8 @@ def _scan(box: imaplib.IMAP4, folder: str, since: float, allowed: set[str], want
             texts, links = _parts(msg)
             value = found_in(want, str(msg.get("Subject") or ""), texts, links, allowed_link)
             subject = str(msg.get("Subject") or "")
-            another = want == "code" and _theirs(sender, own, system) and other_account(subject, texts)
+            another = (want == "code" and bool(value) and _theirs(sender, own, system)
+                       and other_account(subject, texts, value or "", employer))
         except Exception:  # a malformed message: the next one
             continue
         if value and another:
@@ -560,17 +565,42 @@ def note_passed(passed: set[str] | None, sender: str, subject: str, received: fl
 
 
 # An employer's own domain may mail its customers their sign-in codes too (a bank's, a hotel's): by its words, a mail
-# about another kind of account. Never one with anything of a job in it
-_OTHER_ACCOUNT = re.compile(r"\b(?:customers?|bank(?:ing)?|guests?|rewards?|billing|loyalty|membership|"
-                            r"(?:credit|debit) card)\b|"
+# about another kind of account. Not one with anything of a job in its subject, or in or beside the code's own sentence
+# (a footer's "Careers" says nothing of whose code it is)
+_OTHER_ACCOUNT = re.compile(r"\b(?:customers?(?!\s+(?:service|support|care)\b)|bank(?:ing)?|guests?|rewards?|billing|"
+                            r"loyalty|membership|(?:credit|debit) card|(?:card|loan) application|"
+                            r"cuenta\s+(?:de\s+cliente|bancaria))\b|"
                             r"\b(?:sign|log)[\s-]*(?:in|on)\s+(?:in)?to\s+your\s+(?:[\w'.&-]+\s+){0,5}account\b", re.I)
-_OF_A_JOB = re.compile(r"\b(?:jobs?|appl(?:y|ied|ying|icant|ication)\w*|candidates?|careers?|recruit\w*|hiring)\b|"
-                       r"confirm\s+your\s+identity", re.I)
+# (no bare "apply": "terms apply". An "application" for a card or a loan isn't a job's)
+_OF_A_JOB = re.compile(r"\b(?:jobs?|appli(?:ed|cants?)|applying|candidates?|careers?|recruit\w*|hiring|talent|"
+                       r"employment|(?<!card )(?<!loan )applications?"
+                       r"(?!\s+for\s+(?:(?:a|an|your)\s+)?(?:\w+\s+){0,2}(?:card|loan)))\b", re.I)
+_CONFIRM_IDENTITY = re.compile(r"confirm\s+your\s+identity", re.I)  # (a job system's words, and a bank's)
+_NOT_A_JOBS_IDENTITY = re.compile(r"\b(?:online\s+banking|guests?|rewards?)\b", re.I)
+_SENTENCES = re.compile(r"(?<=[.!?])\s+|\n\s*\n|[|\u2022]")
+_LEGAL_ENDING = re.compile(r"[,\s]+(?:incorporated|inc|llc|ltd|corporation|corp|company|co|plc|n\.?a)\.?$", re.I)
 
 
-def other_account(subject: str, texts: list[str]) -> bool:
-    words = " ".join([subject, *texts])
-    return bool(_OTHER_ACCOUNT.search(words)) and not _OF_A_JOB.search(words)
+def other_account(subject: str, texts: list[str], code: str, employer: str = "") -> bool:
+    """Is a mail's `code` for another kind of account than a job application's? The employer's own name is no such
+    word (an employer may be "Example Bank")."""
+    name = _LEGAL_ENDING.sub("", employer.strip()).split()
+    named = re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, name)) + r"(?!\w)", re.I) if name else None
+
+    def unnamed(text: str) -> str:
+        return named.sub(" ", text) if named else text
+
+    if not _OTHER_ACCOUNT.search(unnamed(" ".join([subject, *texts]))):
+        return False
+    near = [subject]
+    for text in texts:
+        parts = [p for p in _SENTENCES.split(text) if p.strip()]
+        for i, part in enumerate(parts):
+            if code in part:
+                near += parts[max(0, i - 1): i + 2]
+    words = unnamed("\n".join(near))
+    return not (_OF_A_JOB.search(words)
+                or _CONFIRM_IDENTITY.search(words) and not _NOT_A_JOBS_IDENTITY.search(words))
 
 
 def _theirs(sender: str, own: set[str] | frozenset[str], system: set[str] | frozenset[str]) -> bool:
@@ -612,7 +642,8 @@ def pick(mails: list[Mail], since: float, allowed: set[str], want: str,
          look_back: float = LOOK_BACK, others: Callable[[str, str], bool] | None = None,
          split: float | None = None, spent: Callable[[str, str, float], bool] | None = None,
          passed: set[str] | None = None, own: set[str] | frozenset[str] = frozenset(),
-           system: set[str] | frozenset[str] = frozenset()) -> Found | None:
+           system: set[str] | frozenset[str] = frozenset(),
+           employer: str = "") -> Found | None:
     """search's answer from messages read elsewhere (the Gmail connector's, handed to the desk by Claude): the newest
     code, link or reset that passes the very checks search makes (in_window, then found_in), or None."""
     wanted = []
@@ -626,7 +657,8 @@ def pick(mails: list[Mail], since: float, allowed: set[str], want: str,
             value = found_in(want, m.subject, m.texts, m.links, allowed_link)
         except Exception:  # an odd message: the next one
             continue
-        if value and want == "code" and _theirs(m.sender, own, system) and other_account(m.subject, m.texts):
+        if (value and want == "code" and _theirs(m.sender, own, system)
+                and other_account(m.subject, m.texts, value, employer)):
             if passed is not None:
                 passed.add("account")
             continue
