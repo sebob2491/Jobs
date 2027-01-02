@@ -100,7 +100,6 @@ _IT_DOES = {
     "profile shown": "lets employers find your profile",
     BEYOND_CHECK: "agrees to more than the background check",
     "terms": "accepts terms that are yours to read each time",
-    "signature": "signs or certifies in your name",
 }
 _SIGNS_UP = "signs you up for their messages"
 
@@ -460,18 +459,6 @@ _HOW_REACHED = re.compile(r"\b(?:preferred|best)\b.{0,20}\b(?:contact|way to rea
                           r"should we|do you prefer|can we)\b.{0,20}\b(?:contact|reach)|\bbest way to reach\b", re.I)
 
 
-# A box to type in whose own words say that what is typed signs or certifies ("By typing my name, I certify that all
-# statements herein are true"; "READ CAREFULLY BEFORE SIGNING"): given at one employer, it was typed at another (the
-# owner's desk, Jan 1)
-_TYPED_TO_SIGN = re.compile(
-    r"\bby (?:typing|entering|signing|printing|providing|writing|inserting|submitting)\b[^.?]{0,60}"
-    r"\b(?:names?|initials|signature)\b|"
-    r"\b(?:type|enter|print|write|sign)\b[^.?]{0,40}\b(?:name|initials)\b[^?]{0,80}"
-    r"\b(?:to|as|as an?|as your|and|you|i) (?:certif|agree|attest|acknowledg|affirm|declar|confirm|sign)|"
-    r"\b(?:i|undersigned) (?:\w+ )?(?:certify|attest|declare|swear|affirm|acknowledge|agree|consent|authori[sz]e)\b|"
-    r"\bbefore (?:you )?sign(?:ing)?\b", re.I)
-
-
 def agrees_to(f: dict[str, Any], answer: Any) -> str | None:
     """What giving a box this answer would agree to that the desk never agrees to for the person (never.py's kinds, or
     UNSAID for a tick whose words above it aren't known), or None: for an answer the person gives on a card, which is
@@ -503,9 +490,7 @@ def agrees_to(f: dict[str, Any], answer: Any) -> str | None:
         ticked = answer if isinstance(answer, (list, tuple)) else [str(answer)]
         if all(_REFUSED.match(str(v)) for v in ticked):
             return None
-    elif kind not in _TICKS:  # (a box to type in: only an answer that says it agrees, or a name that signs)
-        if not fact and _TYPED_TO_SIGN.search(label):
-            return "signature"
+    elif kind not in _TICKS:  # (a box to type in: only an answer that says it agrees)
         if polarity(answer) is not True and not _AGREED.match(str(answer).strip()):
             return None
         kind = "combobox"
