@@ -61,7 +61,8 @@ _PLACEHOLDER_VALUES = re.compile(
     r"^([-\u2013\u2014]+\s*)?((please )?(select|choose|pick)( one| an? (option|item|value|answer|response|state|"
     r"country|year|month))?( (state|country|year|month|from (the )?list|below))?( \.\.\.|\.\.\.|…)?|"
     r"|(please )?make a selection|none selected|no selection)(\s*[-\u2013\u2014]+)?$|"
-    r"^([-\u2013\u2014]+|mm/dd/yyyy|mm/yyyy)$",  # "No Selection": SuccessFactors' empty dropdowns
+    r"^([-\u2013\u2014]+|mm/dd/yyyy|mm/yyyy)$|"  # "No Selection": SuccessFactors' empty dropdowns
+    r"^(country|dial(l?ing)?|calling) code$",  # (Oracle's phone code list, nothing picked yet)
     re.I,
 )
 # whole words: "Yuma, AZ", "Yearly" and "Yesterday" aren't a yes
@@ -1245,6 +1246,13 @@ def canonical_country(country: Any) -> str:
         if n in group:
             return max(group, key=len)
     return n
+
+
+def _a_code_list(field: dict) -> bool:
+    """A list of phones' country codes: on its "Country code" placeholder, or every choice one with its dial code."""
+    options = [str(o) for o in field.get("options") or [] if not is_empty_value(o)]
+    return bool(re.fullmatch(r"(?:country|dial(?:l?ing)?|calling) code", str(field.get("value") or "").strip(), re.I)) \
+        or bool(options) and all(re.search(r"\+\s?\d", o) for o in options)
 
 
 def _phone_code(prof: Profile, job: dict) -> str | None:
@@ -6425,6 +6433,10 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         # Country Code): the profile's phone, without its dial code where the site asks for the national number
         national = field["autocomplete"] != "tel"
         ans = Answer(_phone(prof, job, "phone number without country code" if national else "phone number"), "phone")
+    if ans is not None and ans.rule == "phone" and kind in ("select", "listbox", "combobox") \
+            and _a_code_list(field):
+        # (Oracle's list of country codes, labelled "Phone Number" as the number's box beside it is)
+        ans = Answer(_phone_code(prof, job), "phone_code")
     if ans is None or ans.value is None or ans.value == "":
         return None
 

@@ -15481,6 +15481,8 @@ def _went_changed(run: Run, changes: list[tuple[dict[str, Any], Any, Any]], page
 
     def said(box: dict[str, Any], value: Any) -> str:
         _, words = _went_value(box, value, "")
+        # (a list's own placeholder, "Country code", is no answer it held)
+        words = "" if isinstance(value, str) and is_empty_value(value) else words
         words = words or "(empty)"
         return words if len(words) <= WENT_CHANGED_CHARS else words[:WENT_CHANGED_CHARS - 1].rstrip() + "…"
     for box, old, new in changes:
@@ -15489,7 +15491,8 @@ def _went_changed(run: Run, changes: list[tuple[dict[str, Any], Any, Any]], page
             continue
         named = _box_said(box)
         label = f"{named['section']}: {named['label']}" if named["section"] else named["label"]
-        run.went_in.change(f"{label}: {said(box, old)} → {said(box, new)}")
+        if (was := said(box, old)) != (is_now := said(box, new)):
+            run.went_in.change(f"{label}: {was} → {is_now}")
 
 
 # A saved draft's answers the desk changed, kept in the job's own folder (beside submission.json) so a restart of the
