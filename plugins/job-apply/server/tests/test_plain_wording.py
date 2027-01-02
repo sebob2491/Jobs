@@ -42,8 +42,7 @@ ALLOWED = [
     ("pipeline_mail.py", "The desk can't watch your inbox until profile.yaml reads again: "),
     # the profile's codes for what it still needs (Profile.missing_required, profile_gaps): data the page puts into
     # words (desk.html's profileField), never said as they are
-    ("config.py", "documents.resume (file not found: "),
-    ("config.py", "documents.{} (file not found: "),
+    ("config.py", "documents.{} ({})"),
     # the settings' warnings: a line of the profile that does nothing, said with the key the person wrote
     ("config.py", "Unknown settings.browser_channel "),
     ("config.py", "settings.cover_letter_model should be a model's name"),

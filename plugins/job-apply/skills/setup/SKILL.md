@@ -156,7 +156,8 @@ The page's setup does not ask for site passwords: with **Make my accounts** on, 
      that its information is true and complete (a Taleo "Statement of Truth", say), or their consent
      to the background check that comes with applying, noting each in the job's log. Never
      a newsletter, job alerts or a talent community, texts or automated calls, a legal
-     waiver, or the terms of their employment (an at-will acknowledgement is asked of them).
+     waiver, or the terms of their employment (a plain statement that employment is at will is agreed to;
+     one with anything more beside it is asked of them).
      It's true because every answer comes from their profile or from them. Any other dialog
      over a form waits for them, and practice mode never agrees. Ask whether that's all
      right, and write `settings.accept_notices: true` or `false` as they say (`false`: the
@@ -249,6 +250,13 @@ The page's setup does not ask for site passwords: with **Make my accounts** on, 
      temp or an intern (`history.agency_or_contract_work`: `true` if any was, `false` if none). Write
      `true` or `false`. They let the desk answer "No" to "Have you worked for us before?"; without them
      it asks.
+   - Only where that is `true` (`setup_status`'s `history:` then lists `agency_placements` and
+     `all_agency_placements_listed`): ask the person for every company they worked at through a staffing agency,
+     as a contractor or a temp, or as an intern (where they were placed, not the agency), and write the names in
+     `history.agency_placements` (`[]` only when they say there are none beyond their employers). Then ask, as its
+     own question, whether that list is whole (`history.all_agency_placements_listed`: `true` or `false`). Both
+     come from the person alone: never fill or guess either from the resume. Without both, the desk asks
+     "Have you worked here before?" each time.
    - The desk's own page asks all of these on its Common questions card (under "About your
      background"), so the person may answer there instead; each answer is written to the same
      lines of the profile.

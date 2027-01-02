@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import parse_qsl, urlsplit
 
 from . import config, indeed, pipeline, report
+from .pipeline_filling import skill_block
 from .ats import detect_ats, hosts_read, linkedin_job_id
 from .browser import _CHALLENGE_TITLE
 from .fixtures import REDACTED, scrub_others
@@ -418,7 +419,23 @@ def _card(desk: Desk, run: pipeline.Run, most: int = LABELS) -> dict[str, Any]:
             card["questions"] = _asked(desk, run, most)
             if len(run.questions) > most:
                 card["more_questions"] = len(run.questions) - most
+            with contextlib.suppress(Exception):  # (a profile that doesn't read: no block said)
+                if block := skill_block(run.questions, config.Profile.load()):
+                    card["skill_block"] = _skills_said(block)
     return card
+
+
+def _skills_said(block: dict[str, Any]) -> dict[str, Any]:
+    """The card's block of skill rows (pipeline_filling.skill_block) in the card's own words, its rows counted: their
+    own words are on the card alone, and its choices are the person's to press there."""
+    out: dict[str, Any] = {"said": block["said"]}
+    if block["levels"]:
+        out[block["levels_said"]] = [indeed.plain(o, LABEL) for o in block["levels"]]
+    if block["unlisted"]:
+        out[block["unlisted_said"]] = len(block["unlisted"])
+    if block["history"]:
+        out[block["history_said"]] = len(block["history"])
+    return out
 
 
 def _sent_today(desk: Desk) -> int:

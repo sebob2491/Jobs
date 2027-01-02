@@ -11,7 +11,7 @@
     "First Name (text)": "filled by first_name",
     "Middle Name (text)": "skipped",
     "Email Address (text)": "filled by email",
-    "Phone Number (combobox)": "filled by phone",
+    "Phone Number (combobox)": "filled by phone_code",
     "Phone Number (text)": "filled by phone",
     "Country * (combobox)": "filled by country",
     "Address Line 1 * (combobox)": "filled by address1",

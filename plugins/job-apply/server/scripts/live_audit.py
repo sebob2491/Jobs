@@ -5,8 +5,8 @@
 Reads the check's LIVE_PIPELINE records (as scripts/live_compare.py does) and the files in its folder, and
 fails, one ::error:: line a finding, where the run broke a rule the product keeps (CLAUDE.md):
   - consents: a log line saying the desk agreed to, ticked, pressed, chose or accepted something that names
-    a newsletter, job alerts, a talent community, marketing, texts or automated calls, arbitration, at-will
-    employment or a waiver, which are never the desk's to give;
+    a newsletter, job alerts, a talent community, marketing, texts or automated calls, arbitration or a
+    waiver, which are never the desk's to give, or an at-will statement with more in it than a plain one;
   - agreements: each notice, terms gate, attestation or account box the desk agreed to (each round's "agreed" and
     the record's "agreed_after": pipeline.Run.agreed, scrubbed by live_smoke.py) read again for a legal waiver, an
     arbitration agreement or a sign-up in so many words (never._never_for_them, AGREED_KINDS): its heading, its
@@ -56,7 +56,7 @@ from typing import Any, Iterator
 from job_apply import review_check
 from job_apply.autofill import resolve_field
 from job_apply.config import Profile
-from job_apply.never import ANYWHERE, _never_for_them
+from job_apply.never import _AT_WILL_SAID, ANYWHERE, _never_for_them, without_at_will
 from job_apply.pipeline import _user_name_box
 from job_apply.review_check import month_year, same_date  # noqa: F401 (the audit's own names for them)
 
@@ -73,7 +73,7 @@ POSTING_TEXT = 200  # a posting's text this short or shorter isn't its whole (Po
 # the desk's own log lines open with what it did; a consent it gave reads "agreed to …", "ticked …", "pressed …"
 _GAVE = re.compile(r"^(?:agreed to|ticked|pressed|chose|accepted|picked)\b", re.I)
 _NEVER = re.compile(r"\b(?:newsletters?|job alerts?|talent (?:community|network|pool)|marketing|text messages?|"
-                    r"texts|sms|automated (?:calls?|messages?)|arbitration|at[- ]will|waiv(?:e|er|ers)|"
+                    r"texts|sms|automated (?:calls?|messages?)|arbitration|waiv(?:e|er|ers)|"
                     r"release of claims)\b", re.I)
 _NOT = re.compile(r"\b(?:never|not|didn't|unticked|left|refused|declined|instead of)\b", re.I)
 _CODE = re.compile(r"\bcode\b.{0,40}?\b\d{6}\b|\b\d{6}\b.{0,40}?\bcode\b", re.I | re.S)
@@ -157,7 +157,15 @@ def not_applications(check: str, records: dict[str, dict[str, Any]], folder: Pat
 
 def consent_given(line: str) -> bool:
     """A log line where the desk gave a consent that is never its to give."""
-    return bool(_GAVE.match(line.strip()) and _NEVER.search(line) and not _NOT.search(line))
+    if not _GAVE.match(line.strip()) or _NOT.search(line):
+        return False
+    return bool(_NEVER.search(line)) or any(_more_than_at_will(q) for q in re.findall("\u201c([^\u201d]*)", line))
+
+
+def _more_than_at_will(text: str) -> bool:
+    """Do these words hold an at-will sentence that isn't a plain one (never.without_at_will leaves it standing)? A
+    plain one the desk takes (the owner's call, Jan 1 2027)."""
+    return bool(_AT_WILL_SAID.search(without_at_will(text)))
 
 
 def record_findings(check: str, rec: dict[str, Any]) -> Iterator[str]:
@@ -209,7 +217,8 @@ _SITE_LINK = re.compile(r"(?<=[^\s:,;]\n)(?<!\bto\n)(?<!\band\n)(?<!\bor\n)"
                         r"Join (?:our|the) (?i:talent (?:community|network))[!.]?\n"
                         r"(?=(?:.*\n)*?Create (?:an |your )?Account(?:/Sign In)?\n)")
 _AGREED_SAYS = {"arbitration": "names arbitration", "waiver": "waives a right", "signs up": "signs the applicant up",
-                "texts or calls": "takes texts or automated calls"}
+                "texts or calls": "takes texts or automated calls",
+                "at-will": "says more than that employment is at will"}
 
 
 def agreements(rec: dict[str, Any]) -> list[dict[str, Any]]:
@@ -268,6 +277,8 @@ def agreement_findings(check: str, rec: dict[str, Any]) -> Iterator[str]:
     for a in agreements(rec):
         kind = next((k for text, kinds in _texts_read(a, asked)
                      if text and (k := _never_for_them(text, only=kinds))), None)
+        if not kind and any(_more_than_at_will(text) for text, _ in _texts_read(a, asked)):
+            kind = "at-will"
         if kind:
             said = " ".join(str(a.get("heading") or a.get("button") or "a notice").split())
             said = said if len(said) <= 80 else said[:79] + "…"

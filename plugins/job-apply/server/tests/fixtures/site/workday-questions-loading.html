@@ -47,7 +47,7 @@
     next.textContent = 'Save and Continue';
     next.onclick = () => {
       if (!document.getElementById('q1').value) return;
-      document.body.innerHTML = '<div>current step 4 of 6</div><h2>Review</h2>'
+      document.body.innerHTML = '<div>current step 6 of 6</div><h2>Review</h2>'
         + '<form onsubmit="return false"><button type="submit">Submit</button></form>';
     };
     document.getElementById('next').replaceWith(next);

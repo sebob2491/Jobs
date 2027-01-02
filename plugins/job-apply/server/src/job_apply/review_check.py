@@ -10,6 +10,7 @@ page it saved with the same rules (page_findings)."""
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import itertools
 import functools
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _asks_how_heard, _degree_words, _employer_key, _entry_slot,
+                       heard_as_saved,
                        _may_be_employer, _partial_study, _with_context, another_persons, anothers_section,
                        choose_option, clean_label, degree_key, entry_date, entry_dates, held_job_of,
                        is_decline, is_empty_value,
@@ -28,8 +30,8 @@ from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _asks_how_heard, _degree_w
                        still_to_come, typed_id, unit_left_out, unset_choice, with_address)
 from .config import Profile
 from .formjs import Unopened
-from .never import (_RESTRICTS, BEYOND_CHECK, EMAILS, FUTURE_ROLES, JOB_NEWS, MAIL, PARAGRAPH_WORDS, PRECISE,
-                    _never_for_them)
+from .never import (_RESTRICTS, BEYOND_CHECK, EMAILS, FUTURE_ROLES, JOB_NEWS, MAIL, OTHER_JOB_TERMS, PARAGRAPH_WORDS,
+                    PRECISE, _never_for_them, says_at_will, without_at_will)
 
 MAY_SEND_SAYS = "may send the application"  # (how a job's card tells such a page from its review page: Run.at_a_step)
 # What a Look may be, each with its words for the person ({label}, {shows}, {yours} and {why} as Look has them)
@@ -49,6 +51,7 @@ SAID = {
     "degree": "{label} shows {shows}, and your profile gives no degree at that school",
     "row_unnamed": "a row of the form (its {label} filled in) says neither whose job nor which school it is",
     "resume": "{label} holds {shows}, a file the site kept from before",
+    "earlier_resume": "it holds a resume from an earlier visit{why}. Check it's the right one",
     "which_file": "the page doesn't say which file is in {label}, or whether one is",
     "listed_file": "{label} lists {shows}, and the desk can't tell that it's the resume to send",
     "file_words": "the page says \u201c{why}\u201d by {label}, so the desk can't tell that your resume is in",
@@ -59,7 +62,9 @@ SAID = {
                     "in",
     "unnamed": "a question with choices was left empty, and the desk couldn't read what it asks",
     "emptied": "{label} is empty: the desk filled it in, and the page emptied it again",
+    "greyed": "{label} is required and stayed greyed, so nothing is in it",
     "no_resume": "it asks for a resume, and none went in",
+    "entries_left_out": "{why}",
     "no_name": "your name isn't on any page of it the desk saw, so it may not be the application",
     "way_in": "{label} is still on the page, so it may be the job's posting, not your application",
     "dialog": "{why} is open over the page, and it's yours to answer",
@@ -146,7 +151,7 @@ class Look:
 
 
 _WAS = {"{label} shows": "{label} showed", "{label} holds": "{label} held", "button says": "button said",
-        "page says": "page said"}
+        "page says": "page said", "stayed greyed, so nothing is": "was still greyed, so nothing was"}
 
 
 @dataclass(frozen=True)
@@ -940,7 +945,12 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
             yield fid, Look("unagreed", label, _words(value), section=where)
             continue
         shows = "" if typed_id(f) or str(value).strip() in ("(set)", "(unconfirmed)") else _words(value)
-        if not left_so and (kind := _agreed_to(f)) and not (kind == UNSAID and attests(f)):
+        # (an at-will statement the desk would take itself: what else the box says is read as of any other)
+        kind = None if left_so else _agreed_to(f)
+        if kind == "at-will" and attests(f):
+            kind = _agreed_to({k: without_at_will(v) if isinstance(v, str) else v for k, v in f.items()})
+            kind = None if kind == UNSAID else kind
+        if kind and not (kind == UNSAID and attests(f)):
             chose = "" if f.get("kind") == "checkbox" or norm(shows) in _ON else shows
             yield fid, Look("consent", label, chose, why=kind, section=where)
             continue
@@ -971,6 +981,9 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
             continue
         same = shows_the_profiles(placed.get(i, f), prof, job, files, {placed[i]["section"]} if i in placed else set())
         if same or same is None and _ticks_for_the_jobs_still_held(f, matched, prof):
+            continue
+        # (the desk's own words for the saved answer, kept on the site from its earlier visit)
+        if put is None and heard_as_saved(prof, str(f.get("label") or ""), _text(value), job):
             continue
         if left_so and put is not None:  # (the site's own words for what went in, or another answer in its place)
             if same is False or not _in_other_words(f, put.shown, put.given):
@@ -1533,13 +1546,126 @@ def _agreements(text: str, fields: Collection[dict[str, Any]], signed_to: int = 
                 goes_on, how = (LIST_GOES_ON, 2) if far else (max(goes_on, GO_ON), max(how if goes_on else 1, 1))
 
 
-def applying_agrees(text: str, fields: Collection[dict[str, Any]] = ()) -> str:
+# What stands beside an at-will statement that leaves it the person's: never.py's kinds, but cookies (their own rule)
+_BESIDE_AT_WILL = _ABOVE - {"at-will"}
+# (and the site's terms accepted beside it, which are no more than the setting takes by themselves; a button drawn right
+# after a box comes with no space between: "the Terms and ConditionsSubmit")
+_SITE_TERMS = re.compile(r"\bterms (?:and|&) conditions(?:\b(?! of\b)|(?=(?-i:[A-Z])))", re.I)
+NEAR_AT_WILL = 1500  # characters either side of such a statement that are read for it
+
+
+# (and a claim about the person in a sentence of its own: the desk says none for them)
+_CLAIMS_BESIDE = re.compile(r"(?<!\bif )(?<!\bonce )(?<!\bwhen )(?<!\bshould )\bI(?: am|'m| have (?:not|never)|"
+                            r" was (?:not|never))\b", re.I)
+
+
+# (what past employers and references may say of the person is their reference check's, a whole sentence of it and no
+# more: a release from liability beside it is read as ever)
+_REFERENCES_SAY = re.compile(
+    r"^\W*(?:i (?:agree|consent|understand|authori[sz]e)(?: that| to)? )?(?:my )?(?:(?:former|past|previous|prior) )?"
+    r"(?:employers?|references)(?:,? and (?:the )?(?:references|(?:former |past )?employers)(?: (?:that )?i list)?)? "
+    r"(?:may |can |to )?(?:give|provide|furnish)s? (?:the (?:company|employer) )?(?:any )?information (?:about|on|"
+    r"concerning) me(?: to the (?:company|employer))?\W*$", re.I)
+
+
+# (nobody liable to the person, said beside it in the employer's voice)
+_NOT_LIABLE = re.compile(
+    r"\b(?:not|never|no)\b[^.;!?\n]{0,30}\b(?:liable|liability)\b|\bnot (?:be )?held responsible\b", re.I)
+# What an employer's privacy notice says it collects, by name: nothing else may stand in such a line
+_COLLECTED = (r"(?:(?:your|the|any) )?(?:names?|contact (?:data|details|information)|"
+              r"(?:(?:postal|mailing|home|e-?mail) )?address(?:es)?|(?:tele)?phone numbers?|"
+              r"(?:personal|application|(?:job|work|employment)[- ]related) "
+              r"(?:data|information)|(?:work|employment|job|pay|salary|education) history|education|hours worked|"
+              r"licen[cs]es|(?:changes to )?your position)")
+# Lines of a terms window's privacy notice that hold no box, each a whole sentence of its own and every word of it one
+# of these: what the employer keeps confidential, how a consent is taken back, what it collects, that it sells and
+# shares nothing, that it will ask where a later change needs consent
+_HARMLESS = re.compile(
+    r"(?:^|(?<=[.!?]\s)|(?<=\n))[ \t]*(?:"
+    r"(?:we|the company) (?:will )?(?:keep|hold|maintain|treat)s? your (?:personal )?(?:information|data|details) "
+    r"(?:strictly )?confidential|"
+    r"if (?:(?:a|any) (?:later |future |material )?change|(?:we (?:later )?change )?this (?:privacy )?(?:notice|policy)"
+    r"(?: changes)?)(?: to this (?:privacy )?(?:notice|policy))? (?:(?:in a way )?that |and (?:the change )?)?"
+    r"(?:calls for|needs|requires) your consent, we (?:will|shall) (?:ask for|seek|obtain|request|get) "
+    r"(?:it|your consent)(?: before (?:the|that|any) change (?:applies(?: to you)?|takes effect))?|"
+    r"we do not (?:sell|share)(?: or (?:sell|share))? your personal (?:information|data)"
+    r"(?:,? (?:and|or) (?:we )?(?:do not )?(?:sell|share) it)?"
+    r"(?: for (?:cross[- ]context )?(?:behaviou?ral )?(?:advertising|marketing))?|"
+    r"you (?:may|can) (?:withdraw|revoke) your consent to (?:receive )?(?:text messages|texts|calls|emails?)"
+    r"(?: at any time)?|"
+    rf"we (?:may )?(?:collect|process) {_COLLECTED}(?:(?:, and|,| and) {_COLLECTED})*"
+    r")(?=[.!?](?:\s|$)|\n|$)", re.I)
+
+
+def _less_harmless(text: str, apart: Collection[str]) -> tuple[str, list[str]]:
+    """The page's words and the parts apart, less the harmless lines (_HARMLESS) of each window not opened yet that
+    holds an at-will statement: in its part, and where the page's words have it too."""
+    parts = list(apart)
+    for i, part in enumerate(parts):
+        if isinstance(part, Unopened) and says_at_will(part):
+            parts[i] = Unopened(_HARMLESS.sub(" ", part))
+            text = text.replace(part, parts[i])
+    return text, parts
+
+
+def at_will_alone(text: str, own: Collection[str] = (), apart: Collection[str] = ()) -> bool:
+    """Is a plain at-will statement here with nothing of the person's beside it (beside_at_will)?"""
+    return beside_at_will(text, own, apart) == ""
+
+
+def beside_at_will(text: str, own: Collection[str] = (), apart: Collection[str] = ()) -> str | None:
+    """The sentence that keeps a plain at-will statement the person's: "" where none does, None where these words hold
+    no such statement (never.says_at_will) and no other terms of the job. Read for it: other terms of the job anywhere
+    (never.OTHER_JOB_TERMS: pay cut or taken back, confidentiality, inventions), and near the statement anything the
+    desk never agrees to, or a sentence that binds them to more than an application's own statement
+    does (_binds_to_more).
+    `own`: other questions' words, which their answers give; `apart`: the words that can't be placed on the page. What
+    stands there is the person's with the statement, as it was before the desk took one."""
+    text, apart = _less_harmless(text, apart)
+    whole = "\n".join([text, *apart])
+    if found := OTHER_JOB_TERMS.search(whole):
+        return next((x for x in _sentences(whole) if OTHER_JOB_TERMS.search(x)), found.group())
+    said, near = list(_sentences(whole)), set[int]()
+    starts = [0, *itertools.accumulate(len(s) + 1 for s in said)][:-1]
+    here = [i for i, s in enumerate(said) if says_at_will(s)]
+    for i in here:
+        near.update(range(bisect.bisect_left(starts, starts[i] - NEAR_AT_WILL),
+                          bisect.bisect_right(starts, starts[i] + len(said[i]) + NEAR_AT_WILL)))
+    if not here:
+        return None
+    # (a window the statement stands in is one document, ticked whole: every sentence of it is beside the statement,
+    # however far, its headings too)
+    windows = [x for part in apart if isinstance(part, Unopened) and says_at_will(part) for x in _sentences(part)]
+    return next((
+        one for one in [*(said[n] for n in sorted(near)), *windows]
+        if not _asked(one) and not _is_a_questions(one, own)
+        and (rest := _NOT_AGREEING.sub(" ", without_at_will(one))).strip()
+        and (_CLAIMS_BESIDE.search(one) or _NOT_LIABLE.search(one)
+             or _never_for_them(rest, only=_BESIDE_AT_WILL | {"at-will"})
+             or not _REFERENCES_SAY.match(rest) and _binds_to_more(_SITE_TERMS.sub("terms of use ", rest)))), "")
+
+
+def _but_at_will(found: list[str], text: str, own: Collection[str], apart: Collection[str] = ()) -> list[str]:
+    """Sentences that agree, less those that say only that employment is at will where nothing of the person's stands
+    beside them; where something does and no other sentence agrees, the one that holds it (beside_at_will), for the
+    card to quote."""
+    beside = beside_at_will(text, own, apart) if found else None
+    if beside is None:
+        return found
+    return [s for s in found if re.search(r"\w", without_at_will(s))] or ([beside] if beside else [])
+
+
+def applying_agrees(text: str, fields: Collection[dict[str, Any]] = (), at_will: bool = False) -> str:
     """The sentence of a page that says applying, or giving a detail there, agrees to what the desk never agrees to
     for the person (texts or automated calls, marketing, a talent community, a legal waiver), or that says it in their
     name over their signature; "" where none does. The first of them, or the first that waives a right. An agreement to
     the site's terms or privacy notice, or that the answers are true, isn't one, nor is a question's own words, which
-    its answer agrees to or not. `fields`: the page's boxes."""
-    said = _the_first_that_counts(_agreements(text or "", fields))
+    its answer agrees to or not. `fields`: the page's boxes. `at_will`: a statement that employment is at will, with
+    nothing of the person's beside it (at_will_alone), isn't one either (settings.accept_notices)."""
+    found = list(_agreements(text or "", fields))
+    if at_will:
+        found = _but_at_will(found, text, _questions_words(fields))
+    said = _the_first_that_counts(found)
     return said if len(said) <= WHY_SAID else said[:WHY_SAID - 1].rstrip() + "\u2026"
 
 
@@ -1661,6 +1787,99 @@ _MAKE_ONE_TO = re.compile(r"\s*create (?:your|an|a new) account to\b", re.I)
 _MADE_SIGNS_UP = PRECISE | {FUTURE_ROLES, EMAILS}
 
 
+# A Create Account box that consents to making the account and nothing else, by its whole words ("I consent to give
+# information and creation of the account with my email and password", "I agree to creating a candidate home account":
+# a Workday's). A word more, and it isn't one
+ACCOUNT_ITSELF = re.compile(r"\W*(?:yes,? )?i (?:consent|agree) to "
+                            r"(?:(?:giv\w*|provid\w*) (?:my |the )?information and (?:the )?)?"
+                            r"(?:the )?creat(?:ion|ing|e) (?:of )?(?:the |an? |my )?(?:candidate (?:home )?)?account"
+                            r"(?: with my e-?mail(?: address)? and password)?\W*", re.I)
+# The words of making an account: its boxes, its password's rules, its buttons. A line with any other word is about
+# something else (a list of what's allowed, never of what isn't: what's shared, sent, tested or agreed to needs a word
+# that isn't here)
+_ACCOUNT_WORDS = frozenset((
+    "a account address agree already alphabetic an and apply at be been candidate character "
+    "characters choose confirm consent contain create created creating creation digit digits e eight "
+    "email enter finish for forgot give has have home i in include information is least letter "
+    "letters long lowercase mail minimum must my name needs new now number numbers numeric of one "
+    "page password please re required requirements sign special symbol the this to up uppercase user "
+    "username verify welcome when with you your yes").split())
+# A Create Account page's other lines that say nothing of what's agreed to, each whole: the steps bar, the way back
+_STEP_NAMES = r"(?:create account/sign in|my information|my experience|application questions|voluntary disclosures|"\
+              r"self[- ]identify|review)"
+_ACCOUNT_PAGE = re.compile(rf"\W*(?:(?:(?:current |completed )?step \d+ of \d+\s*)?{_STEP_NAMES}|"
+                           r"(?:current |completed )?step \d+ of \d+|back to job posting|skip to main content|english|"
+                           r"search for jobs|application progress)\W*", re.I)
+# Words of agreeing, sharing or being reached: a header's or foot's line with any of them is read like the rest
+_AGREES_OR_SHARES = re.compile(
+    r"\b(?:agree\w*|consent\w*|accept\w*|acknowledg\w*|certif\w*|authori[sz]\w*|shar(?:e[sd]?|ing)|sell\w*|"
+    r"disclos\w*|provid\w*|partners?|affiliat\w*|third.part\w*|text(?:s|ed|ing)?|sms|calls?|receiv\w*|send\w*|"
+    r"market\w*|test\w*|screen\w*|check(?:ed|s)?|arbitrat\w*|waiv\w*|terms|conditions|contact\w*|"
+    r"pass(?:ed|es|ing)?|notif\w*|enrol\w*|recruiters?|agenc\w*|your (?:details|data|information)|"
+    r"by (?:creating|ticking|checking|clicking|signing|registering|submitting|selecting|continuing|pressing|using))\b",
+    re.I)
+# The robots' box's two sentences, and a foot's copyright line: short, and said to nobody
+_FOR_ROBOTS = re.compile(r"(?:enter website\.|this input is for robots only, do not enter if you're human\.|\s)+", re.I)
+_COPYRIGHT = re.compile(r"(?:(?:copyright\s*)?\u00a9|copyright)?\s*(?:\d{4}(?:\s*[-\u2013]\s*\d{4})?)?[,\s]*"
+                        r"(?:[^\s.,]+(?:[\s,]+|(?=\.)|$)){0,7}[.|\s]*(?:all rights reserved)?\W*", re.I)
+
+# A careers site's own name, as its header says it ("Example Fab Careers")
+_SITE_NAME = re.compile(r"(?:[A-Z0-9][\w&.'-]*\s+){1,4}(?:Careers?|Jobs)")
+
+
+def _only_links(line: str, links: Collection[str]) -> bool:
+    """Is a line nothing but whole links' or buttons' words, one after another (a menu drawn on one line), each short
+    (a longer one is a sentence)?"""
+    links, ends = [w for w in links if len(w.split()) <= 6], {0}
+    for at in range(len(line)):
+        if at in ends:
+            ends |= {at + 1} if line[at].isspace() else {at + len(w) for w in links if w and line.startswith(w, at)}
+    return len(line) in ends
+
+
+def says_nothing_agreed(words: str) -> bool:
+    """English letters only, and no word of agreeing or sharing?"""
+    return not _AGREES_OR_SHARES.search(words) and all(c.isascii() for c in words if c.isalpha())
+
+
+def undrawn_says(words: str) -> bool:
+    """Do a form's undrawn words (a closed hover tip) speak of agreeing, sharing or being reached, or say a sentence
+    this can't tell of (no word of making an account in it: another language's)?"""
+    return bool(_AGREES_OR_SHARES.search(words)) or any(
+        len(mine := re.findall(r"[^\W\d_]+", s.lower())) >= 4 and not _ACCOUNT_WORDS & set(mine)
+        for s in _sentences(words))
+
+
+def without_chrome(words: str, parts: Collection[str], title: Collection[str], links: Collection[str]) -> str:
+    """A page's words less the only lines of it that may be left out of only_the_account: of a header or foot (`parts`),
+    a line of links' or buttons' whole words (`links`), the site's name, "Follow Us" or a copyright line; of the
+    job's `title` heading, each line; and the robots' box's sentences. None with a word of agreeing or sharing."""
+    whole = {link.strip() for link in links}
+
+    def passed(line: str, heading: bool) -> bool:
+        return says_nothing_agreed(line.replace("\u00a9", "")) and bool(
+            heading or _only_links(line, whole) or line.lower() == "follow us"
+            or re.search(r"\u00a9|copyright|all rights reserved", line, re.I) and _COPYRIGHT.fullmatch(line)
+            or _SITE_NAME.fullmatch(line))
+
+    for part in sorted({*parts, *title}, key=len, reverse=True):
+        if words.count(part) == 1:
+            kept = [line for line in part.splitlines() if line.strip() and not passed(line.strip(), part in title)]
+            words = words.replace(part, "\n" + "\n".join(kept) + "\n")
+    return "\n".join(line for line in words.splitlines() if not _FOR_ROBOTS.fullmatch(line.strip()))
+
+
+def only_the_account(lines: Collection[str]) -> bool:
+    """Is every line of a page about making the account, and one of them says "account"?"""
+    found = False
+    for s in _sentences("\n".join(lines)):
+        mine = set(re.findall(r"[^\W\d_]+", s.lower()))
+        found = found or "account" in mine
+        if not (mine <= _ACCOUNT_WORDS or _ACCOUNT_PAGE.fullmatch(s)):
+            return False
+    return found
+
+
 def _making_it_signs_up(above: str) -> str:
     """The words above an account box that say making the account signs the person up for what the desk never agrees
     to (job alerts, a talent community, a newsletter): what follows "By creating this account ..." down to the box, its
@@ -1677,7 +1896,8 @@ def _making_it_signs_up(above: str) -> str:
     return ""
 
 
-def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any], apart: Collection[str] = ()) -> str:
+def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any], apart: Collection[str] = (),
+               at_will: bool = False) -> str:
     """What ticking a box, or picking its agreement, would agree to that the desk never agrees to for the person: a
     sentence of the page (a waiver first), or "" where none does. The words above the box are read as they would be with
     it ticked, whatever kind of box it is: a sentence the page only has with the box ticked, or one it has either way
@@ -1685,7 +1905,10 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
     sentence is above the box; or the sentence says that the box is what agrees). A box that answers to the terms is
     also read for what they say in the employer's voice (_terms_say): above it, between its heading and it, below it
     where it says so or they come right after, and in the frames, shadow roots, read-only boxes, folded sections and
-    unopened windows (`apart`), which can't be placed on the page. A right given up counts past the boxes between."""
+    unopened windows (`apart`), which can't be placed on the page. A right given up counts past the boxes between.
+    `at_will`: as applying_agrees's."""
+    if at_will:
+        text, apart = _less_harmless(text, apart)
     at = _box_at(text, box)
     if _ACCOUNT_BOX.search(clean_label(box.get("label") or "")) and (said := _making_it_signs_up(text[:at])):
         return said[:ABOUT_WHOLE]
@@ -1696,6 +1919,7 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
     label = clean_label(box.get("label") or "")
     chosen = box.get("value") if isinstance(box.get("value"), (str, list)) else ""
     refers = bool(_TO_IT.search(f"{label} {chosen}") or _SAYS_ONLY_YES.fullmatch(label)
+                  or ACCOUNT_ITSELF.fullmatch(label)  # (the page says what making the account takes in)
                   or re.search(r"\bnotice\b|\bprivacy\b", label, re.I) and _AGREES.search(label))
     before = _boxes_before(text, at, others)
     takes_all = bool(re.search(r"\b(?:above|foregoing|preceding|terms)\b", label, re.I)
@@ -1743,6 +1967,8 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
         unopened = "\n".join(part for part in apart if isinstance(part, Unopened))
         covered += [s for s in [*_terms_say(unopened, own), *_terms_say(unopened, own, rights=True)]
                     if _gives_up(s)]
+    if at_will:
+        covered = _but_at_will(covered, text, _questions_words(others), apart)
     return _the_first_that_counts(covered)[:ABOUT_WHOLE]
 
 
@@ -1756,6 +1982,23 @@ def words_above(text: str, box: dict[str, Any], most: int, apart: Collection[str
 def from_the_box_before(text: str, box: dict[str, Any], others: Collection[dict[str, Any]]) -> str:
     """A page's words from the last other box above this one: what stands above that one is that box's."""
     return text[_boxes_before(text, _box_at(text, box), [f for f in others if f.get("id") != box.get("id")]):]
+
+
+_HOW_TO = re.compile(r"\W*(?:please (?:read|review|indicate)|fields marked|required fields)\b", re.I)
+
+
+def only_at_will_above(text: str, box: dict[str, Any], others: Collection[dict[str, Any]],
+                       apart: Collection[str] = ()) -> bool:
+    """Is a plain at-will statement all that stands above a box that says only that it agrees, from the box before it
+    down: that, headings (a few words with no full stop) and how to fill the form in; and nothing of the person's beside
+    it on the page (at_will_alone)?"""
+    at = _box_at(text, box)
+    above = text[_boxes_before(text, at, [f for f in others if f.get("id") != box.get("id")],
+                               (*_TICKS, "text", "textarea", "file")):at]
+    rest = [s for s in _sentences(without_at_will(above)) if re.search(r"\w", s)]
+    own = _questions_words([f for f in others if f.get("id") != box.get("id")])
+    return says_at_will(above) and at_will_alone(text, own, apart) and all(
+        _HOW_TO.match(s) or len(s.split()) < A_CLAUSE and not s.rstrip().endswith((".", ";", "!", "?")) for s in rest)
 
 
 def waiver_above(text: str, box: dict[str, Any], others: Collection[dict[str, Any]] = ()) -> str:
@@ -2655,6 +2898,25 @@ def kept_resume(text: str) -> str:
     return next((m[0].strip() for line in (text or "").splitlines() if (m := _KEPT_RESUME.search(line[:300]))), "")
 
 
+_RESUME_REMOVE = re.compile(r"remove (?:the |your |my )?(?:resume|r\u00e9sum\u00e9|cv|curriculum vitae)", re.I)
+
+
+def _removes_resume(data: dict[str, Any]) -> bool:
+    """Is there a "Remove Resume" button to press: a resume is in."""
+    return any(not a.get("disabled") and _RESUME_REMOVE.fullmatch(" ".join(str(a.get("text") or "").split()))
+               for a in data.get("actions") or [] if isinstance(a, dict))
+
+
+def held_resume(data: dict[str, Any], text: str) -> str | None:
+    """The resume the page says it holds already (a "Remove Resume" button, or kept_resume's words): its file's name
+    where the page gives one, "" where it doesn't; None where it holds none."""
+    kept = kept_resume(text)
+    if not kept and not _removes_resume(data):
+        return None
+    named = _FILE_NAMED.search(text or "")
+    return named[0] if named else kept
+
+
 def _shown(data: dict[str, Any], text: str) -> str:
     """A page's words and its boxes' answers, without email and web addresses: "sam.rivera@example.com" in a job alerts
     box isn't Sam Rivera's name on an application."""
@@ -2691,7 +2953,32 @@ def resume_asked(data: dict[str, Any], text: str) -> bool | None:
         or any(_ADD_RESUME.search(w) and len(w) <= 60 for w in words)
     if not asked:
         return None
-    return any(not is_empty_value(f.get("value")) for f in (named_so or files))
+    return _removes_resume(data) or any(not is_empty_value(f.get("value")) for f in (named_so or files))
+
+
+def resume_must(data: dict[str, Any]) -> bool:
+    """Is a page's asking for a resume sure enough to stop the application for it: a resume's own file box (one not
+    said to be optional), or an "Add Resume" marked required? Any other words ("Submit your resume to our talent
+    network", "Upload a different resume") are only something to look at."""
+    for f in data.get("fields") or []:
+        if not isinstance(f, dict) or f.get("aside") or f.get("kind") != "file":
+            continue
+        label = clean_label(f.get("label") or "")
+        if _RESUME_BOX.search(f"{f.get('label') or ''} {f.get('section') or ''}") and not _OTHER_FILE.search(label) \
+                and "optional" not in label.lower():
+            return True
+    words = [str(a.get("text") or "") for a in data.get("actions") or [] if isinstance(a, dict)]
+    return any(len(w) <= 60 and _ADD_RESUME.search(w) and ("*" in w or "(required)" in w.lower()) for w in words)
+
+
+_FILE_NAMED = re.compile(r"[^\s/\\:\"\u201c]*(?:resume|r\u00e9sum\u00e9|cv)[^\s/\\:\"\u201d]*"
+                         r"\.(?:pdf|docx?|rtf|odt|txt)\b", re.I)
+
+
+def resume_named(text: str, mine: str) -> bool:
+    """Does the page name a resume's file: one called a resume or CV, or the profile's own (`mine`, its path)?"""
+    name = re.split(r"[/\\]", mine or "")[-1].lower()
+    return bool(_FILE_NAMED.search(text or "")) or bool(name) and name in (text or "").lower()
 
 
 # ----------------------------------------------------------- the review page's words against the profile's (the live

@@ -2315,3 +2315,94 @@ def test_a_name_cut_at_the_sites_own_quote_is_read_whole_from_its_rows_label(srv
              "Are you a U.S. person?")):
         got = fields_of(srv, tmp_path, body)
         assert [f["label"] for f in got] == [want], (body, got)
+
+
+# a County list as a careers site may mark it required (the report: SuccessFactors' "County" and "State" boxes, marked
+# required, left empty on a page the card called filled)
+_COUNTY = '<input type="text" role="combobox" placeholder="No Selection" aria-label="County">'
+_PICKLIST = ('<div class="sfCascadingPicklist"><div class="paginatedPicklistContainer">' + _COUNTY
+             + '<button type="button">&#9662;</button></div></div>')
+_REQUIRED_MARKS = {
+    "a class": '<div><span class="required">*</span><label>County</label>' + _COUNTY + '</div>',
+    "a class that only holds the word": '<div><span class="requiredStar">*</span><label>County</label>' + _COUNTY
+                                        + '</div>',
+    "a bare star": '<div><span>*</span><label>County</label>' + _COUNTY + '</div>',
+    "a star in the label's cell": '<table><tr><td><span>*</span> <label>County</label></td><td>' + _COUNTY
+                                  + '</td></tr></table>',
+    "a class above the list's own wrappers": '<div><div><span class="required">*</span><label>County</label></div>'
+                                             '<div>' + _PICKLIST + '</div></div>',
+    "aria-required above the list's own wrappers": '<div aria-required="true"><label>County</label><div>' + _PICKLIST
+                                                   + '</div></div>',
+}
+
+
+@pytest.mark.parametrize("shape", list(_REQUIRED_MARKS))
+def test_a_required_mark_is_read_and_its_star_is_no_answer(srv, tmp_path, shape):
+    (county,) = _fields_of(srv, tmp_path, _REQUIRED_MARKS[shape])
+    assert (county["required"], county["value"]) == (True, ""), county
+
+
+@pytest.mark.parametrize("mark", ['<p><span>*</span> Required fields</p>',
+                                  '<span class="requiredNote">Optional</span>'])
+def test_a_star_that_explains_stars_marks_no_box(srv, tmp_path, mark):
+    (county,) = _fields_of(srv, tmp_path, '<div>' + mark + '<label>County</label>' + _COUNTY + '</div>')
+    assert not county["required"], county
+
+
+# stars that aren't the box's own (a footnote's, a legend's, a neighbour's, a heading's, a choice's): an optional box
+# read as required was answered by the desk (a No to texts, a privacy box ticked) or held the send
+_MIDDLE = '<label for="a">Middle name</label><input id="a">'
+_NOT_ITS_STAR = {
+    "a footnote": f'<div>{_MIDDLE}<small><sup>*</sup> We never share this</small></div>',
+    "a legend with =": f'<p><span>*</span> = must be completed</p>{_MIDDLE}',
+    "a split legend": f'<div><div><span>*</span></div><div>Required fields</div></div>{_MIDDLE}',
+    "a split legend in other words": f'<div><b>*</b></div><div>Fields marked with a star are mandatory</div>{_MIDDLE}',
+    "a list beside it": f'<div><div>{_MIDDLE}</div><div><label id="l">Country <span>*</span></label>'
+                        '<button type="button" aria-haspopup="listbox" aria-labelledby="l">Select</button></div></div>',
+    "an upload beside it": f'<div><div>{_MIDDLE}</div><div><h3>Resume <span>*</span></h3>'
+                           '<button type="button">Upload resume</button></div></div>',
+    "the next heading": f'<section>{_MIDDLE}<h3>Equal Opportunity <sup>*</sup></h3></section>',
+    "a label that says optional": '<label for="a">Middle name (optional)</label><input id="a"><span>*</span>',
+    "a row of stars": f'<div>{_MIDDLE}<div><span>*</span><span>*</span><span>*</span></div></div>',
+    "a mask": f'<div>{_MIDDLE}<span>****</span></div>',
+    "a footnote under one box to tick": '<div><label><input type="checkbox" id="a">Text me job news</label>'
+                                        '<p><sup>*</sup> Message rates may apply</p></div>',
+    "one choice's own": '<div><fieldset><legend>Shifts</legend><label><input type="checkbox" name="s" value="1">Days'
+                        '<sup>*</sup></label><label><input type="checkbox" name="s" value="2">Nights</label>'
+                        '</fieldset></div>',
+}
+
+
+@pytest.mark.parametrize("shape", list(_NOT_ITS_STAR))
+def test_a_star_that_is_not_the_boxs_own_leaves_it_optional(srv, tmp_path, shape):
+    fields = fields_of(srv, tmp_path, f'<form>{_NOT_ITS_STAR[shape]}</form>')  # (no button, which alone would do)
+    box = [f for f in fields if f["label"].startswith(("Middle name", "Text me", "Shifts"))]
+    assert box and not any(f["required"] for f in box), fields
+
+
+def test_a_bare_star_beside_the_lists_own_arrow_is_read(srv, tmp_path):
+    (county,) = _fields_of(srv, tmp_path, '<div><span>*</span><label>County</label><div>' + _PICKLIST + '</div></div>')
+    assert county["required"], county
+
+
+@pytest.mark.parametrize("shown, value", [("Required", "Required"), ("A*", "A*"), ("<span>*</span> Texas", "Texas"),
+                                          ("<span>(required)</span>", ""), ("Grade A* only", "Grade A* only")])
+def test_a_lists_value_keeps_all_but_a_mark_of_its_own(srv, tmp_path, shown, value):
+    (field,) = _fields_of(srv, tmp_path, '<div><label id="l">Grade</label><div><input role="combobox" '
+                          f'aria-labelledby="l" aria-haspopup="listbox"><div>{shown}</div></div></div>')
+    assert field["value"] == value, field
+
+
+@pytest.mark.parametrize("label", [
+    "Chatbot projects: what was your input? *", "Chatbot experience: input your message flows",
+    "Chatbot design: what makes a good message?", "Chatbot input *"])
+def test_a_question_about_chats_is_no_chats_box(srv, tmp_path, label):
+    (field,) = _fields_of(srv, tmp_path, f'<label for="a">{label}</label><textarea id="a"></textarea>')
+    assert not field.get("chat") and not field.get("aside"), field
+
+
+@pytest.mark.parametrize("label, attr, chat", [("Chatbot User Input Box With Send Button", "", True),
+                                               ("Chat input", "", True), ("Chatbot User Input", "required", False)])
+def test_a_chats_own_box_by_its_whole_label(srv, tmp_path, label, attr, chat):
+    (field,) = _fields_of(srv, tmp_path, f'<label for="a">{label}</label><input id="a" {attr}>')
+    assert bool(field.get("chat")) is chat, field

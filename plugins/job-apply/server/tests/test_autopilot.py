@@ -19,10 +19,11 @@ from test_desk import _fit
 from test_pipeline import _form, _serve, state, until
 from test_search_as_they_come import reader, shared_systems
 
-from job_apply import autofill, config, history, pipeline, search, startup, updates
+from job_apply import autofill, config, desk_link, desk_open, history, pipeline, search, startup, updates
 from job_apply import desk as desk_module
 from job_apply.browser import SubmitBlocked
 from job_apply.desk import Desk
+from job_apply.limited import server_of
 from job_apply.pipeline import Applier, Run
 from job_apply.review_check import Look
 from job_apply.tracker import Tracker, pressed_by, week_key
@@ -1656,6 +1657,7 @@ class FakeWinreg:
 @pytest.fixture
 def windows(monkeypatch):
     reg = FakeWinreg()
+    monkeypatch.setattr(config, "USUAL_HOME", str(config.home()))  # (the desk run is the usual folder's)
     monkeypatch.setattr(startup, "_windows", lambda: True)
     monkeypatch.setattr(startup, "_winreg", lambda: reg)
     monkeypatch.setattr(updates, "installed_copy", lambda: True)
@@ -1688,6 +1690,55 @@ def test_the_switch_writes_the_shortcuts_command_and_takes_it_away(windows):
     startup.set_on(False)
     startup.set_on(False)  # (twice is no error)
     assert windows.keys[startup.RUN_KEY] == {} and not startup.is_on()
+
+
+def test_each_desk_folder_has_a_start_of_its_own(windows, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.delenv("JOB_APPLY_HOME")
+    monkeypatch.setattr(config, "USUAL_HOME", "~/.job-apply")
+    startup.set_on(True)
+    first = windows.keys[startup.RUN_KEY]["Job Desk"]
+    assert "--folder" not in first
+    sams = tmp_path / "Sam Rivera" / ".job-apply"
+    monkeypatch.setenv("JOB_APPLY_HOME", str(sams))
+    assert not startup.is_on()
+    startup.set_on(True)
+    [(mine, said)] = [(k, v) for k, v in windows.keys[startup.RUN_KEY].items() if k != "Job Desk"]
+    assert mine.startswith("Job Desk (") and said.endswith(f'--no-browser --folder "{sams}"')
+    assert windows.keys[startup.RUN_KEY]["Job Desk"] == first and startup.is_on()
+    startup.mend()
+    assert windows.keys[startup.RUN_KEY] == {"Job Desk": first, mine: said}
+    startup.set_on(False)
+    assert windows.keys[startup.RUN_KEY] == {"Job Desk": first}
+
+
+def test_a_folder_moved_for_the_whole_account_keeps_its_one_start(windows, monkeypatch, tmp_path):
+    """JOB_APPLY_HOME set in the person's own environment (HKCU\\Environment): sign-in starts that folder's desk with
+    no --folder, so the value from before stays the one the switch shows and removes."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setattr(config, "USUAL_HOME", "~/.job-apply")
+    moved = tmp_path / "JobDesk"
+    monkeypatch.setenv("JOB_APPLY_HOME", str(moved))
+    windows.keys["Environment"] = {"JOB_APPLY_HOME": str(moved)}
+    windows.keys[startup.RUN_KEY]["Job Desk"] = startup.command()  # (written before each folder had its own)
+    assert startup.name() == "Job Desk" and "--folder" not in startup.command() and startup.is_on()
+    monkeypatch.setenv("JOB_APPLY_HOME", "~/.job-apply")  # (sign-in wouldn't start this one without naming it)
+    assert startup.name() != "Job Desk" and "--folder" in startup.command() and not startup.is_on()
+    monkeypatch.setenv("JOB_APPLY_HOME", str(moved))
+    startup.set_on(False)
+    assert windows.keys[startup.RUN_KEY] == {}
+
+
+def test_the_desk_started_for_a_folder_uses_that_folder(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(desk_open, "running_desk", lambda port: seen.append(str(config.home())))
+    monkeypatch.setattr(desk_link, "find", lambda: None)
+    monkeypatch.setattr(desk_module, "serve", lambda port, open_browser: 0)
+    monkeypatch.setenv("JOB_APPLY_HOME", str(tmp_path / "first"))
+    assert desk_open.main(["--no-browser", "--folder", str(tmp_path / "sam's desk")]) == 0
+    assert seen == [str(tmp_path / "sam's desk")]
 
 
 def test_turned_off_under_startup_apps_it_reads_as_off_until_switched_on_again(windows):
@@ -3949,3 +4000,17 @@ def test_the_persons_own_press_on_the_page_as_it_is_looked_over_goes_alone(srv, 
     r = one_pass(srv, a, {f"{STEP}/apply/1": page}, [], lambda: a.enqueue(one, submit=True, by=who),
                  after=lambda: srv.browser._ctx.route(f"{STEP}/save", slow))
     assert len(posts) == 1 and r.need == "check_submit" and "You pressed its" in r.reason, (posts, r.reason, r.log)
+
+
+def test_no_new_job_is_taken_on_a_server_that_said_too_many_requests(auto, monkeypatch):
+    # (a real desk's Workday: its server answered 429, and every job queued there after met the same)
+    monkeypatch.setattr(auto.applier, "server_held", lambda url: "acme" in url, raising=False)
+    run(auto.autopilot.tick())
+    assert taken(auto) == ["Beta Fab"]
+
+
+def test_openings_left_out_for_a_server_that_said_429_are_said(auto):
+    auto.applier.limits.met(server_of(auto.listings[0]["url"]), time.time() - 1)
+    run(auto.autopilot.tick())
+    held = [s for s in auto.autopilot.skipped() if s["code"] == "server_limit"]
+    assert taken(auto) != ["Acme Fab", "Beta Fab"] and held and "too many requests" in held[0]["words"], held

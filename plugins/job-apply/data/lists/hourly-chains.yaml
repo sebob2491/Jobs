@@ -173,6 +173,7 @@ companies:
     az_sites: Phoenix area
     confidence: medium        # counted on its site, Dec 23 (one request): 71 openings near Phoenix; no form filled
     search: {oracle: {host: ibxwjb.fa.ocs.oraclecloud.com, site: CX_1}}
+    mail_domains: [dollargeneral.com]  # its own site's; a code's mail from it not seen yet
   - name: O'Reilly Auto Parts
     careers_url: https://oreillyauto.wd1.myworkdayjobs.com/oreilly
     ats: workday

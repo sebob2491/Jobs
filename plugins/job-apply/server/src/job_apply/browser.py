@@ -38,19 +38,23 @@ from playwright.async_api import (
 
 from . import config, desk_link, tally
 from .ats import detect_ats
-from .autofill import (asks_citizenship_status, choose_option, choose_place, date_form, is_empty_value, names_a_status,
-                       norm, parse_date, polarity, row_says, still_says)
+from .autofill import (_NOT_THEIR_SITE, _SITE_WORDS, _own_website, asks_citizenship_status, choose_option, unset_choice,
+                       choose_place, date_form, is_empty_value, is_own_site, names_a_status, norm, parse_date,
+                       picked_before, polarity, row_says, still_says)
 from .browser_blocks import BlocksMixin
 from .browser_dates import DatesMixin, Unread, date_shown
 from .browser_lock import LockMixin
 from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin, own_click
 from .browser_uploads import AGAIN, NotShown, UploadsMixin
-from .formjs import (ACTED_JS, ALL_WORDS_JS, CAPTCHA_OVER_JS, CARDS_TOUCHED_JS, STILL_THERE_JS, CHALLENGE_JS,
+from .formjs import (ACTED_JS, ALL_WORDS_JS, BOX_TERMS_JS, CAPTCHA_OVER_JS, CARDS_TOUCHED_JS, STILL_THERE_JS,
+                     CHALLENGE_JS,
                      CHOICE_ON_JS, CLICK_AS_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
-                     LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, PRESS_ONCE_JS, PRESS_ONLY_AS_JS, QUIET_JS,
-                     SITE_WORDS_JS, STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS, TOUCH_MARK_JS,
-                     TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
+                     LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, BOX_ORDER_JS, PEEK_JS,
+                     PRESS_ONCE_JS, PRESS_ONLY_AS_JS, QUIET_JS,
+                     BANNER_WORDS_JS, SITE_WORDS_JS, WORKDAY_PARTS_JS, NEAR_BOX_JS, STEP_READ_JS, STEPS_BAR_JS,
+                     STEPS_LEFT_JS, TOUCH_MARK_JS,
+                     TICKED_JS, TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
                      WORKDAY_PROMPT_JS, Unopened)
 from .review_check import _is_own, going_on_agrees, might_sign, sending_takes, signs_away, unfilled_signature
 
@@ -126,6 +130,8 @@ _A_SIGNATURE = re.compile(r"\bsignature\b|\binitials\b", re.I)
 UNREAD_WORDS = "the page's words couldn't be read, so it can't be told what this signs"
 # s a frame's form read (EXTRACT_JS) is waited on: a page whose script has hung answers never
 READ_TIMEOUT = 20
+# s a read of a tab already found hung is given, until one answers or it goes to another page
+HUNG_READ_TIMEOUT = 2
 TOUCH_WAIT = 1.0  # seconds a frame is given to set or read the mark of the boxes the person changes (mark_touches)
 TOUCH_WORLD = "jobdesk-touch"  # the isolated world it is set in
 # Months a date picker's calendar is moved on (or back) at most to reach the day to pick: two years
@@ -179,20 +185,30 @@ class _Hung(Exception):
     """A page's script answered no read within READ_TIMEOUT (it hangs): what it holds is read as nothing."""
 
 
+# the tab the reads are of (set as the tools' tab is taken), and the tabs a read of got no answer from
+_READING: contextvars.ContextVar[Any] = contextvars.ContextVar("job_apply_reading", default=None)
+_HUNG_TABS: weakref.WeakSet = weakref.WeakSet()
+
+
 def _quiet(task: asyncio.Future) -> None:
     """A read given up on: whatever it ends with is taken, so nothing is logged as never retrieved."""
     if not task.cancelled():
         task.exception()
 
 
-async def _bounded(coro: Any, seconds: float | None = None) -> Any:
+async def _bounded(coro: Any, seconds: float | None = None, main: bool = False) -> Any:
     """A read of a page that a hung script never answers, given up after READ_TIMEOUT seconds (raises _Hung), so it
     never holds the browser's lock for good (the review of 0.3.188: the title and the page's words were still
     unbounded after the form read was bounded). Not asyncio.wait_for: on Python 3.10 it drops a cancellation that
-    comes as the read ends, and the desk's worker, told to stop, went on for ever (CI's 3.10 run of 0.3.188)."""
+    comes as the read ends, and the desk's worker, told to stop, went on for ever (CI's 3.10 run of 0.3.188).
+    A tab whose own page (`main`: its main frame's read, never an embed's) answered a whole READ_TIMEOUT read with
+    nothing is hung: its next reads are given HUNG_READ_TIMEOUT alone, so a pass of a dozen reads doesn't wait a dozen
+    times over."""
+    tab = _READING.get()
+    wait = READ_TIMEOUT if seconds is None else seconds
     task = asyncio.ensure_future(coro)
     try:
-        done, _ = await asyncio.wait({task}, timeout=READ_TIMEOUT if seconds is None else seconds)
+        done, _ = await asyncio.wait({task}, timeout=min(wait, HUNG_READ_TIMEOUT) if tab in _HUNG_TABS else wait)
     except BaseException:  # (this read's own caller cancelled: the read goes too)
         task.cancel()
         task.add_done_callback(_quiet)
@@ -200,14 +216,18 @@ async def _bounded(coro: Any, seconds: float | None = None) -> Any:
     if not done:
         task.cancel()
         task.add_done_callback(_quiet)
+        if main and tab is not None:
+            _HUNG_TABS.add(tab)
         raise _Hung()
+    if main:
+        _HUNG_TABS.discard(tab)
     return task.result()
 
 
 async def _page_title(page: Page) -> str:
     """A page's title, or "" from a page that hangs."""
     try:
-        return await _bounded(page.title())
+        return await _bounded(page.title(), main=True)
     except _Hung:
         return ""
 
@@ -473,7 +493,7 @@ def _bare_choice(text: str) -> str:
 
 
 def _inner_choice(value: Any, picked: str, inner: list[str], names: bool = False,
-                  no_status: bool = False, major: str = "") -> str | None:
+                  no_status: bool = False, major: str = "", field: dict | None = None) -> str | None:
     """The choice to pick in the list a choice opened: the answer, if it's there; else the one named as
     the choice picked; else the only one (Workday's "<employer> website ›" opens a list of one, named
     alike: live test 2, issue #112, note 15)."""
@@ -493,7 +513,29 @@ def _inner_choice(value: Any, picked: str, inner: list[str], names: bool = False
     alike = [o for o in inner if picked_name and picked_name in norm(_bare_choice(o))]
     if len(inner) == 1 and alike:
         return alike[0]
-    return _general_heard_entry(value, inner, picked)
+    return _general_heard_entry(value, inner, picked, field)
+
+
+def _heard_choice(field: dict | None, value: Any, options: list[str]) -> str | None:
+    """A how-did-you-hear list's choice in this site's words, for a box marked with the employer asking
+    (`employer`): the employer's own site, as the person's "Company website" means it, else a choice the person
+    picked before (`wordings`), word for word alone."""
+    if not field or not field.get("employer"):
+        return None
+    own = _own_website(value, options, {"company": field["employer"]})
+    if own is not None:
+        return own
+    bare = {_bare_choice(o): o for o in options}
+    said = picked_before(field.get("wordings") or [], list(bare), {"company": field["employer"]},
+                         str(field.get("general") or ""))
+    return bare[said] if said is not None else None
+
+
+def _heard_key(value: Any) -> str:
+    """A general how-heard answer, as the lists below name it: "Corporate Website" is "Company website"."""
+    said = norm(value)
+    own = r"(?:company|corporate|employer)(?: s)? (?:web ?site|site|careers? (?:site|page|website))"
+    return "company website" if re.fullmatch(own, said) else said
 
 
 # Setup's common question about how the person hears of jobs gives a general answer ("Job board", "Friend or family",
@@ -510,7 +552,8 @@ _GENERAL_HEARD = {
     "friend or family": re.compile(r"^(?:friends?(?: and| or)? family(?: members?)?|family(?: and| or)? friends?"
                                    r"|(?:personal|friend) referral)$"),
     "company website": re.compile(r"^(?:[a-z0-9]+ ){0,3}(?:careers? (?:site|page|website|portal)|company (?:web ?site"
-                                  r"|careers? (?:site|page|website))|(?:company|our) web ?site)$"),
+                                  r"|careers? (?:site|page|website))|(?:company|our) web ?site)$"
+                                  r"|^corporate web ?site$"),
     "other": re.compile(r"^other$"),
 }
 # (and the one group of a list's top level such an answer belongs in, where no choice names the answer: a label
@@ -523,23 +566,45 @@ _GENERAL_HEARD_GROUP = {
 }
 
 
-def _general_heard_group(value: Any, options: list[str]) -> str | None:
+def _general_heard_group(value: Any, options: list[str], field: dict | None = None) -> str | None:
     """The one group of a list's top level that a general how-heard answer belongs in."""
-    rule = _GENERAL_HEARD_GROUP.get(norm(value))
+    rule = _GENERAL_HEARD_GROUP.get(_heard_key(value))
     if rule is None:
         return None
-    hits = [o for o in options if rule.search(norm(_bare_choice(o))) and not _BOARDS.search(norm(_bare_choice(o)))]
+    hits = [o for o in options if rule.search(norm(_bare_choice(o))) and not _BOARDS.search(norm(_bare_choice(o)))
+            and (_heard_key(value) != "company website" or _nobodys_site(o, field))]
     return hits[0] if len(hits) == 1 else None
 
 
-def _general_heard_entry(value: Any, inner: list[str], picked: str = "") -> str | None:
+def _site_group(value: Any, options: list[str]) -> str | None:
+    """The one group that may hold the employer's own site, by a website's name with a job board's words
+    ("Website / Job Board Posting"): opened for its entries, never itself the answer."""
+    if not is_own_site(value):
+        return None
+    sites = [o for o in options if re.search(r"\bweb ?site\b", norm(o)) and not _NOT_THEIR_SITE.search(o)
+             and set(norm(o).split()) <= _SITE_WORDS]
+    return sites[0] if len(sites) == 1 else None
+
+
+def _nobodys_site(option: str, field: dict | None) -> bool:
+    """A website no one else's by its words: never an association's; and where the employer asking is known (its own
+    site is read by _heard_choice), only words that name no one, so never another employer's careers page."""
+    if _NOT_THEIR_SITE.search(_bare_choice(option)):
+        return False
+    return not (field or {}).get("employer") or set(norm(_bare_choice(option)).split()) <= _SITE_WORDS
+
+
+def _general_heard_entry(value: Any, inner: list[str], picked: str = "", field: dict | None = None) -> str | None:
     """The entry of a group that is the person's general how-heard answer, where exactly one is: a bare "Other" for
     "Job board" only inside a group that is itself a plain job board's."""
-    key = norm(value)
+    if (theirs := _heard_choice(field, value, inner)) is not None:
+        return theirs
+    key = _heard_key(value)
     rule = _GENERAL_HEARD.get(key)
     if rule is None:
         return None
-    hits = [o for o in inner if rule.search(norm(_bare_choice(o))) and not _BOARDS.search(norm(_bare_choice(o)))]
+    hits = [o for o in inner if rule.search(norm(_bare_choice(o))) and not _BOARDS.search(norm(_bare_choice(o)))
+            and (key != "company website" or _nobodys_site(o, field))]
     if not hits and key == "job board" and _GENERAL_HEARD["job board"].search(norm(_bare_choice(picked))) \
             and not _BOARDS.search(norm(_bare_choice(picked))):
         hits = [o for o in inner if norm(_bare_choice(o)) == "other"]
@@ -697,8 +762,11 @@ def _choose(text: str, options: list[str], field: dict, exact_only: bool = False
         place = choose_place(text, options, field["near"])
         if place is not None:
             return place
-    return choose_option(text, options, exact_only=exact_only, names=bool(field.get("names")),
-                         major=str(field.get("major") or ""))
+    choice = choose_option(text, options, exact_only=exact_only, names=bool(field.get("names")),
+                           major=str(field.get("major") or ""))
+    if choice is None and field.get("employer"):  # (a how-heard list: the employer's own site, in its words)
+        choice = _own_website(text, options, {"company": field["employer"]})
+    return choice
 
 
 def questions_shown(fields: list[dict]) -> str:
@@ -734,13 +802,34 @@ class PickedAGroup(ValueError):
         self.entries = entries
 
 
+def plain_error(error: str, listed: bool = False) -> str:
+    """A box's refusal as the page says it: never an error's name or a list in code. `listed`: the card shows the
+    site's list to pick from."""
+    kind, colon, said = error.partition(": ")
+    if not colon or not re.fullmatch(r"[A-Z][A-Za-z]*", kind) or not kind.endswith(("Error", "Match", "Group",
+                                                                                     "Closed", "Open", "Refused")):
+        return error  # (already in words)
+    where = "pick one from the list" if listed else "choose it in the desk's browser window"
+    if kind == "PickedAGroup":
+        return f"that choice opens a list of its own: {where}"
+    if kind == "NoMatch" or re.search(r"doesn't match any|nothing in its list matched", said):
+        return f"the site's list has no such choice: {where}"
+    if kind in ("ValueError", "PermissionError", "DateRefused", "DateLeft"):
+        return re.sub(r":? ?[\[{].*$", "", said) or "it didn't take the answer"
+    if kind == "KeyError":
+        return "the page changed before this box was filled"
+    if kind == "TimeoutError":
+        return "this box didn't respond in time"
+    return "the desk couldn't fill this box"
+
+
 class NoMatch(ValueError):
     """The answer isn't among the list's suggestions. The list is carried: one that drew its choices late
     wasn't read when the answer was chosen (Workday's "How Did You Hear About Us?", issue #112, note 27), and
     the answer is chosen again among them."""
 
-    def __init__(self, text: str, entries: list[str]) -> None:
-        super().__init__(f"{text!r} doesn't match any suggestion: {entries[:30]}")
+    def __init__(self, text: str, entries: list[str], among: str = "suggestion") -> None:
+        super().__init__(f"{text!r} doesn't match any {among}: {entries[:30]}")
         self.entries = entries
 
 
@@ -921,6 +1010,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         # the entries a list's group opened (by the site and the list's label: entry -> group), so an entry the
         # person picked from them is picked inside its group (_type_and_pick)
         self._groups: dict[tuple[str, str], dict[str, str]] = {}  # (_groups_key's: the site, its list's label)
+        self._groups_read = False  # (kept in the desk's folder, list_groups.json, for the next run: _known_groups)
         self.tab_jobs: dict[Page, int] = {}  # the job each tab was opened for
         # the tabs closed that had sent their site something: when the last of it went, the tabs of its line, and
         # whether one of them was the desk's own (_closed, sent_beside)
@@ -1142,12 +1232,12 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         self._frame_ids.clear()
 
     # ---------------------------------------------------------------- navigation
-    async def goto(self, url: str) -> dict[str, Any]:
+    async def goto(self, url: str, timeout: int = 45000) -> dict[str, Any]:
         async with self._lock:
             page = await self.page()
             failure = ""
             try:
-                await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                await page.goto(url, wait_until="domcontentloaded", timeout=timeout)
             except PlaywrightTimeout:
                 pass
             except PlaywrightError as e:  # DNS failure, blocked host, refused connection...
@@ -1220,7 +1310,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             try:
                 # (a frame whose page has hung gives no answer: bounded, so it never holds the
                 # lock, the review of Oct 15)
-                data = await _bounded(frame.evaluate(EXTRACT_JS, prefix))
+                data = await _bounded(frame.evaluate(EXTRACT_JS, prefix), main=frame is page.main_frame)
             except _Hung:
                 if frame is page.main_frame:
                     result["hung"] = True  # (read again at once would only wait as long again: inspect stops)
@@ -1245,6 +1335,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 # a loading indicator on show (Workday's dots while a step loads); not an embed's with nothing to fill
                 # (a chat widget's spinner: the review of 0.3.147)
                 result["busy"] = True
+            if data.get("veiled") and (frame is page.main_frame or data.get("fields")):
+                result["veiled"] = True  # (formjs's: a loading layer over the page or the form)
             if data.get("loading_window") and (frame is page.main_frame or data.get("fields")):
                 result["loading_window"] = True  # (formjs's: a window that says only that the site is loading)
             if data.get("empty_frame") and frame is page.main_frame:
@@ -1264,7 +1356,23 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             if (a["id"], a["text"]) in self.other_applies.get(page, ()):
                 a["other_job"] = True
         self._actions = {a["id"]: a for a in result["actions"]}
+        if not result.get("hung"):  # (a frame that never answers is no hung page: the page itself answered)
+            _HUNG_TABS.discard(page)
         return result
+
+    async def answers(self, page: Page) -> bool:
+        """Does the tab's own page answer a read now, given a whole READ_TIMEOUT whatever it was found to be before?
+        Asked before anything is closed or stopped for a page that hung."""
+        async with self._lock:
+            _HUNG_TABS.discard(page)
+            try:
+                await _bounded(page.evaluate("1"), READ_TIMEOUT)
+            except _Hung:
+                _HUNG_TABS.add(page)
+                return False
+            except PlaywrightError:
+                return True  # (gone elsewhere meanwhile: looked at again)
+            return True
 
     async def _mark_signed(self, page: Page, data: dict[str, Any]) -> None:
         """Each box that would sign, for the person, an agreement that gives up a right marked with what says so
@@ -1390,7 +1498,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     # (nor a date picker's: its calendar has days, not choices, and on Eightfold it opens as a
                     # dialog that holds the focus, issue #112, note 41)
                     if (f["kind"] in ("listbox", "combobox") and not f.get("options") and not f.get("disabled")
-                            and not f.get("date") and is_empty_value(f.get("value"))):
+                            and not f.get("date") and (is_empty_value(f.get("value")) or unset_choice(f))):
                         f["options"] = await self._read_listbox_options(page, f)
                         self._fields[f["id"]] = f
             return {"url": page.url, "title": await _page_title(page), **data}
@@ -1403,7 +1511,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 if frame is not page.main_frame and _MEDIA_FRAME.match(frame.url):
                     continue
                 try:
-                    t = await _bounded(frame.evaluate(VISIBLE_TEXT_JS))
+                    t = await _bounded(frame.evaluate(VISIBLE_TEXT_JS), main=frame is page.main_frame)
                 except (PlaywrightError, _Hung):
                     continue
                 if t:
@@ -1431,6 +1539,21 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     words = words.replace(part, " ")
         return words
 
+    async def account_page(self, element_id: str, max_chars: int) -> dict[str, Any] | None:
+        """For a consent to making the account: every word of the page (`words`, all_words), the parts of it that may
+        be its header or foot (`parts`: SITE_WORDS_JS, WORKDAY_PARTS_JS, with its `title` and `links`), and what's said
+        beside the words near the box (`said`) and undrawn in its form (`unseen`: NEAR_BOX_JS). None where a link or a
+        closed fold there leaves the box to the person."""
+        async with self._lock:
+            page = await self.page()
+            words = await self._every_word(page, max_chars)
+            near = await _bounded(self._locator(page, element_id).evaluate(NEAR_BOX_JS))
+            if near is None:
+                return None
+            own = await _bounded(page.main_frame.evaluate(WORKDAY_PARTS_JS))
+            own["parts"] += await _bounded(page.main_frame.evaluate(SITE_WORDS_JS))
+            return {"words": words, **own, **near}
+
     async def _every_word(self, page: Page, max_chars: int) -> str:
         parts = []
         for frame in page.frames:
@@ -1452,6 +1575,14 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         raise
                     await asyncio.sleep(0.2)
         return "\n\n".join(p for p in parts if p)[:max_chars]
+
+    async def banner_words(self) -> int:
+        """How many words the page's header, menus and footer hold (0 where they can't be read)."""
+        async with self._lock:
+            page = await self.page()
+            with contextlib.suppress(PlaywrightError, _Hung):
+                return int(await _bounded(page.main_frame.evaluate(BANNER_WORDS_JS)))
+        return 0
 
     async def words_apart(self) -> list[str]:
         """The words all_words puts after the page's own text wherever they are drawn (a child frame's, a web
@@ -1654,6 +1785,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                                     "dialogs": []}
             urls: dict[str, str] = {}  # (each frame's own address, by its ids' prefix: as _extract's frame_urls)
             parts, challenge = [], False
+            _READING.set(tab)
             for frame in tab.frames:
                 if frame.is_detached() or frame is not tab.main_frame and (not frame.url or frame.url == "about:blank"
                                                                            or _MEDIA_FRAME.match(frame.url)):
@@ -1680,6 +1812,16 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             return ({"url": tab.url, "title": title, **data, "frame_urls": urls, "challenge": challenge,
                      "loading": loading},
                     "\n\n".join(parts)[:max_chars])
+
+    async def box_order(self, tab: Page) -> list[str]:
+        """The ids the form reader gave a tab's boxes, in the order they stand on the page (it lists groups of ticks and
+        lone ticks after the other boxes), for the card's "The page it stopped on"."""
+        async with self._lock:
+            ids: list[str] = []
+            for frame in tab.frames:
+                with contextlib.suppress(PlaywrightError, _Hung):
+                    ids += await _bounded(frame.evaluate(BOX_ORDER_JS))
+            return ids
 
     def acts(self, tab: Any) -> int:
         """How many times the tools have taken this tab to act in or read it (page()): see _acts."""
@@ -1804,6 +1946,20 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             if got.get("exceptionDetails") or (got.get("result") or {}).get("value") is not False:
                 return True
         return False
+
+    async def pressed_boxes(self, tab: Page) -> set[str]:
+        """The ids of the tick boxes the person pressed (the box or its label, not a link in it) since mark_touches."""
+        async with self._lock:
+            if (mark := self._touch_marks.get(tab)) is None:
+                return set()
+            out: set[str] = set()
+            for context in mark[2].values():
+                with contextlib.suppress(Exception):  # (a frame that doesn't answer adds none)
+                    got = await _bounded(mark[0].send("Runtime.evaluate", {
+                        "expression": TICKED_JS, "contextId": context, "returnByValue": True}), TOUCH_WAIT)
+                    ids = (got.get("result") or {}).get("value")
+                    out |= {i for i in ids if isinstance(i, str) and i} if isinstance(ids, list) else set()
+            return out
 
     async def touched(self, tab: Page) -> set[str] | None:
         """The ids of the boxes the person changed by hand since mark_touches (as peek's fields have them), or None
@@ -1964,18 +2120,18 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             for i, frame in enumerate(f for f in page.frames if not f.is_detached()):
                 name = "page.html" if frame is page.main_frame else f"frame-{i}.html"
                 try:
-                    html = await frame.content()
+                    html = await _bounded(frame.content(), main=frame is page.main_frame)
                     secret = secret or bool(_SECRET_BOX.search(html))
                     (dest / name).write_text(_without_passwords(html), encoding="utf-8")
                     frames.append({"file": name, "url": frame.url})
-                except PlaywrightError:
+                except (PlaywrightError, _Hung):
                     continue
             try:
                 if not secret:  # (never a picture of an account's security answer)
                     (dest / "screenshot.jpg").write_bytes(
-                        await page.screenshot(type="jpeg", quality=60, full_page=True)
+                        await _bounded(page.screenshot(type="jpeg", quality=60, full_page=True))
                     )
-            except PlaywrightError:
+            except (PlaywrightError, _Hung):
                 pass
             meta = {"url": page.url, "title": await _page_title(page), "note": note, "frames": frames,
                     "details": details, **data}
@@ -2090,6 +2246,9 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                             field = {**field, "names": True}
                         if item.get("major"):  # a degree: what it's in, so that one of another field isn't picked
                             field = {**field, "major": item["major"]}
+                        if item.get("employer"):  # a how-heard list: its choices in this employer's words
+                            field = {**field, "employer": item["employer"], "wordings": item.get("wordings") or [],
+                                     "general": item.get("general") or ""}
                         if item.get("near"):  # an address part: the rest of the address, for a place lookup
                             field = {**field, "near": item["near"]}
                         if item.get("pick_only"):  # a self-identification answer: picked from the list, never typed
@@ -2500,20 +2659,37 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 # (only once it's sent: a dialog's Upload that didn't go is pressed again on the next fill)
                 await loc.evaluate("(el, k) => { el.__jaUploaded = k; }", path.name, timeout=1500)
             return said
+        if isinstance(value, list) and kind not in ("select", "listbox", "combobox", "radio_group", "checkbox_group"):
+            value = ", ".join(str(each) for each in value)  # (several ticks' answer in a box to type in: its words)
+        if isinstance(value, list) and kind == "select":  # (a list that takes several: all of them picked at once)
+            options = field.get("options") or []
+            chosen = [choose_option(each, options) for each in value]
+            if not all(chosen):
+                raise ValueError(f"{value!r} doesn't match any option: {options[:40]}")
+            await loc.select_option(label=[str(c) for c in chosen])
+            return "selected " + ", ".join(str(c) for c in chosen)
+        if isinstance(value, list) and kind in ("listbox", "combobox"):  # (one pick after another)
+            return ", ".join([await self._fill_one(page, field, each, given) for each in value])
         if kind == "checkbox":
             want = value if isinstance(value, bool) else bool(polarity(value))
             await self._set_checked(loc, want)
             return "checked" if want else "unchecked"
         if kind in ("radio_group", "checkbox_group"):
             wanted = value if isinstance(value, list) else [value]
+            options = field.get("options") or []
             picked = []
-            for w in wanted:
-                choice = choose_option(w, field.get("options") or [], major=str(field.get("major") or ""))
+            for w in wanted:  # (every one matched before any is ticked: never half an answer in)
+                choice = choose_option(w, options, major=str(field.get("major") or ""))
                 if choice is None:
                     raise ValueError(f"{w!r} doesn't match any option: {field.get('options')}")
-                idx = field["options"].index(choice)
-                await self._set_checked(self._locator(page, f"{field['id']}.{idx}"), True)
                 picked.append(choice)
+            if kind == "checkbox_group" and isinstance(value, list):  # (a tick that isn't in the answer comes off)
+                for idx, option in enumerate(options):
+                    box = self._locator(page, f"{field['id']}.{idx}")
+                    if option not in picked and await box.is_enabled() and await box.evaluate(CHOICE_ON_JS):
+                        await self._set_checked(box, False)
+            for choice in picked:
+                await self._set_checked(self._locator(page, f"{field['id']}.{options.index(choice)}"), True)
             return "selected " + ", ".join(picked)
         if kind == "select":
             try:  # as the page has them now: a State list fills in once a Country is picked
@@ -2901,6 +3077,16 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             except PlaywrightError:
                 return None
             return str(said) if said else None
+
+    async def box_terms(self, element_id: str) -> dict[str, Any]:
+        """A box's agreement: its label, the window it opens, and whether it's neither shape or can't be read
+        (formjs.BOX_TERMS_JS); a box that is gone or a page that can't be read counts as that."""
+        async with self._lock:
+            page = await self.page()
+            try:
+                return dict(await self._locator(page, element_id).evaluate(BOX_TERMS_JS))
+            except PlaywrightError:
+                return {"label": "", "windows": [], "html": "", "links": [], "missing": True}
 
     async def words_before(self, element_id: str) -> str | None:
         """The words just before a box: the nearest text before it, its own label's aside, within the blocks around

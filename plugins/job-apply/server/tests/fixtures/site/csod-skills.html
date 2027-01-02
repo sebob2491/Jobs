@@ -4,7 +4,8 @@
 <!-- A made-up application shaped as Cornerstone's: once a resume is up, the site reads it and adds "Skills /
   Certifications" rows of its own guessing, each with a required "Type*" list and its own delete. A delete moves the
   later rows' values up and takes the last row's boxes away, as a list redrawn by its place does.
-  ?kept: a row there before any resume. ?loose: the delete links stand apart from their rows. -->
+  ?kept: a row there before any resume. ?loose: the delete links stand apart from their rows. ?rows=A|B|C: the rows
+  the resume makes; &stuck=B: that one's delete does nothing. -->
 <h1>Account Manager</h1>
 <form onsubmit="return false">
   <h2>Contact Information</h2>
@@ -27,7 +28,12 @@
   const list = location.search.includes('kept') ? [{name: 'Welding', type: ''}] : [];
   const rows = document.getElementById('rows'), apart = document.getElementById('apart');
   const types = ['Skill - Advanced', 'Skill - Intermediate', 'Skill - Beginner', 'Certification / License'];
-  const remove = (i) => { window.pressed.push('Delete ' + list[i].name); list.splice(i, 1); draw(); };
+  const asked = new URLSearchParams(location.search);
+  const remove = (i) => {
+    window.pressed.push('Delete ' + list[i].name);
+    if (list[i].name !== asked.get('stuck')) list.splice(i, 1);
+    draw();
+  };
   function deleter(i) {
     const a = document.createElement('a');
     a.href = 'javascript:void(0)';
@@ -56,7 +62,7 @@
   }
   draw();
   document.getElementById('cv').onchange = () => setTimeout(() => {
-    for (const name of ['Desk', 'Soldering', 'Forklift Operator', 'Electrical Engineering']) {
+    for (const name of asked.get('rows')?.split('|') || ['Desk', 'Soldering', 'Forklift Operator', 'Electrical Engineering']) {
       list.push({name, type: ''});
     }
     draw();

@@ -17,6 +17,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable
@@ -35,7 +36,8 @@ from .autofill import common_questions as bank_questions
 from .autofill import is_a_record, not_the_cards_own
 from .autofill import (SIGN_UP_DECLINED, asked_with, degree_major, documents_asked, in_rows, is_eeo_rule,
                        is_empty_value, is_how_heard, is_name_rule, is_school_rule, norm, place_words,
-                       plan_autofill, profile_entries, resolve_field, with_address)
+                       plan_autofill, profile_entries, resolve_field, heard_marks,
+                       with_address)
 from .browser import BrowserSession, BrowserUnavailable, SiteDown, SubmitBlocked, final_text
 from .browser_uploads import AGAIN
 from .indeed import on_indeed
@@ -1523,6 +1525,11 @@ def _citizenship_opened_a_group(result: dict[str, Any], by_id: dict[str, dict[st
             and by_id.get(str(result.get("id")), {}).get("rule") == "citizenship")
 
 
+# The boxes answered on this job's card, by their keys, each with the page it went in on (None: none yet): set by the
+# desk around its own fill, and no parameter of Claude's tool
+CARD_KEYS: ContextVar[dict[str, tuple | None] | None] = ContextVar("card_keys", default=None)
+
+
 @tool(drives=True)
 async def autofill(job_id: int | None = None, overwrite: bool = False, redo: list[str] | None = None,
                    refresh: bool = False, keep: list[str] | None = None,
@@ -1538,6 +1545,8 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
     boxes that show a different one (never a box the profile doesn't answer, nor one holding
     the user's own saved answer, nor the ids in `keep`); those are marked "refreshed"."""
     job = _job_here(job_id) if (job_id is not None or browser.current_job_id is not None) else {}
+    from .pipeline import _answers_page  # (pipeline reads this module)
+
     data = await browser.inspect(include_dropdown_options=True)
     prof = config.Profile.load()
     # (a box asking for a reference list, with no file for one in the profile: the page made from its references:)
@@ -1555,6 +1564,15 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
             {k: on_page[f["id"]][k] for k in ("id", "kind", "label", "required", "options", "section", "sublabel",
                                               "role") if on_page.get(f["id"], {}).get(k) not in (None, [], "")}
             for f in held if f["id"] in on_page]]
+    here = _answers_page(data)  # (a card's answer given on another page stops nothing on this one)
+    card_keys = {key for key, page in (CARD_KEYS.get() or {}).items() if page in (None, here)}
+    if card_keys:
+        # (a box the person answered on this job's card is theirs: where that answer didn't go in, its failure is what's
+        # said, and no saved one is tried after it)
+        from .pipeline import once_key  # (pipeline reads this module)
+
+        boxes, keys = {f["id"]: f for f in data["fields"]}, card_keys
+        plan["to_fill"] = [f for f in plan["to_fill"] if once_key(keys, boxes.get(f["id"], f)) not in keys]
     results = await browser.fill([{"id": f["id"], "value": f["value"], "names": is_name_rule(f.get("rule") or ""),
                                    "near": place_words(f.get("rule") or "", prof),
                                    "major": degree_major(f.get("rule") or "", prof),
@@ -1567,7 +1585,8 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
                                    "unremembered": f.get("rule") == "citizenship",
                                    # (answered again, where the page lost it, even showing the answer: a date's parts;
                                    # and a draft's date part that shows another than the profile's)
-                                   "again": f["id"] in (redo or []) or bool(f.get("again"))}
+                                   "again": f["id"] in (redo or []) or bool(f.get("again")),
+                                   **heard_marks(f.get("rule") or "", f.get("label") or "", prof, job)}
                                   for f in plan["to_fill"]]) if plan["to_fill"] else []
     if plan.get("judged"):  # (one whose fill didn't go in isn't judged yet: it's tried again, or asked)
         went, filling = {r["id"] for r in results if r.get("ok")}, {f["id"] for f in plan["to_fill"]}
@@ -1600,7 +1619,10 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
         if again is not None and again.value in r["options"]:
             regrouped[r["id"]] = again.value
     if regrouped:
-        retried = {x["id"]: x for x in await browser.fill([{"id": fid, "value": v} for fid, v in regrouped.items()])}
+        retried = {x["id"]: x for x in await browser.fill([
+            {"id": fid, "value": v,
+             **heard_marks(by_id[fid].get("rule") or "", fields[fid].get("label") or "", prof, job)}
+            for fid, v in regrouped.items()])}
         results = [retried.get(r["id"], r) for r in results]
         by_id.update({fid: {**by_id[fid], "value": v} for fid, v in regrouped.items()
                       if retried.get(fid, {}).get("ok")})
@@ -2492,7 +2514,7 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
                 f"{len(held.look_at)} thing{'' if len(held.look_at) == 1 else 's'} for the person to look at before it "
                 "goes. Ask the person to look at the card, and submit only on their go-ahead (user_confirmed=true)."}
     # (or one it stopped part way, with such a thing on a page it had filled: its card lists them once it's ready)
-    if held is not None and held.went_in.over.looks and not user_confirmed:
+    if held is not None and (held.went_in.over.looks or held.went_in.over.left_out) and not user_confirmed:
         return {"submitted": False, "reason": "Not pressed: the Job Desk found something on this application that "
                 "isn't the person's or their profile's. Ask the person to look it over in the desk's browser window, "
                 "and submit only on their go-ahead (user_confirmed=true)."}

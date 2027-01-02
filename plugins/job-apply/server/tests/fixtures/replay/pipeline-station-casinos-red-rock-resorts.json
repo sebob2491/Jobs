@@ -119,8 +119,9 @@
       "label": "Phone Number",
       "kind": "combobox",
       "required": true,
-      "plan": "left",
-      "why": "shows an answer already"
+      "plan": "fill",
+      "rule": "phone_code",
+      "value": "<phone_code>"
     },
     {
       "label": "Phone Number",
