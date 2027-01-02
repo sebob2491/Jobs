@@ -31,3 +31,4 @@ companies:
     az_sites: Scottsdale, Phoenix, Casa Grande, Flagstaff
     confidence: high          # live check, Dec 2026: 37 Arizona openings, Cashier at Bashas' stores (Scottsdale, Flagstaff) and Food City (Casa Grande)
     search: {oracle: {host: fa-epss-saasfaprod1.fa.ocs.oraclecloud.com, site: CX_1}}
+    mail_domains: [bashas.com]  # its own site's: Oracle often mails its code from the employer's own domain
