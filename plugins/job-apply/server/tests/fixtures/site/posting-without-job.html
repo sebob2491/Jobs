@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Technician | Example Careers</title>
+<!-- A posting page of no known job system drawn without its job: the tab's title names it, and only the site's menu,
+     banner and footer are there. No Apply. ?news: the footer also has a box for job news. -->
+<header><nav><a href="#">Home</a> <a href="#">Our teams</a> <a href="#">Locations</a> <button type="button">Menu</button></nav></header>
+<div><h1>Careers at Example Co</h1><p>Build what comes next with us.</p></div>
+<main></main>
+<footer><a href="#">Privacy</a> <a href="#">Accessibility</a><div id="news"></div><p>Example Co</p></footer>
+<script>
+  if (new URLSearchParams(location.search).has('news')) {
+    document.getElementById('news').innerHTML = '<label for="n">Email me job news</label><input id="n" type="email">';
+  }
+</script>

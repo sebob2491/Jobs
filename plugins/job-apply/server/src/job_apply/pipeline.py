@@ -9312,6 +9312,27 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         "reload the page in the desk's browser window (later, if it's still so), then press Carry on.",
                         code="site_went_wrong")
             return _Then.STOP
+        if not ps.pressed and not run.seen_form and not run.pressed_before \
+                and _names_it_alone(run.title, data, text) \
+                and _names_it_alone(run.title, data, full or await srv.page_text(40000)):
+            # a posting drawn without its job: its tab's title names it, and only the site's menu, banner and footer
+            # are there, no Apply (Phenom's, the owner's report, Jan 2: the card said to press the page's Next).
+            # Reloaded once (a box of the site's own kept the reload above from it), then said
+            if (run.opened_fresh and not run.start_reloaded and not run.hands_on and not run.load_reloaded
+                    and not run.refreshed and not ps.sign_ins and not ps.agreed and not ps.dismissed
+                    and run.page is not None):
+                run.start_reloaded = True
+                self._log(run, f"{_whose(run, data)} page came up without the job, so I reloaded it")
+                with contextlib.suppress(Exception), tally.part("answer"):
+                    await run.page.reload(wait_until="load")
+                return _Then.AGAIN
+            await self._bring_forward(run)
+            again = ", even after I reloaded it" if run.start_reloaded else ""
+            self._pause(run, "stuck", f"{_cap(_whose(run, data))} page for this job came up without the job{again}: "
+                        "no description and no way to apply, so the posting may have closed. Look at it in the "
+                        "desk's browser window: if it's gone, press Skip job; if the job is there after a reload, "
+                        "press Carry on.", code="posting_closed")
+            return _Then.STOP
         if run.seen_form and not _app_fields(data) and (turned := _ended_notice(data, text)):
             # inside the application, nothing left to fill and no step button, and the site's own words that it has
             # ended over the answers (Dutch Bros', after the screening questions): never a step the desk could press, so
@@ -13978,6 +13999,15 @@ def _turned_away_page(data: dict[str, Any], text: str) -> str:
             and not data.get("headings") and len(words) <= 80):
         return title
     return ""
+
+
+def _names_it_alone(job_title: str, data: dict[str, Any], text: str) -> bool:
+    """A page whose tab's title names the job and whose words never do, with no way in and no box of an application
+    to fill: a posting that came up without its job."""
+    title = norm(job_title)
+    return bool(title and title in norm(data.get("title") or "") and title not in norm(text)
+                and not any(_action_in(a) for a in data.get("actions") or [])
+                and not any(f.get("required") or f.get("kind") == "file" for f in _app_fields(data)))
 
 
 def _nothing_drawn(data: dict[str, Any], text: str, job_title: str = "") -> bool:
