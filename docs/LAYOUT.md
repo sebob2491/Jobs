@@ -23,6 +23,13 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
   - `window.py`: the desk's own window: the person's Edge or Chrome started with the page's address and a size and
     nothing else (never the browser the desk fills forms in; `settings.desk_window: tab` opens a tab instead);
   - `autofill.py`: answers from the profile;
+  - `limited.py`: how long a server that answered "too many requests" is left alone (Workday by its numbered server,
+    others by exact host; 30 minutes, 2 hours, 6 hours, then the person, for 7 days), kept in `limited-sites.json`; the Applier
+    holds queued jobs by it (`_held_limited`, `_note_limit`; after the last hold each gets a
+    `server_limit` card: `_left_to_the_person`, which ends a restart's own pause once none of its jobs is held; Carry
+    on for the limited job, `_open_after_limit`, opens its page afresh only in a tab for certain as the stop left it,
+    and never where an email, an account or a send may have gone as the limit was met: `Run.limit_*`), reads only what came during the pass (`browser_tabs.status_at`, `answered_at`,
+    `loaded_since`) and autopilot takes none there (`server_held`);
   - `never.py`: what the desk never agrees to, ticks or presses for the person (one list, every path);
   - `review_check.py`: what holds an application back from "Submit for me" (the rules alone, no browser; the live
     check's values audit reads its review pages with the same ones), and `pipeline_sending.py`: the desk's look over
@@ -140,6 +147,10 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     alone, values taken out), read-only; kept in memory only, served by `/api/page`, never in the
     state, a report or a log;
   - `learned.py`: the step buttons learned from the person's presses (`learned.json`).
+  - `agreements.py`: "Agree to these same terms next time" (`agreements.json`): the three sums of a terms box (label,
+    terms' element, links), the shipped read list they are looked up in, and the kept fingerprints (RULES.md, Notices
+    and attestations). No list, no offer. `formjs.BOX_TERMS_JS` reads the box and says what it couldn't read.
+    `scripts/terms_digest.py page.html "label"` prints a saved page's sums for a new entry.
   - `formseen.py`: hashes of the forms the desk got through at each employer (`formseen.json`), so a desk-side stop can say the
     form has changed since.
 - `data/companies.yaml` is the default employer list (`semiconductor-az`), and
@@ -147,6 +158,9 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
   hour in the Phoenix area and Las Vegas, ticked for either; `phoenix-hourly-local`: Phoenix's own grocers, Goodwill
   and Scottsdale). A person's own `~/.job-apply/companies.yaml` names lists under `lists:`; the old name
   `phoenix-hourly` is read as both hourly lists (`search.LIST_ALIASES`), so a file that has it loses no employer.
+- `data/known_terms.yaml`: the terms texts that were read whole and may be offered "agree next time": `label`, `text`,
+  `links` (sha256), `covers` (the card's lines), `read`. Only the allowed kinds, never a waiver or an employer's name;
+  never part of the data pack.
 - `data/places.yaml`: hand-entered town centres (latitude, longitude) for "Within N miles"; no geocoding. They win
   over `data/us_places.csv`, the Census Bureau's places for the whole US (built by `server/scripts/build_places.py`,
   never edited by hand), which is read only with a state beside the town.

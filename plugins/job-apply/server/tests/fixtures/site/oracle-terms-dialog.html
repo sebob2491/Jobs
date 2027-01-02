@@ -1,0 +1,170 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Job application form</title>
+<style>
+.input-row__hidden-control { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.input-row { display: block; position: relative; }
+.apply-flow-input-checkbox { display: flex; align-items: flex-start; gap: 12px; }
+.apply-flow-input-checkbox__button { display: inline-block; width: 22px; height: 22px; border: 2px solid #555; flex: none; }
+.apply-flow-input-checkbox__button--checked { background: #06c; }
+</style></head>
+<body>
+<!-- oracle-terms-box.html in the real window's shape (made up words): the terms in an oj-dialog, a custom element with
+     words in it, under a heading, with a wordless Close and an "Agree", and the label's link opening it by script -->
+<h1>Job application form</h1>
+<div id="step">
+<form id="f" onsubmit="return false">
+<label for="em">Email Address *</label> <input id="em" type="email" required>
+<button type="button" id="byphone">Communicate by phone instead</button>
+<quick-email-verification-form>
+<legal-disclaimer class="quick-apply-flow-verify-method__message-container">
+<input type="checkbox" class="input-row__hidden-control" id="legal-disclaimer-checkbox" required
+       aria-labelledby="legal-disclaimer-checkbox-label" aria-describedby="legalDisclaimerErrorMessage">
+<label for="legal-disclaimer-checkbox" id="legal-disclaimer-checkbox-label">I agree with the <a id="legal-disclaimer-link" href="#" aria-haspopup="true" class="agreements-label-text-link" data-i18n-token="open_dialog_link">Terms and Conditions and Applicant Privacy Notice</a></label>
+<p id="legalDisclaimerErrorMessage"></p>
+<agreement-dialog><minimal-dialog>
+<oj-dialog role="dialog" aria-modal="true" tabindex="-1" aria-label="Terms and Conditions and Applicant Privacy Notice" class="app-dialog standard-apply-flow-agreement__dialog oj-dialog oj-component oj-component-initnode oj-complete" id="ui-id-9" style="display: none;">
+<!-- ko if: shown --><!-- /ko --><!-- ko if: shown --><!-- /ko --><h1 class="heading">Terms and Conditions and Applicant Privacy Notice</h1>
+<button title="Close" aria-label="Close" class="app-dialog__close focused-tooltip"></button>
+<!-- ko if: shown --><!-- /ko --><div class="app-dialog__content basic-formatter">
+<p>Please read these terms before you apply.</p>
+<p><b>Authorization</b></p>
+<p>I authorize my past employers and the references I name to give the Company information about me beyond my job history, except what the law bars.</p>
+<p><b>Conditions of hire</b></p>
+<p>I understand that employment with the Company depends on my passing a drug screen and a background check after an offer is made. Some positions need proof of age or a medical examination, and applicants under 18 may need a work permit.</p>
+<p>I understand that a false statement in my application may cost me the offer or the job.</p>
+<p>I understand that I must show documents that prove my identity and my eligibility to work by my first day.</p>
+<p>I understand that my employment is at will unless a union agreement or a written agreement says otherwise.</p>
+<p>I understand that the Company may change its hiring practices without notice.</p>
+<p>I understand that my application lapses after 90 days.</p>
+<p><b>By acknowledging below, I certify that I have read, understand and agree to this Release, and my electronic signature counts the same as an original signature.</b></p>
+<div id='more'></div>
+<h2>Applicant Privacy Notice</h2>
+<h3>What personal data is</h3>
+<p>Personal data is information that identifies you or could reasonably be linked to you.</p>
+<p>This notice is about the personal data of people who look for work with the Company through this careers site.</p>
+<h3>What we collect</h3>
+<p>Contact data, such as your name, address, telephone number and email address.</p>
+<p>Qualification data, such as your work history, education, licences and the results of background checks and drug screens.</p>
+<p>Protected characteristics, such as age, race, sex, veteran status and medical condition, where the law asks for them or lets us.</p>
+<p>Account data, such as your sign-in name and the pages of this site that you visit.</p>
+<h3>How we use it</h3>
+<p>To review your application and to arrange interviews.</p>
+<p>To check the answers you give and to meet our legal duties.</p>
+<p>To keep this site safe and to improve the way we hire.</p>
+<h3>Who receives it</h3>
+<p>The people who hire for the job and the Company's human resources staff.</p>
+<p>Service providers who run this site or carry out checks for us, under written terms.</p>
+<p>Public authorities where the law asks for it.</p>
+<h3>How long we keep it</h3>
+<p>For as long as the law asks and for as long as we need it to decide about your application.</p>
+<h3>California Notice</h3>
+<p>This part applies to residents of California and adds to what is said above.</p>
+<h3>Your right to know</h3>
+<p>You may ask what personal data we hold about you, where we got it and why we use it.</p>
+<h3>Your right to delete</h3>
+<p>You may ask us to delete personal data that we collected from you, with the limits the law sets.</p>
+<h3>Your right to correct</h3>
+<p>You may ask us to correct personal data about you that is wrong.</p>
+<h3>Additional rights</h3>
+<p>You may ask us to limit the use of sensitive personal data, and you will not be treated worse for using any of these rights.</p>
+<p>We do not sell your personal data, and we do not share it for marketing.</p>
+<h3>How to use your rights</h3>
+<p>Write to the privacy team at the address on this site, and say which right you are using.</p>
+<p>We may ask for details that show the request is yours.</p>
+<p>An authorized agent may make a request on your behalf.</p>
+<h3>Sensitive personal data</h3>
+<p>Sensitive personal data includes health information, a Social Security number and sexual orientation.</p>
+<p>We ask for it only where a job or the law needs it.</p>
+<h3>Business purposes</h3>
+<p>We disclose personal data for business purposes, such as hiring, security and keeping records.</p>
+<h3>Records of requests</h3>
+<p>This part covers records of requests. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers records of requests. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers records of requests. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers records of requests. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers records of requests. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers records of requests. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<h3>Notices in other places</h3>
+<p>This part covers notices in other places. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers notices in other places. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers notices in other places. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers notices in other places. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers notices in other places. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers notices in other places. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<h3>People who help you apply</h3>
+<p>This part covers people who help you apply. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers people who help you apply. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers people who help you apply. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers people who help you apply. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers people who help you apply. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<p>This part covers people who help you apply. It is read together with the notices that a particular job or place requires, and it applies to people who look for work with the Company through this careers site, whether or not they are hired.</p>
+<h3>Changes to this notice</h3>
+<p>We may change this notice, and the date at the top shows when it last changed.</p>
+<p>If a later change calls for your consent, we will ask for it before the change applies to you.</p>
+</div>
+<!-- ko if: shown --><!-- /ko --><button class="button app-dialog__footer-button"><span class="button__label">Agree</span></button>
+</oj-dialog>
+</minimal-dialog></agreement-dialog>
+</legal-disclaimer>
+</quick-email-verification-form>
+<button type="button" id="next">NEXT</button>
+</form>
+
+</div>
+<oj-dialog role="dialog" aria-labelledby="sessionExpireModalTitle" class="app-dialog oj-dialog" style="display: none;"><h2 id="sessionExpireModalTitle">Your session ends soon</h2><button>Continue</button></oj-dialog>
+<oj-dialog role="dialog" class="app-dialog oj-dialog" style="display: none;"><p>Loading</p></oj-dialog>
+<script>
+for (const n of ["oj-dialog","minimal-dialog","agreement-dialog","legal-disclaimer","quick-email-verification-form"]) customElements.define(n, class extends HTMLElement {});
+const model = { accepted: false };
+const input = document.getElementById('legal-disclaimer-checkbox');
+input.addEventListener('change', () => { model.accepted = input.checked; });
+const dialog = document.getElementById('ui-id-9');
+document.getElementById('legal-disclaimer-link').addEventListener('click', (e) => { e.preventDefault(); dialog.style.display = ''; localStorage.setItem('window', 'opened'); });
+for (const b of dialog.querySelectorAll('button')) b.addEventListener('click', () => { dialog.style.display = 'none';
+  if (b.textContent.trim() === 'Agree') localStorage.setItem('window', 'agreed'); });
+const asked = new URLSearchParams(location.search);
+// (?html= adds markup to the terms; ?long=1 makes them 14,000 characters with a fifth web link; ?busy=1 puts on the
+// page, outside the window, a cookie banner, a network's button in a frame, a logo without words for it and a link)
+const more = document.getElementById('more');
+// (?beside= adds markup to the page beside the form's button, outside the window)
+if (asked.get('beside')) document.getElementById('f').insertAdjacentHTML('beforeend', asked.get('beside'));
+if (asked.get('top')) document.body.insertAdjacentHTML('afterbegin', asked.get('top'));
+if (asked.get('html')) more.insertAdjacentHTML('beforeend', asked.get('html'));
+if (asked.get('long')) more.insertAdjacentHTML('beforeend', '<p><a href="https://example.net/notice">notice</a></p>'
+  + '<p>We keep what you tell us about a job only as long as the law asks us to.</p>'.repeat(120));
+if (asked.get('busy')) {
+  document.getElementById('byphone').insertAdjacentHTML('afterend',
+    '<p>Updates about your application can reach a mobile number by SMS.</p>');
+  document.body.insertAdjacentHTML('afterbegin', '<img src="logo.png" width="120" height="60">'
+    + '<div role="region" aria-label="Cookie consent">We use cookies. <button type="button">Decline</button> '
+    + '<a href="https://example.com/cookie-policy">Cookie Policy</a></div>');
+  document.getElementById('f').insertAdjacentHTML('beforeend',
+    '<iframe src="about:blank" title="Apply with LinkedIn" width="200" height="40"></iframe>'
+    + ' <a href="documents.html">Supporting Documents</a>');
+}
+// (?framed=1: a window that holds a frame)
+if (asked.get('framed')) dialog.appendChild(document.createElement('iframe'));
+const extra = asked.get('extra');
+if (extra) { const p = document.createElement('p'); p.textContent = extra; document.getElementById('more').append(p); }
+// (?one=1: a one-page form, whose button is its Submit)
+const next = document.getElementById('next');
+if (asked.get('one')) {
+  next.textContent = 'Submit';
+  next.addEventListener('click', () => {
+    if (!model.accepted) return;
+    localStorage.setItem('sent', JSON.stringify({agreed: model.accepted, email: document.getElementById('em').value}));
+    document.getElementById('step').innerHTML = '<h2>Thank you for applying</h2><p>Your application has been submitted.</p>';
+  });
+} else next.addEventListener('click', () => {
+  if (!model.accepted) { document.getElementById('legalDisclaimerErrorMessage').textContent = 'Agree to go on.'; return; }
+  const email = document.getElementById('em').value;
+  document.getElementById('step').innerHTML = '<h2>About you</h2><form onsubmit="return false">'
+    + '<label for="fn">First Name *</label> <input id="fn" required> <label for="ln">Last Name *</label> <input id="ln" required> '
+    + '<button type="button" id="send">Submit</button></form>';
+  document.getElementById('send').addEventListener('click', () => {
+    localStorage.setItem('sent', JSON.stringify({agreed: model.accepted, email}));
+    document.getElementById('step').innerHTML = '<h2>Thank you for applying</h2><p>Your application has been submitted.</p>';
+  });
+});
+</script>
+</body></html>

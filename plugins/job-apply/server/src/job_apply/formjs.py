@@ -2927,6 +2927,179 @@ UNOPENED_TERMS_JS = r"""
   return {opened: parts.map(tidy), folded: folded.map(tidy)};
 }
 """
+# For "agree to these same terms next time" (agreements.py): what a box's agreement is, and whether it can all be read.
+# Offered in two shapes only: the box's label (or the one link or button in it or right beside it) opens one window or
+# fold on this page; or the label is the whole agreement and names no document or place. `label`, the label's words
+# (alt text among them, no character taken out); `windows`, the words of that window's terms as the card shows them;
+# `html`, the element that holds those terms, whole; `links`, every a[href] in it as the browser gives it; `missing`,
+# true where it is neither shape or a part of it can't be read; `part`, true where the label names a document its
+# link and window don't (allowed only for terms on the read list, whose sums hold every word of the label). What stands
+# outside the terms' element may have a tooltip of 12 words at most, and small pictures
+BOX_TERMS_JS = r"""
+(el) => {
+  const windows = 'dialog, [role=dialog], [role=alertdialog], .modal, [aria-modal=true]';
+  const plain = (s) => String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+  const DOC = /terms|condition|polic|notice|agreement|arbitrat|release|waiver|consent|privacy|disclosure|statement|handbook|\brules\b|code of/ig;
+  const PLACE = /\b(above|below|foregoing|preceding|following|attached|enclosed|herein|hereunder|this (page|site|website))\b/i;
+  const CLOSE = /^\s*(close( dialog)?|cancel|decline|agree|i agree|accept|i accept|ok|okay|done|got it|\u00d7|\u2715|x)?\s*$/i;
+  // (a tooltip's or a name's words that only say what a link or a button does)
+  const DOES = new RegExp('^(opens?|view|read|show)( (the|our|these|this|terms|conditions|and|of|use|privacy|notice|policy'
+    + '|link|in|a|an|new|window|tab|dialog|popup|modal))+$');
+  const BLOCK = 'address, article, aside, blockquote, button, caption, dd, details, dialog, div, dl, dt, fieldset, '
+    + 'figure, footer, h1, h2, h3, h4, h5, h6, header, label, legend, li, main, nav, ol, p, pre, section, summary, '
+    + 'table, tbody, td, tfoot, th, thead, tr, ul';
+  const LINKS = 'a, area, [role=link]';
+  const CLICKS = LINKS + ', button:not([type=submit]), [role=button]';
+  const href = (a) => a.getAttribute('href') ?? a.getAttribute('xlink:href') ?? '';
+  const away = (a) => !/^\s*($|#|mailto:|tel:|javascript:\s*(void\s*(\(\s*0\s*\)|0))?\s*;?\s*$)/i.test(href(a));
+  const opensByScript = (a) => /open\s*\(|location|fetch|innerHTML|\.src\b/.test(a.getAttribute('onclick') || '');
+  // (an element's words, a line to each block and <br>; nothing collapsed: agreements.py does that)
+  const words = (x) => {
+    const walk = document.createTreeWalker(x, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    let said = '', was = null;
+    while (walk.nextNode()) {
+      const node = walk.currentNode;
+      if (node.nodeType === 1) {
+        if (node.localName === 'br') said += '\n';
+        else if (node.localName === 'img' && node.getAttribute('alt')) said += ' ' + node.getAttribute('alt') + ' ';
+        continue;
+      }
+      const at = node.parentElement;
+      if (at.closest('script, style, template, noscript')) continue;
+      const block = at.closest(BLOCK);
+      said += (block === was ? '' : '\n') + node.data;
+      was = block;
+    }
+    return said;
+  };
+  // (a window the box stands in is the page it's on, not one of its documents)
+  const shut = [...document.querySelectorAll(windows)].filter((d) => !d.contains(el));
+  const mine = [...(el.labels || [])];
+  if (!mine.length) mine.push(...(el.getAttribute('aria-labelledby') || '').split(/\s+/)
+    .map((id) => id && document.getElementById(id)).filter(Boolean));
+  const inMine = (x) => mine.some((l) => l.contains(x));
+  const label = mine.map((l) => l.textContent).join(' ') || el.getAttribute('aria-label') || '';
+  const opener = (a) => a.matches('[aria-controls], [aria-haspopup], [data-target], [data-bs-target]');
+
+  let links = mine.flatMap((l) => [...l.querySelectorAll(CLICKS)]);
+  if (!links.length) links = [(mine[0] || el).previousElementSibling, (mine[0] || el).nextElementSibling]
+    .filter(Boolean).flatMap((x) => [x, ...x.querySelectorAll(CLICKS)])
+    .filter((a) => a.matches(CLICKS) && (a.matches(LINKS) || opener(a) || a.textContent.search(DOC) >= 0));
+  links = links.filter((a) => !/^(mailto|tel):/i.test(href(a)));
+  let missing = links.length > 1 || PLACE.test(label);
+  const found = new Set();
+  let names = '', unlinked = label;
+  const titles = (d) => [d, ...d.querySelectorAll(windows)].map((w) => w.getAttribute('aria-label'))
+    .concat(d.querySelector('h1, h2, h3, h4, .modal-title')?.textContent).map(plain);
+  const held = (s) => (' ' + plain(label) + ' ').includes(' ' + s + ' ');
+  for (const a of links) {
+    if (away(a) || opensByScript(a)) missing = true;
+    let its = false;
+    for (const at of [href(a), a.getAttribute('aria-controls'), a.dataset.target, a.dataset.bsTarget]) {
+      const id = /^#/.test(at || '') || at === a.getAttribute('aria-controls') ? String(at || '').replace(/^#/, '') : '';
+      const x = id && document.getElementById(id);
+      if (!x || x.contains(el)) continue;
+      if (!x.textContent.trim()) missing = true;  // (filled only once opened)
+      found.add(shut.find((d) => d.contains(x)) || x);
+      its = true;
+    }
+    // (a link that names no window: the one whose title is its very words)
+    const said = plain(a.textContent);
+    if (!its && said.length > 4) {
+      let named = shut.filter((d) => titles(d).includes(said));
+      // (a link holding only part of its window's title, the whole of which the label says)
+      if (!named.length) named = shut.filter((d) => titles(d)
+        .some((t) => held(t) && (' ' + t + ' ').includes(' ' + said + ' ')));
+      for (const d of named) found.add(d);
+    }
+    names += ' ' + said;
+    if (inMine(a)) unlinked = unlinked.replace(a.textContent, ' ');
+  }
+  // (one window: a dialog inside an element marked as one too, which has no other words)
+  const bare = (x) => x.textContent.replace(/\s+/g, '');
+  for (const d of [...found]) if ([...found].some((o) => o !== d && o.contains(d) && bare(o) === bare(d))) found.delete(d);
+  if (links.length && found.size !== 1) missing = true;
+  for (const d of found) names += ' ' + titles(d).join(' ');
+  const unnamed = (unlinked.match(DOC) || []).some((w) => !links.length || !names.includes(plain(w)));
+  if (unnamed && !links.length) missing = true;
+
+  // (a logo's size at most: as drawn, as the page sizes it, or its own)
+  const over = (x, unknown) => {
+    const r = x.getBoundingClientRect();
+    const w = r.width || parseFloat(x.getAttribute('width')) || x.naturalWidth || 0;
+    const h = r.height || parseFloat(x.getAttribute('height')) || x.naturalHeight || 0;
+    return w && h ? w > 200 || h > 80 : unknown;
+  };
+  // (words a stylesheet draws: any two letters together, an icon font's private-use characters being none)
+  const drawn = (x, among) => ['::before', '::after'].some((p) => {
+    const s = getComputedStyle(x, p);
+    return /url\(|attr\(|["'][^"']*\p{L}{2}[^"']*["']/iu.test(s.content)
+      || s.content !== 'none' && s.content !== 'normal' && s.backgroundImage.includes('url(')
+      && (among || parseFloat(s.width) > 200 || parseFloat(s.height) > 80);
+  });
+  // (what in a window, or the label, isn't among its words)
+  const unread = (x, among) => x !== el && (x.matches('iframe, frame, object, embed, canvas, video') || drawn(x, among)
+    || x.matches('img') && over(x, true)
+    || x.localName === 'svg' && (!!x.querySelector('text, image, foreignObject') || over(x, false))
+    || getComputedStyle(x).backgroundImage.includes('url(') && (among || over(x, false))
+    // (a shadow root; a closed one shows only as an element of the page's own with nothing in it)
+    || !!x.shadowRoot);
+  const closedOff = (x) => x.localName.includes('-') && !!customElements.get(x.localName) && !x.textContent.trim();
+  if (mine.some((l) => [l, ...l.querySelectorAll('*')].some((x) => unread(x, false) || x !== el && closedOff(x))))
+    missing = true;
+
+  // (and no words drawn by an element the box or its label stands in)
+  for (const from of [el, ...mine]) for (let p = from.parentElement; p; p = p.parentElement)
+    if (['::before', '::after'].some((q) => {
+      const s = getComputedStyle(p, q);
+      return s.display !== 'none' && /["'][^"']*\p{L}{2}[^"']*["']/u.test(s.content);
+    })) missing = true;
+
+  const parts = [], markup = [], to = [];
+  for (const d of found) {
+    // (Oracle's window: its terms are this element, under a title and beside its buttons)
+    const inner = d.querySelectorAll('div.app-dialog__content.basic-formatter');
+    const body = inner.length === 1 ? inner[0] : d;
+    for (const x of [d, ...d.querySelectorAll('*')]) {
+      const within = body.contains(x);
+      if (unread(x, within) || within && closedOff(x)) missing = true;
+      if (x.matches('input:not([type=hidden]), select, textarea') && (within
+        || !(x.matches('[type=button], [type=submit], [type=reset]') && CLOSE.test(x.value)))) missing = true;
+      // (any picture too: the text's sum has neither it nor its words)
+      if (within && x.matches('script, style, img, svg, [role=img]')) missing = true;
+      if (x.matches(LINKS) && (opensByScript(x) || /^\s*javascript:/i.test(href(x)) && away(x) || !within)) missing = true;
+      if (within && x.matches('a[href]'))
+        to.push(typeof x.href === 'string' ? x.href : new URL(href(x), document.baseURI).href);
+    }
+    if (document.createTreeWalker(body, NodeFilter.SHOW_COMMENT).nextNode()) missing = true;
+    // (outside the terms' element: its title, which is words of the link's, and buttons that close it or agree)
+    const walk = document.createTreeWalker(d, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const at = walk.currentNode.parentElement;
+      if (body.contains(at) || !walk.currentNode.data.trim() || at.closest('script, style, template')) continue;
+      const button = at.closest('button, [role=button]');
+      const title = at.closest('h1, h2, h3, h4, h5, h6, [role=heading], .modal-title');
+      if (button ? !CLOSE.test(button.textContent) : !(title && held(plain(title.textContent))))
+        missing = true;
+    }
+    const said = words(body);
+    if (said.split(/\s+/).filter(Boolean).length < 30) missing = true;
+    parts.push(said.replace(/[ \t]+/g, ' ').replace(/\n[ \n]*/g, '\n').replace(/^[ \n]+|[ \n]+$/g, ''));
+    markup.push(body.outerHTML);
+  }
+  // (a tooltip, a name or a picture's words, on the box, its label, its link, the window or in it, that says what the
+  // label and the terms don't: it is in none of the sums)
+  const all = ' ' + plain(label + ' ' + parts.join(' ')) + ' ';
+  for (const top of [el, ...mine, ...links, ...found]) for (const x of [top, ...top.querySelectorAll('*')])
+    for (const at of ['title', 'aria-label', 'aria-description', 'alt']) {
+      const s = plain(x.getAttribute(at));
+      if (s && !all.includes(' ' + s + ' ') && !CLOSE.test(x.getAttribute(at)) && !DOES.test(s)) missing = true;
+    }
+  return {label: mine.length ? mine.map(words).join(' ') : label, windows: parts, html: markup.join(''), links: to, missing,
+    part: unnamed};
+}
+"""
+
 # Which of these ids' boxes are still in the page's document, drawn or not
 STILL_THERE_JS = """
 (ids) => ids.filter((id) => document.querySelector(`[data-ja-id="${CSS.escape(id)}"], [data-ja-gid-member="${CSS.escape(id)}"]`))
@@ -4224,6 +4397,7 @@ TOUCH_MARK_JS = """(() => {
   let last = null;  // (the last trusted key or press: its target as sent, and when)
   let acted = false;  // (whether there was one at all, anywhere on the page)
   let cards = false;  // (whether one was in a saved job card or its editor: UKG Pro's, browser_blocks)
+  const ticked = new Set();  // (tick boxes pressed: the box or its label, never a link or button in the label)
   const filed = [];  // (the files chosen, dropped or pasted: their names, and the heading of the menu that took them)
   let opener = null;  // (the button that opens a menu, where it was the last pressed, with the file boxes shown before)
   const from = new Map();  // (a file box a menu brought up -> the heading of that menu's button)
@@ -4261,6 +4435,10 @@ TOUCH_MARK_JS = """(() => {
         cards = cards || !!e.target.closest(
           'li[data-automation="panel-list-item"], [data-automation="work-experience-item"]');
         if (e.type !== 'keydown' || e.key === 'Enter' || e.key === ' ') press(e.target);
+        const on = e.type !== 'keydown' || e.key === ' ';
+        const box = on && !e.target.closest('a, button, [role=link], [role=button]')
+          && (e.target.closest('label')?.control || e.target);
+        if (box && box.matches('input[type=checkbox], [role=checkbox]')) ticked.add(box);
       }
     } catch (_) {}
   };
@@ -4305,6 +4483,7 @@ TOUCH_MARK_JS = """(() => {
     }, true);
   }
   globalThis.__jaFiled = () => filed;
+  globalThis.__jaTicked = () => Array.from(ticked).map((el) => el.getAttribute('data-ja-id') || '').filter(Boolean);
   globalThis.__jaActed = () => acted;
   globalThis.__jaCards = () => cards;
   globalThis.__jaRead = () => Array.from(touched).map(([el, h]) => {
@@ -4319,4 +4498,5 @@ TOUCH_MARK_JS = """(() => {
 ACTED_JS = "(typeof globalThis.__jaActed === 'function' ? globalThis.__jaActed() : null)"
 CARDS_TOUCHED_JS = "(typeof globalThis.__jaCards === 'function' ? globalThis.__jaCards() : null)"
 FILED_JS = "(typeof globalThis.__jaFiled === 'function' ? globalThis.__jaFiled() : null)"
+TICKED_JS = "(typeof globalThis.__jaTicked === 'function' ? globalThis.__jaTicked() : null)"
 TOUCHED_JS = "(typeof globalThis.__jaRead === 'function' ? globalThis.__jaRead() : null)"

@@ -23,6 +23,7 @@ from job_apply import autofill, config, desk_link, desk_open, history, pipeline,
 from job_apply import desk as desk_module
 from job_apply.browser import SubmitBlocked
 from job_apply.desk import Desk
+from job_apply.limited import server_of
 from job_apply.pipeline import Applier, Run
 from job_apply.review_check import Look
 from job_apply.tracker import Tracker, pressed_by, week_key
@@ -3999,3 +4000,17 @@ def test_the_persons_own_press_on_the_page_as_it_is_looked_over_goes_alone(srv, 
     r = one_pass(srv, a, {f"{STEP}/apply/1": page}, [], lambda: a.enqueue(one, submit=True, by=who),
                  after=lambda: srv.browser._ctx.route(f"{STEP}/save", slow))
     assert len(posts) == 1 and r.need == "check_submit" and "You pressed its" in r.reason, (posts, r.reason, r.log)
+
+
+def test_no_new_job_is_taken_on_a_server_that_said_too_many_requests(auto, monkeypatch):
+    # (a real desk's Workday: its server answered 429, and every job queued there after met the same)
+    monkeypatch.setattr(auto.applier, "server_held", lambda url: "acme" in url, raising=False)
+    run(auto.autopilot.tick())
+    assert taken(auto) == ["Beta Fab"]
+
+
+def test_openings_left_out_for_a_server_that_said_429_are_said(auto):
+    auto.applier.limits.met(server_of(auto.listings[0]["url"]), time.time() - 1)
+    run(auto.autopilot.tick())
+    held = [s for s in auto.autopilot.skipped() if s["code"] == "server_limit"]
+    assert taken(auto) != ["Acme Fab", "Beta Fab"] and held and "too many requests" in held[0]["words"], held

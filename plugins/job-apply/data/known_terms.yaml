@@ -1,0 +1,15 @@
+# The terms "Agree to these same terms next time" may be offered for (docs/RULES.md, Notices and attestations): each
+# was read whole and holds only what may be agreed to ahead. Never one with arbitration, a waiver, a release from
+# liability, a background check's own form, a name that signs, or texts, marketing or sharing the person's details.
+# label, text, links: the three sha256 sums (server/scripts/terms_digest.py prints them from a saved page);
+# covers: the lines the card shows; read: the day it was read. No employer's name here.
+- label: 1d5808b651737656692d57cf5cde683752042321cb04c7558f74023461d9ab42
+  text: 22789d57d6a88036ed0d6cb1d878a0405803f620fcc46a014515b71353e8d4cb
+  links: 2a0af794c1630bc8032eb8717887ac5e20259d8c1e4b017babb661bcc8f8070e
+  covers:
+    - past employers and references can give information about you
+    - an offer depends on a drug screen and a background check
+    - you can be let go, or leave, at any time (at-will)
+    - your electronic signature counts like a handwritten one
+    - the employer's applicant privacy notice
+  read: 2027-01-02

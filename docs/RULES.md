@@ -98,7 +98,8 @@ a shorter line elsewhere, or not having been read.
   employer in 7 days, counting the person's own. It sends one only with "Submit for me" on, after the person checked a
   first one it filled and pressed "Submit, and send the next ones for me", and only where the look before a send
   (Submitting) found nothing; otherwise it waits for the person's Submit. It takes only openings from employers on the
-  lists (never one only a list update added), whose posting it has read, never one on LinkedIn or Indeed, one the
+  lists (never one only a list update added), whose posting it has read, never one on LinkedIn or Indeed, one on a server that
+  answered "too many requests" and is still left alone (Quiet browser and one wall), one the
   person added or already has, one that may be the same job as another, or one marked Not interested. It picks only
   once a search has ended (openings are listed as they come), and nothing at an employer whose site refused that
   search. A posting that has changed since waits for the person's own Carry on, whatever restarts between, and one
@@ -169,8 +170,24 @@ a shorter line elsewhere, or not having been read.
   brought up isn't). The setting hides and disguises nothing, and the browser's launch is the same either way. While a
   job waits on a bot check, no other job of that employer starts (by the employer, never a job system's shared host;
   not for a filled form's CAPTCHA before Submit; its card says so; other employers go on; once that check is passed,
-  or that job skipped or removed, the held ones may start; the person's own Carry on for a held one still goes), the
-  checks'
+  or that job skipped or removed, the held ones may start; the person's own Carry on for a held one still goes). Where
+  a server answers "too many requests" (HTTP 429 or its words, not an account's or a form's "too many attempts" or
+  "too many applications"; Workday by its numbered server, any other system by
+  its exact host), no other queued job there starts for 30 minutes; then one goes in its turn, and meeting it again
+  makes that 2 hours, then 6 hours, then the rest wait for the person, each on a card with Carry on and Skip, and
+  autopilot takes nothing there (saying so in what it left out); that last step is forgotten 7 days after the answer. A
+  page
+  that loads normally ends it (only one that came during the pass: never what a tab already showed); it is kept over a
+  restart, and no job already begun is carried on by itself into it, with one exception: one the person got past its
+  sign-in, code, check or watched stop in its tab counts as theirs to carry on, and goes there. The person's own Apply,
+  Carry on or Try now still goes at once, and the limited job itself is never tried again by itself. Their Carry on for
+  it opens its page afresh only over the site's own refusal (HTTP 429), where the tab is for certain as the stop left
+  it (no page loaded there since, no form's box on it, nothing typed, changed, sent or opened from it) and nothing may have gone by the time the limit was met (an
+  email, an account, a press that may have sent the application; kept while that stop stands, but not over a restart
+  of the desk, which keeps only a send that may have gone). Where its tab is gone, an account alone doesn't stop the
+  job being opened again: none is made twice. Otherwise it loads
+  nothing over the tab: it goes on in it as it is, or a card says what to do. A page that loads after it while its own
+  calls are still refused counts as the limit met again. The checks'
   desktop and phone notices are gathered into one ("N checks are waiting for you") once nothing else is being filled
   or can start, or 10 minutes after the first began waiting, and a check's card offers "Open the posting" in the
   person's own browser. None of this passes or avoids a check. That card, and a card the site turned the desk away from
@@ -212,6 +229,49 @@ a shorter line elsewhere, or not having been read.
     window without such a line is read as before. A window whose words aren't in the page until it is opened is neither
     opened nor read: the box is taken by its label and the page's own words, as before; a page that can't be read whole
     leaves the box to the person.
+  - Agree to these same terms next time (the owner's yes, Jan 1 2027): on the card of a required tick box left to the
+    person over its terms, the card shows them all and, apart from Remember, offers that choice: off until the person
+    ticks it, and never offered to or pressed by Claude's tools. It is offered, and a kept one used, **only for a text on
+    the shipped read list** (`data/known_terms.yaml`, decided Jan 2 2027): each entry is a text that was read whole and
+    found to hold nothing but what may be agreed to ahead (past employers and references giving information, an offer
+    depending on a drug screen, background check, medical exam or proof of identity, employment at will, an electronic
+    signature counting as an original one, an applicant privacy notice), with the lines the card shows and the day it was
+    read. Arbitration, waivers, releases from liability, a background check's own separate form, a name typed or drawn to
+    sign, and texts, marketing or sharing the person's details never go on it, and no employer's name does. No words of
+    the terms are judged by the desk: an unlisted text is the person's every time, and a Yes to one is noted in the log
+    ("terms not on the read list: <digest>, <n> characters") for a report to carry.
+    - Three sha256 sums must all match an entry: the label's words (whitespace collapsed); the terms' element, including
+      it (Oracle's `div.app-dialog__content.basic-formatter`, else the window), each tag one space, entities decoded,
+      whitespace runs one space, no invisible character taken out, words CSS hides counted; and every `a[href]` in it as
+      the browser gives it, unique and sorted. A label that is the whole agreement has the last two empty.
+    - Read only in two shapes: the box's label (or the one link or button in it or right beside it) opens one window or
+      fold on the same page (the window its link names, or the one whose title is the link's very words, or holds them and
+      is itself words of the label; a dialog inside an element marked as one that has no other words is one window); or the label is
+      the whole agreement and names no document or place. Left the person's: above, below, following, attached or this
+      page; a window filled only once opened; outside the terms' element any words but a title that is words of the
+      label's and buttons that close, cancel, decline or agree, and any link; in the window or label a frame, object,
+      canvas, video, shadow root (a closed one only where it can be noticed), or a picture bigger than a logo; words
+      drawn by CSS (any two letters together; an icon font's characters are none) there or by an element the box stands
+      in; among the terms any picture, and in the label or among the terms a custom element with nothing in it; a
+      background picture among the terms; a tooltip, a name or a picture's words (`title`, `aria-label`, `alt`) on the box,
+      its label, its link, the window or anything in it, saying what the label and the terms don't (but "Close" or the
+      like, or that a link opens the terms in a window); a box to type or
+      pick in, a comment, script or style among the terms. A small icon outside the terms' element stops nothing. A
+      document the label names that its link and window don't is left the person's too, unless the three sums are an
+      entry's (the label's sum holds every word of it). An entry that lists no lines the card shows is no entry. What is on the page outside the window doesn't stop the offer; words there that
+      say applying or ticking agrees to something more still leave the box or the send to the person.
+    - The card says that the pages the terms link to weren't read and can change. Kept, in `agreements.json`: a
+      fingerprint of the three sums, the employer and site, the day and the label; never the terms. A press keeps only
+      the terms the card showed. Next time, with `accept_notices`, the desk ticks it only at that employer's site and
+      only for the very same sums, still listed, and says the person agreed on that day; else the card says the terms
+      changed since that day. Create Account boxes are left out. Forget, on Your answers, ends it at once: a job the desk
+      ticked from it that hasn't been sent isn't sent by itself. Before any press that may send, and before the person's
+      Submit, the box is looked at again: where they had it forgotten, where its terms read otherwise now, or where the
+      file can't be read just then, it isn't pressed; the box is unticked and asked again where it still stands, and
+      otherwise what may send waits for the person's own Submit. A box the person has pressed themselves since (heard
+      at their Carry on, answer or Submit) or answered on a card is their own tick: left as it is. After a press, "Carry on those
+      too" resumes the employer's other jobs stopped on the same box, by the person's press only. (`agreements.py`,
+      `formjs.BOX_TERMS_JS`, `pipeline.Applier._same_terms`)
   - A name, signature or initials that would sign an agreement giving up a right (arbitration, a jury trial, a waiver),
     and the date beside them, are the person's to type (`review_check.signs_away`): no path of the desk's or Claude's
     tools fills, retypes or clears what the person typed, for the test identity too. A signature, initials or a whole name is held under
@@ -453,7 +513,9 @@ a shorter line elsewhere, or not having been read.
     availability, and asks where one choice is wanted;
   - a job's number and a bare follow-up ("If yes, please explain") are for that application alone, never kept;
   - a Yes to something the desk never agrees to, and an answer that agrees to terms or a notice or certifies the
-    answers (`review_check.agrees_to`), is for that application alone: asked each time, never given from memory. But
+    answers (`review_check.agrees_to`), is for that application alone: asked each time, never given from memory (the
+    one exception is a terms box on the shipped read list that the person asked the desk to agree to again, word for
+    word the same: Notices and attestations, Agree to these same terms next time). But
     the person's name typed under words that only certify the answers are true ("By typing my name, I certify ...") may
     be remembered and given at other employers (the owner's decision, Jan 1 2027); one that signs arbitration, a waiver
     or another right away is theirs to type (`signs_away`);

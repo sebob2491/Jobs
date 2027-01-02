@@ -34,6 +34,7 @@ SKIP_WORDS = {
     "pay": "Its pay is under the least you set.",
     "resting": "This employer's site turned the desk away, so it is left alone for a day.",
     "employer_week": "Enough applications have gone to this employer this week.",
+    "server_limit": "This employer's server answered that it has had too many requests, so it is left alone for now.",
     "walled": "This employer's site often asks to check you're not a robot, so only a few go there a day.",
     "new_employer": "Only a list update added this employer. Autopilot waits until a new version of the plugin has it.",
 }
