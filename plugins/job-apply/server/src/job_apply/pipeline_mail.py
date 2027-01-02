@@ -346,7 +346,7 @@ class MailMixin:
         """Look in the inbox for the code or link a waiting job's site emailed, and put it in. Without a working email
         app password, and with settings.email_codes on and Claude watching, the look is asked of Claude instead
         (MailAsk), and the messages Claude hands back are read at the next look, with the inbox's own checks."""
-        ask = self._live_ask(run.job_id)
+        ask, typed = self._live_ask(run.job_id), run.mail_done
         handed = ask if ask is not None and ask.mails is not None else None
         try:
             await self._look_in_mail(run, handed)
@@ -358,7 +358,8 @@ class MailMixin:
                 self._tell_spent(run, handed)
                 handed.said = handed.said or (False, run.mail_last)
             if run.mail_done:
-                self._code_came(run)
+                if not typed:
+                    self._code_came(run)
                 self.mail_asks.pop(run.job_id, None)
 
     async def _look_in_mail(self, run: Run, handed: MailAsk | None) -> None:

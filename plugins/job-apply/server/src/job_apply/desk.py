@@ -3408,6 +3408,8 @@ class Desk:
                 begun.in_their_hands = True  # (Apply on a job begun before: its tab may hold what they did in it)
             try:
                 self.applier.enqueue(job_id, submit=submit, by=by)
+                if by == "person" and len(ids) == 1:  # (their press for this job alone, never a list's)
+                    self.applier.by_hand(job_id)
                 queued.append(job_id)
             except KeyError:  # no such job (a stale page)
                 continue

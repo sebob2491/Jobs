@@ -10008,7 +10008,7 @@ def test_a_site_that_says_try_again_later_is_left_until_the_person_resumes(srv, 
             assert "says “Too Many Attempts. Try Again Later.” Leave this job for a while" in r.reason, r.reason
             assert r.log.count("clicked “Apply Now”") == 1  # not round again
             await r.page.evaluate("() => sessionStorage.setItem('waited', 'yes')")
-            applier.enqueue(job["id"], front=True)  # the person presses Resume
+            applier.resume(job["id"])  # the person presses Resume
             await until(lambda: r.need == "questions" or r.status == "ready")
             return r
         finally:

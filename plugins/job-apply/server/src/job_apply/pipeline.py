@@ -236,7 +236,12 @@ _HELD_AT_CHECK = " is asking for a check on another of your applications. This o
 # (an employer's applications go one at a time where its site emails codes, and where it said "try again later")
 _HELD_FOR_CODE = " for another of your applications comes first. This one goes once that's done."
 _HELD_FOR_LATER = " at the earliest: its site said to try again later on another of your applications."
-_HELD_ENDS = (_HELD_AT_SITE, _HELD_AT_CHECK, _HELD_FOR_CODE, _HELD_FOR_LATER)
+# (an employer whose code wasn't found, or whose site said too many attempts: Applier._code_hold)
+_HELD_CODE_LOST = " wasn't found. This one goes once you've dealt with that one, or press Carry on."
+_HELD_LIMITED = " so the desk tries none of its jobs by itself until then. Carry on goes now."
+_HELD_ENDS = (_HELD_AT_SITE, _HELD_AT_CHECK, _HELD_FOR_CODE, _HELD_FOR_LATER, _HELD_CODE_LOST, _HELD_LIMITED)
+LIMITED_HOLD = 4 * 60 * 60  # after a site says too many attempts
+CODE_HOLDS_FILE = "code_holds.json"  # (kept over a restart: Applier._code_holds)
 _HELD_RESTING = "site turned the desk away, so it is left alone for a day."
 _TRIES_AGAIN = " The desk tries it once more "
 # A password reset asked for with the inbox watched: when no email has come by then, the email most
@@ -2032,6 +2037,7 @@ class Run:
     mail_checked: float = 0.0  # when the inbox was last looked at for its emailed code or link
     mail_done: bool = False  # the code or link from the inbox went in: no more looking
     mail_theirs: bool = False  # this wait was shown as the person's from the first (nothing read its mail): it stays so
+    code_lost: bool = False  # this wait's code wasn't found, and its employer's hold was noted (_note_lost_codes)
     mail_texted: bool = False  # its code box or page says the code was sent by text, not email: always the person's
     mail_told: bool = False  # this wait was put to the person (Needs you): it stays theirs until the next pause
     # An Oracle application, which the site fills with the answers it kept from the person's earlier applications once
@@ -2263,7 +2269,7 @@ class Run:
                                 "hand_stop", "hand_press", "hand_heard", "hand_listening",
                                 "hand_bound", "learned_tried", "similar", "stop_boxes",
                                 "offer_n", "mail_told", "mail_theirs",
-                                "mail_texted", "form_shapes", "rechecked", "before_apply",
+                                "mail_texted", "code_lost", "form_shapes", "rechecked", "before_apply",
                                 "filled_with", "wont_take", "wants_resume", "carried_for",
                                 # (the person's answers for this application alone, as typed on its card: never sent
                                 # to the page, which has no use for them, on every poll of the state)
@@ -2913,6 +2919,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._inbox_takes: deque[tuple[float, int]] = deque(maxlen=INBOX_TAKES_KEPT)
         # the jobs whose emailed code the desk reads and may still be on its way, with when each paused (_named_only)
         self._codes_owed: dict[int, tuple[Run, float]] = {}
+        # the jobs the person pressed Carry on or Try now for, until they next stop: no hold of _code_hold's keeps them
+        self._by_hand: set[int] = set()
+        self._holds_read: tuple[Path, dict[str, dict[str, Any]]] | None = None  # (CODE_HOLDS_FILE as read)
         # where each skipped job was, for Undo: its run's status ("" with no run yet) and its place in the queue
         self._before_skip: dict[int, tuple[str, int | None]] = {}
 
@@ -3151,6 +3160,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.sign_in_tries = min(run.sign_in_tries, SIGN_IN_TRIES - 1)
         return run
 
+    def by_hand(self, job_id: int) -> None:
+        """The person pressed for this one job: no hold of _code_hold's keeps it, until it next stops."""
+        self._by_hand.add(job_id)
+
     def go_on_for(self, run: Run) -> None:
         """The person pressed Resume on this job, or answered its card, while another holds the queue for them (a
         sign-in, an emailed code): this one goes now, and the other is left to be watched between jobs (as its Later
@@ -3158,6 +3171,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         they type mustn't land in a tab this job brings forward) or the desk is reading its code from the inbox
         itself (a code only looked for between jobs could run out meanwhile). Then this one waits, and says why (the
         reviews of Oct 15 and 0.3.189)."""
+        self._settle_code(run)  # (their Carry on for a job of the employer's: its others go again)
+        self.by_hand(run.job_id)
         for other in [r for r in self.runs.values() if r.blocking and r.job_id != run.job_id]:
             waits = other.need == "email_code" and not other.mail_done and _mail_waited(other) < MAIL_WINDOW
             inbox = waits and self.mail_login() is not None
@@ -3880,6 +3895,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """This job's emailed code is in (the desk typed it, or the person got it past its step): nothing of it is
         still on its way."""
         self._codes_owed.pop(run.job_id, None)
+        self._settle_code(run)
+        run.code_lost = False  # (turned down, it's noted again)
 
     def _dont_wait(self, run: Run) -> bool:
         """Does this job's sign-in or code leave the queue going? With "Don't wait for me", and always for autopilot's:
@@ -3889,6 +3906,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
     def mark_applied(self, job_id: int) -> None:
         """The person (or Claude) says this job is applied to: it leaves the queue, and any
         hold on the queue for it ends. The tracker already says so."""
+        self._settle_job(job_id)
         self._cancel(job_id)
         _forget_draft_changes(self.srv, job_id)  # (gone in: a draft's changes kept for it go)
         run = self.runs.get(job_id)
@@ -3920,6 +3938,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             place = next((i for i, task in enumerate(self.tasks) if task == ("apply", job_id)), None)
             self._before_skip[job_id] = (run.status if run else "", place)
         run = run or Run(job_id)
+        if not let_go:  # (the desk letting its own go isn't the person's settling)
+            self._settle_job(job_id)
         self.runs[job_id] = run
         self._cancel(job_id)
         run.fresh_retry = ""  # (a try after the site's error, queued: gone with it)
@@ -4549,6 +4569,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         since got past its sign-in, check or code. A closed tab waits for Resume. A watched stop (B2: Run.watch_for)
         carries on only where it could start at once (_may_carry_on_now: never while the person has paused the queue),
         one at a time, and not through a pause as a press of theirs would."""
+        self._note_lost_codes()  # (kept as a window ends, whether or not another job of the employer's waits yet)
         carried_one = False
         self._say_watches()  # (a paused queue's watched cards say so; carried on, they say again that it carries on)
         for run in [r for r in self.runs.values() if r.left and r.status == "needs_you" and not r.blocking]:
@@ -4651,7 +4672,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             t[1] in self.pressed or getattr(self.runs.get(t[1]), "carried_mark", None) is not None)}
         if len(self._slots) + len(first) >= self.at_once():
             return False
-        if self._left_on_site(run) is not None:
+        if self._left_on_site(run) is not None or self._code_hold(run):
             return False
         mine = self._sites(run)
         return not any(mine & self._sites(other) for other in self._under_way() if other is not run)
@@ -5462,7 +5483,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if run is None or self.paused and task[1] not in self.pressed:
                 continue
             if task[0] == "submit" or not (self._held_back(task) or self._resting(run)
-                                           or self._left_on_site(run) is not None):
+                                           or self._left_on_site(run) is not None or self._code_hold(run)):
                 return True
         return False
 
@@ -5713,7 +5734,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run = self.runs.get(job_id)
         if run is None or job_id in self._slots:
             return run is None
-        if self._held_at_site(run) or self._held_resting(run):
+        if self._held_at_site(run) or self._held_for_code(run) or self._held_resting(run):
             return False
         under_way = self._under_way()
         if not under_way:
@@ -5791,6 +5812,82 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """Another job of this one's employer waiting for its emailed code or link (_holds_for_code), if any."""
         return next((r for r in self.runs.values() if r is not run and self._holds_for_code(r)
                      and self._same_employer(r, run)), None)
+
+    def _code_holds(self) -> dict[str, dict[str, Any]]:
+        """By employer: "unfound", the job whose emailed code wasn't found and that the person hasn't settled, and
+        "limited", until when its site's "too many attempts" holds it. Kept over a restart (CODE_HOLDS_FILE)."""
+        path = config.home() / CODE_HOLDS_FILE
+        if self._holds_read is None or self._holds_read[0] != path:
+            kept: dict[str, dict[str, Any]] = {"unfound": {}, "limited": {}}
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                for part, entries in json.loads(path.read_text(encoding="utf-8")).items():
+                    if part in kept:
+                        kept[part] = {str(k): v for k, v in entries.items() if isinstance(v, (int, float))}
+            self._holds_read = path, kept
+        return self._holds_read[1]
+
+    def _keep_code_holds(self) -> None:
+        try:
+            config.ensure_home()
+            config.write_text_atomic(config.home() / CODE_HOLDS_FILE, json.dumps(self._code_holds()))
+        except OSError:
+            logging.getLogger(__name__).warning("couldn't keep the emailed codes' holds", exc_info=True)
+
+    def _note_lost_codes(self) -> None:
+        """Each job whose code wasn't found (none in its window, or the site turned it down) holds its employer's
+        others, noted once a wait."""
+        for r in self.runs.values():
+            key = _without_legal_ending(r.company or "")
+            if (not key or r.code_lost or r.status != "needs_you" or r.need != "email_code" or not self._wants_code(r)
+                    or not (self._turned_down_code(r) or r.code_wrong_since
+                            or not r.mail_done and _mail_waited(r) > MAIL_WINDOW)):
+                continue
+            r.code_lost = True
+            if key not in self._code_holds()["unfound"]:
+                self._code_holds()["unfound"][key] = r.job_id
+                self._keep_code_holds()
+                self._log(r, "its emailed code wasn't found, so the desk starts none of this employer's other jobs "
+                          "by itself until you've dealt with this one")
+
+    def _settle_code(self, run: Run) -> None:
+        """A code was found, or the person pressed Carry on for a job there: the employer's others go again."""
+        self._note_lost_codes()  # (noted now, so it isn't noted again after this)
+        if self._code_holds()["unfound"].pop(_without_legal_ending(run.company or ""), None) is not None:
+            self._keep_code_holds()
+            self._wake.set()
+
+    def _settle_job(self, job_id: int) -> None:
+        """This job was dealt with (its code's step got past, skipped, marked applied): the hold it was the cause of
+        ends."""
+        self._note_lost_codes()
+        unfound = self._code_holds()["unfound"]
+        if keys := [k for k, first in unfound.items() if first == job_id]:
+            for key in keys:
+                del unfound[key]
+            self._keep_code_holds()
+            self._wake.set()
+
+    def _code_hold(self, run: Run) -> str:
+        """Why the desk doesn't, by itself, begin this job or take its step that may send a code: its employer's code
+        for a job wasn't found, or its site said too many attempts. "" when it may. The person's press always goes."""
+        if run.job_id in self.pressed or run.job_id in self._first or run.job_id in self._by_hand or run.past_mates:
+            return ""
+        self._note_lost_codes()
+        key, holds = _without_legal_ending(run.company or ""), self._code_holds()
+        if (until := holds["limited"].get(key, 0.0)) > time.time():
+            at = time.strftime("%H:%M", time.localtime(until))
+            return f"Waiting: {run.company}'s site said too many attempts (until {at}),{_HELD_LIMITED}"
+        first = holds["unfound"].get(key)
+        if first is None:
+            return ""
+        what = "emailed code" if first == run.job_id else "code for another job"
+        return f"Waiting: {run.company}'s {what}{_HELD_CODE_LOST}"
+
+    def _held_for_code(self, run: Run) -> bool:
+        """_code_hold, said on the card while it holds."""
+        if why := self._code_hold(run):
+            run.reason = why
+        return bool(why)
 
     def _sender_mate(self, run: Run) -> Run | None:
         """Another EMPLOYER's job whose code may come from the same sender as this one's (Oracle's own address), with no
@@ -5878,7 +5975,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         every slot (the review of 0.3.240)."""
         for run in [r for r in self.runs.values() if r.status == "queued"]:
             if run.reason.endswith(_HELD_ENDS):
-                self._held_at_site(run)
+                if not self._held_at_site(run):
+                    self._held_for_code(run)
             elif run.reason.endswith(_HELD_RESTING):
                 self._held_resting(run)
 
@@ -6012,13 +6110,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         another's. With `mates`, a step that may send the code: nor while another job of its employer waits for its own
         (_code_holder), for that one's window at most; meanwhile this one has neither the inbox nor a place among the
         jobs at once. Returns the seconds waited, 0 for none."""
-        began, waited, said, before = time.monotonic(), False, "", run.reason
+        began, waited, said, card, before = time.monotonic(), False, "", "", run.reason
         mates = mates and not run.past_mates and not run.inbox_since
         try:
             while run.status not in ("skipped", "submitted"):
                 other = self._inbox_holder(run) or self._hands_on(run)
                 mate = self._code_holder(run) or self._sender_mate(run) if mates and other is None else None
-                if other is None and mate is None:
+                held = self._code_hold(run) if mates and other is None and mate is None else ""
+                if other is None and mate is None and not held:
                     break
                 why = f"{(other or run).company or 'another job'} is signing in or waiting on an email"
                 if mate is not None:
@@ -6029,6 +6128,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     if run.job_id not in self._off:
                         self._off.add(run.job_id)
                         self._wake.set()  # (another employer's may begin)
+                elif held:
+                    why, run.inbox = held, False
+                    if run.job_id not in self._off:
+                        self._off.add(run.job_id)
+                        self._wake.set()
                 else:
                     self._off.discard(run.job_id)
                 if why != said:
@@ -6038,14 +6142,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         self._log(run, "waiting: another job is signing in or waiting on an email; this one carries "
                                   "on after that")
                     said = why
-                    run.reason = f"Waiting: {why}. This one carries on after that."
+                    run.reason = card = why if held else f"Waiting: {why}. This one carries on after that."
                 waited = True
                 self._waiting.add(run.job_id)
                 await asyncio.sleep(max(POLL_SECONDS / 3, 0.05))
         finally:
             self._waiting.discard(run.job_id)
             self._off.discard(run.job_id)
-            if said and run.reason == f"Waiting: {said}. This one carries on after that.":
+            if said and run.reason == card:
                 run.reason = before
         if not run.inbox:
             run.inbox = True
@@ -6916,6 +7020,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.tab_mark, run.moved_since, run.desk_at = 0, 0.0, 0.0
         run.left = need == "bot_check" or lets_go
         run.mail_checked, run.mail_done, run.verifying = 0.0, False, False
+        run.code_lost = False
+        self._by_hand.discard(run.job_id)
+        if code == "try_later" and _RATE_LIMITED.search(reason) and (key := _without_legal_ending(run.company or "")):
+            self._code_holds()["limited"][key] = time.time() + LIMITED_HOLD
+            self._keep_code_holds()
         run.mail_told, run.mail_theirs, run.mail_texted, run.mail_looks = False, False, False, 0
         run.mail_passed = set()
         run.mail_looked, run.mail_held, run.mail_held_at = 0.0, 0.0, 0.0
@@ -7658,7 +7767,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 return _Then.AGAIN
         elif lap.kind == "form":
             run.desk_code = 0  # (its code's step is over)
-            self._code_came(run)
+            self._codes_owed.pop(run.job_id, None)
+            self._settle_job(run.job_id)
             run.inbox, run.inbox_since = False, 0.0  # into its application: another job's sign-in may go ahead
         if lap.view in ("consent", "email", "options"):
             # the desk's to take on only where it began making the account (settings.manage_accounts);

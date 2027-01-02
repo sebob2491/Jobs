@@ -99,7 +99,8 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     desk reads never holds other employers' jobs; where two employers' codes can come from one sender, `_sender_mate`
     holds the later one's sending step until the earlier code is late and `_named_only` keeps the later one to mail that
     names it. `mail_from.json` keeps the sender domains the person named for an employer (`name_mail_domain`, kept to
-    that employer);
+    that employer); `code_holds.json` keeps the employers held for a code not found or "too many attempts"
+    (`_code_hold`);
   - `tracker.py`: the SQLite tracker;
   - `never_reached.py`: applications recorded as sent that may never have reached the employer (a press versions before
     0.4.81 made on a posting's own page: Home's notice, "Apply again" and "It went in");

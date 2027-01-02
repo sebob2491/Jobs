@@ -290,6 +290,12 @@ a shorter line elsewhere, or not having been read.
     no code and isn't late (`CODE_LATE`); after that it goes, and a mail of that sender's is used for it only where
     its subject names its own employer, so the earlier one's late code never goes into it. Two employers with no sender
     in common never wait for each other;
+  - once an employer's code isn't found (none in its mail's window, or turned down), no other job of that employer's
+    begins or takes a step that may send one by itself (queue, autopilot, a restart) until the person settles that one:
+    its code goes in, they skip it or mark it applied, or they press Carry on for a job there. Naming the sender frees
+    the rest only once a code is then found. After a site says too many attempts, none of that employer's jobs is tried
+    by itself for 4 hours. Both are kept over a restart (`code_holds.json`), each waiting job says why, the person's own
+    press always goes, and other employers' jobs go on;
   - a code is taken only from the job site's, its job system's and the employer's own domains. While a job waits for
     one, its card names them and says no other address is read; a mail from one of them that wasn't used is said in
     words, never with its code or subject. Only the person may add a domain, on that card ("It came from ..."), with

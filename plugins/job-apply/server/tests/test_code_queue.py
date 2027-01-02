@@ -8,7 +8,7 @@ import pytest
 from test_pipeline import _SIGN_IN, _serve_slowly, fixture_url, run, until
 
 from job_apply import pipeline
-from job_apply.pipeline import Applier
+from job_apply.pipeline import Applier, Run
 
 
 def _desk(monkeypatch, senders, on_pause):
@@ -140,3 +140,72 @@ def test_a_code_sent_by_text_holds_the_queue_where_the_desk_is_to_wait_for_you(s
     applier.jobs_at_once, applier.dont_wait = 1, False
     _go(applier, [fab, litho], lambda: fab in applier.runs and applier.runs[fab].mail_texted, lambda: paused)
     assert applier.runs[fab].blocking and not applier.runs[fab].left and applier.runs[litho].status == "queued"
+
+
+def _waiting(applier, srv, n, company, status="queued"):
+    job = srv.add_job(url=f"https://careers.{company.split()[-1].lower()}.example/jobs/{n}", title=f"Technician {n}",
+                      company=company)["job"]["id"]
+    r = applier.runs[job] = Run(job, f"Technician {n}", company, status=status)
+    return r
+
+
+def _late(applier, srv, monkeypatch):
+    """One of Example Fab's jobs whose emailed code never came, two more of its waiting their turn, and another's."""
+    monkeypatch.setattr(Applier, "mail_login", lambda self: ("someone@example.com", "an-app-password"))
+    first = _waiting(applier, srv, 1, "Example Fab", "running")
+    applier._pause(first, "email_code", "The site emailed you a code.", code="email_code")
+    first.paused_at -= pipeline.MAIL_WINDOW + 1
+    first.active_at = first.paused_at
+    return (first, _waiting(applier, srv, 2, "Example Fab"), _waiting(applier, srv, 3, "Example Fab"),
+            _waiting(applier, srv, 4, "Example Litho"))
+
+
+def test_a_code_that_wasnt_found_keeps_the_employers_other_jobs_back_until_the_person_settles_it(srv, monkeypatch,
+                                                                                                job_apply_home):
+    a = Applier(srv)
+    first, two, three, litho = _late(a, srv, monkeypatch)
+    assert not a._site_free(two.job_id) and not a._site_free(three.job_id) and a._site_free(litho.job_id)
+    assert two.reason == three.reason == ("Waiting: Example Fab's code for another job wasn't found. This one goes "
+                                          "once you've dealt with that one, or press Carry on.")
+    # (kept over a restart: a desk begun again has none of these waits, and holds them all the same)
+    b = Applier(srv)
+    again = b.runs[two.job_id] = Run(two.job_id, "Technician 2", "Example Fab")
+    assert not b._site_free(again.job_id)
+    b.mark_applied(first.job_id)
+    assert b._site_free(again.job_id)
+
+
+def test_a_carry_on_for_any_job_there_or_a_code_found_frees_the_rest(srv, monkeypatch, job_apply_home):
+    a = Applier(srv)
+    first, two, three, _ = _late(a, srv, monkeypatch)
+    assert not a._site_free(three.job_id)
+    a.resume(two.job_id)
+    assert a._site_free(three.job_id)  # (and the first, still late, doesn't hold them again)
+    first.code_lost = False
+    assert not a._site_free(three.job_id)
+    a._code_came(first)  # (the code found: after the sender was named, say)
+    first.status = "queued"
+    assert a._site_free(three.job_id)
+
+
+def test_a_site_that_says_too_many_attempts_is_left_alone_for_four_hours_but_for_the_persons_press(srv, monkeypatch,
+                                                                                                 job_apply_home):
+    a = Applier(srv)
+    first = _waiting(a, srv, 1, "Example Fab", "running")
+    two, litho = _waiting(a, srv, 2, "Example Fab"), _waiting(a, srv, 3, "Example Litho")
+    a._pause(first, "stuck", "Example Fab's site says \u201cToo Many Attempts. Try Again Later.\u201d",
+             code="try_later")
+    first.paused_at -= 3600  # (long past what "try again later" alone holds)
+    first.active_at = first.paused_at
+    assert not a._site_free(two.job_id) and a._site_free(litho.job_id)
+    assert "site said too many attempts" in two.reason
+    assert not Applier(srv)._code_holds()["limited"] == {}  # (kept over a restart)
+    a.resume(two.job_id)
+    assert a._site_free(two.job_id)
+    a._by_hand.clear()
+    a.pressed.clear()
+    two.past_mates = False
+    assert not a._site_free(two.job_id)
+    now = time.time()
+    monkeypatch.setattr(pipeline.time, "time", lambda: now + pipeline.LIMITED_HOLD)
+    assert a._site_free(two.job_id)
