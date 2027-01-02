@@ -138,12 +138,25 @@ a shorter line elsewhere, or not having been read.
   press of theirs is let go, as a Skip lets one go (`Applier.let_go_one`): never the person's own job, nor one that may
   have gone in, nor while a round is on, nor one whose tab isn't just as the desk left it (changed in any way, closed,
   gone with a restart, or anything sent from it or from a tab opened beside it: `Applier._as_left`; a bot check still
-  standing is as left). Home lists it with "Put it back", which fills
+  standing is as left; a tab the desk itself put away to save memory, "Tabs put away" below, was as left). Home lists it with "Put it back", which fills
   nothing until their Carry on, and autopilot never takes it again.
   Turning it off takes what it queued and hasn't begun out of the
   queue. It keeps every other rule here as any pass does, never tries another way past a bot check or a refusal (it
   slows down, rests that employer for a day, and says so), and stops sending after 3 sends in a day with no
   confirmation. Claude never turns it on: the switch is the person's, on the desk's page.
+- **Tabs put away:** of jobs stopped for the person the newest 8 keep their tabs; an older one's is closed to save memory
+  (`Applier._put_away_tabs`) only where it stopped on questions its card answers and the card says nothing to do in the
+  tab (fill it there, reload it), its stop's page is saved, nothing was done in it for 10 minutes, it is the job's only
+  tab, every frame of it was listened to and heard nothing, and it is as the desk left it; never a page with a Submit, a
+  review or a password, or one found hung or slow to answer just then; never a job that may have gone in, or whose email, account or password reset
+  may have, whose site said it had too many requests, or with terms ticked from memory; never one the person touched, one
+  in front of its window at that moment, one with a question to be filled in the tab, holding the queue, watched, queued
+  or under way, or whose tab another job shares. With a visible browser the window is asked which tab it shows only for
+  the tab about to be closed, just before, the page's own blur and focus handlers held meanwhile (one the page set to
+  hear them first, at the window, still does). What is kept is the tab in front then, not one looked at before: with the
+  person's window elsewhere no tab says it is in front. Where the browser's tabs stand in more than one window, or that
+  can't be read, none is closed. What the tab heard is asked again at the very end, so what they typed or pressed while
+  it was read keeps it. Where unsure it is kept. The card says so, and Carry on opens the job again.
 - **Looking on Indeed:** with `settings.indeed_search` (on unless the person turns it off; the page's "Also look on
   Indeed"), when Find jobs runs the desk keeps a request (`indeed.py`: `indeed_requests`, answered with `give_indeed`) of
   the person's job titles (at most 8, none holding an "@", a run of 4 digits or more, or over 60 characters) and their

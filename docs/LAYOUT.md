@@ -6,7 +6,9 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
 
 - `server/src/job_apply/`: the MCP server (`server.py`, Claude's tools) and its parts:
   - `pipeline.py`: the Job Desk's application driver, with its accounts, mail and filling parts in `pipeline_accounts.py`,
-    `pipeline_mail.py` and `pipeline_filling.py` (mixins that read pipeline's names as `pipeline.X`);
+    `pipeline_mail.py` and `pipeline_filling.py` (mixins that read pipeline's names as `pipeline.X`). It closes tabs it is done with: submitted jobs but the newest 3 (`_close_done_tabs`), and of jobs
+    stopped for the person all but the newest 8, where nothing of theirs or in progress is in them (`_put_away_tabs`,
+    RULES.md, "Tabs put away"; the card says so, and Carry on opens the job again);
   - `desk.py` and `static/desk.html`: the Job Desk page;
   - `desk_open.py`: what `job-apply-desk` runs: a desk already running is asked to open its window (with config and the
     window alone imported); otherwise it loads `desk.py` and serves one;

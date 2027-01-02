@@ -867,3 +867,19 @@ def test_what_and_where_adds_all_the_starter_work_at_one_press_and_none_that_ask
     assert sorted(chips) == sorted(starters) and chips[0] == "Cashier" and button == 0, chips
     search.set_search_area(titles=chips)
     assert search.search_area()["titles"] == chips
+
+
+def test_a_card_whose_tab_was_put_away_offers_carry_on_and_no_show_in_browser(srv):
+    """A stopped job's tab put away to save memory (Applier._put_away_tabs): there is none to show, and Carry on, which
+    opens it again, is on the card."""
+    desk, jobs = _stopped_desk(srv, {"Example Fab": dict(status="needs_you", need="stuck", put_away=True)})
+    fab = jobs["Example Fab"]
+
+    async def go():
+        async with _desk_page(desk) as (page, _):
+            card = page.locator(f"#needs [data-job='{fab}']")
+            await card.first.wait_for()
+            assert await page.locator(f"#needs [data-job='{fab}'][data-job-act=resume]").count() == 1
+            assert await page.locator(f"#needs [data-job='{fab}'][data-job-act=show]").count() == 0
+
+    run(go())

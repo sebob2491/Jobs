@@ -480,7 +480,9 @@ def test_jobs_whose_apply_leads_to_the_shared_sign_in_go_back_to_the_queue_with_
                 assert r.reason.startswith("Waiting: Example Fab's emailed code"), r.reason
             tabs = [t for t in srv.browser._ctx.pages if not t.is_closed()]
             assert len(tabs) <= 2, [t.url for t in tabs]
-            assert [j for _, j in applier.tasks] == ids  # (each in its turn still)
+            # (each in its turn still; of two that ran at once, the one that got to its sign-in first is first)
+            waiting = [j for _, j in applier.tasks]
+            assert waiting == ids if at_once == 1 else sorted(waiting) == sorted(ids), waiting
             applier.resume(ids[0])  # (the person's Carry on goes past it)
             await until(lambda: applier.runs[ids[0]].status not in ("queued", "running")
                         or ids[0] in applier._slots, timeout=30)

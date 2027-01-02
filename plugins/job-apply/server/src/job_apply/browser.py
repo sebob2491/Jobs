@@ -181,6 +181,20 @@ def _by_ja_id(element_id: str) -> str:
     return f'[data-ja-id="{element_id}"]'
 
 
+# The page's own blur and focus handlers hear nothing while in_front asks (it takes the keyboard away and gives it
+# back): held at the window, first in line, until the function this returns is called; by itself after 10 seconds, for
+# a page that answered too late for anyone to call it
+HOLD_FOCUS_JS = """(until) => {
+  if (Date.now() > until) return () => {};  // (come too late, nobody waits to let go of it: it holds nothing)
+  const names = ['blur', 'focus', 'focusin', 'focusout'];
+  const hold = (e) => e.stopImmediatePropagation();
+  for (const n of names) window.addEventListener(n, hold, true);
+  const off = () => { for (const n of names) window.removeEventListener(n, hold, true); };
+  setTimeout(off, 10000);
+  return off;
+}"""
+
+
 class _Hung(Exception):
     """A page's script answered no read within READ_TIMEOUT (it hangs): what it holds is read as nothing."""
 
@@ -188,6 +202,10 @@ class _Hung(Exception):
 # the tab the reads are of (set as the tools' tab is taken), and the tabs a read of got no answer from
 _READING: contextvars.ContextVar[Any] = contextvars.ContextVar("job_apply_reading", default=None)
 _HUNG_TABS: weakref.WeakSet = weakref.WeakSet()
+# Tabs that didn't answer in time as the desk looked whether to put them away, and when: not looked at for that again
+# for SLOW_TAB_REST seconds (a note of its own: one only slow is no hung tab, whose every read is cut short)
+_SLOW_TABS: weakref.WeakKeyDictionary[Any, float] = weakref.WeakKeyDictionary()
+SLOW_TAB_REST = 600
 
 
 def _quiet(task: asyncio.Future) -> None:
@@ -1045,6 +1063,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         # the tabs whose boxes the person changes are heard (mark_touches): the DevTools session, the main frame's id
         # and each marked frame's isolated world
         self._touch_marks: dict[Page, tuple[Any, str, dict[str, int]]] = {}
+        self._focus_sessions: dict[Page, Any] = {}  # (in_front's)
         # The tab the person is at for the Job Desk (a sign-in or code that needs their hands, or one of its rounds),
         # if any: a new tab opened by a job filled meanwhile in another tab never stays in front of it
         self.keep_front: Callable[[], Page | None] | None = None
@@ -1781,37 +1800,41 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         the tab the tools act on and without touching what they last read: the Job Desk looks
         in on jobs left waiting for the person this way, while Claude may be using the tools."""
         async with self._lock:
-            data: dict[str, Any] = {"fields": [], "actions": [], "errors": [], "headings": [],
-                                    "dialogs": []}
-            urls: dict[str, str] = {}  # (each frame's own address, by its ids' prefix: as _extract's frame_urls)
-            parts, challenge = [], False
-            _READING.set(tab)
-            for frame in tab.frames:
-                if frame.is_detached() or frame is not tab.main_frame and (not frame.url or frame.url == "about:blank"
-                                                                           or _MEDIA_FRAME.match(frame.url)):
-                    continue
-                form = not _CAPTCHA_FRAME.match(frame.url)  # (a CAPTCHA's own frame: no form, nor a frame number)
-                try:
-                    seen = await _bounded(frame.evaluate(PEEK_JS,
-                                                         [form, self._frame_prefix(frame, tab) if form else ""]))
-                except (PlaywrightError, _Hung):
-                    continue
-                found, text = seen.get("found") or {}, seen.get("text") or ""
-                challenge = challenge or bool(seen.get("challenge"))
-                if frame is not tab.main_frame and not found.get("fields"):
-                    found = {**found, "errors": []}  # (as in _extract: an embed's errors aren't the form's)
-                for key in data:
-                    data[key].extend(found.get(key, []))
-                if form:
-                    urls[self._frame_prefix(frame, tab)] = frame.url
-                if text:
-                    parts.append(text)
-            self._file_in(tab, data["fields"], data["errors"])
-            loading = await _bounded(tab.evaluate("() => document.readyState !== 'complete'"))
-            title = await _bounded(tab.title())
-            return ({"url": tab.url, "title": title, **data, "frame_urls": urls, "challenge": challenge,
-                     "loading": loading},
-                    "\n\n".join(parts)[:max_chars])
+            return await self.peek_held(tab, max_chars)
+
+    async def peek_held(self, tab: Page, max_chars: int = 4000) -> tuple[dict[str, Any], str]:
+        """peek, for a caller that holds the lock."""
+        data: dict[str, Any] = {"fields": [], "actions": [], "errors": [], "headings": [],
+                                "dialogs": []}
+        urls: dict[str, str] = {}  # (each frame's own address, by its ids' prefix: as _extract's frame_urls)
+        parts, challenge = [], False
+        _READING.set(tab)
+        for frame in tab.frames:
+            if frame.is_detached() or frame is not tab.main_frame and (not frame.url or frame.url == "about:blank"
+                                                                       or _MEDIA_FRAME.match(frame.url)):
+                continue
+            form = not _CAPTCHA_FRAME.match(frame.url)  # (a CAPTCHA's own frame: no form, nor a frame number)
+            try:
+                seen = await _bounded(frame.evaluate(PEEK_JS,
+                                                     [form, self._frame_prefix(frame, tab) if form else ""]))
+            except (PlaywrightError, _Hung):
+                continue
+            found, text = seen.get("found") or {}, seen.get("text") or ""
+            challenge = challenge or bool(seen.get("challenge"))
+            if frame is not tab.main_frame and not found.get("fields"):
+                found = {**found, "errors": []}  # (as in _extract: an embed's errors aren't the form's)
+            for key in data:
+                data[key].extend(found.get(key, []))
+            if form:
+                urls[self._frame_prefix(frame, tab)] = frame.url
+            if text:
+                parts.append(text)
+        self._file_in(tab, data["fields"], data["errors"])
+        loading = await _bounded(tab.evaluate("() => document.readyState !== 'complete'"))
+        title = await _bounded(tab.title())
+        return ({"url": tab.url, "title": title, **data, "frame_urls": urls, "challenge": challenge,
+                 "loading": loading},
+                "\n\n".join(parts)[:max_chars])
 
     async def box_order(self, tab: Page) -> list[str]:
         """The ids the form reader gave a tab's boxes, in the order they stand on the page (it lists groups of ticks and
@@ -1930,6 +1953,91 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 if fid == main and said is False:
                     heard = False
             return heard
+
+    async def untouched_everywhere(self, tab: Page) -> bool:
+        """Surely nothing pressed or typed anywhere in the tab since mark_touches: every frame of it was listened to,
+        and each says so now. False where any can't be heard (an about:blank editor, another site's frame, one drawn or
+        loaded since). The caller holds the lock."""
+        mark = self._touch_marks.get(tab)
+        if mark is None:
+            return False
+        session, _, worlds = mark
+        try:
+            ids: list[str] = []
+            nodes = [(await _bounded(session.send("Page.getFrameTree"), TOUCH_WAIT))["frameTree"]]
+            while nodes:
+                node = nodes.pop()
+                ids.append(str(node["frame"]["id"]))
+                nodes.extend(node.get("childFrames") or [])
+            # (a frame of another process isn't in this session's tree: counted against the tab's own)
+            if len(ids) != len(tab.frames) or any(fid not in worlds for fid in ids):
+                return False
+            for fid in ids:
+                got = await _bounded(session.send("Runtime.evaluate", {
+                    "expression": ACTED_JS, "contextId": worlds[fid], "returnByValue": True}), TOUCH_WAIT)
+                if got.get("exceptionDetails") or (got.get("result") or {}).get("value") is not False:
+                    return False
+        except _Hung:
+            _SLOW_TABS[tab] = time.monotonic()  # (noted, so the next look doesn't wait on it again)
+            return False
+        except Exception:
+            return False
+        return True
+
+    def found_hung(self, tab: Any) -> bool:
+        """Did the tab's own page answer nothing the last time it was read for a whole READ_TIMEOUT (_bounded)?"""
+        return tab in _HUNG_TABS or time.monotonic() - _SLOW_TABS.get(tab, -SLOW_TAB_REST) < SLOW_TAB_REST
+
+    async def one_window(self, tab: Page) -> bool:
+        """Surely every tab of the browser stands in this tab's window (in_front knows only the window with the
+        keyboard: another window shows a tab of its own). False where any window can't be read."""
+        try:
+            windows = set()
+            for page in [tab, *(t for t in tab.context.pages if t is not tab and not t.is_closed()
+                                 and t not in self._crashed)]:
+                session = await _bounded(self._devtools(page), TOUCH_WAIT)
+                try:
+                    got = await _bounded(session.send("Browser.getWindowForTarget"), TOUCH_WAIT)
+                    windows.add(got["windowId"])
+                finally:
+                    await _bounded(session.detach(), TOUCH_WAIT)
+                if len(windows) > 1:
+                    return False
+        except Exception:
+            return False
+        return True
+
+    async def in_front(self, tab: Page) -> bool | None:
+        """Is this the tab in front of the window the person is in? Playwright tells every tab it has the keyboard; with
+        that off for the read, only that one has. A window the person isn't in says no for every tab of it, which of
+        them is in front not known so. Turning it off and on blurs and focuses the page: those events are held
+        (HOLD_FOCUS_JS) in every frame meanwhile. None where it can't be asked, and a tab that hangs is noted
+        (found_hung). Its DevTools session is kept until the tab closes: letting it go would leave the tab without the
+        keyboard the desk's own typing counts on."""
+        held: list[Any] = []
+        try:
+            session = self._focus_sessions.get(tab)
+            if session is None:
+                session = self._focus_sessions[tab] = await _bounded(self._devtools(tab), TOUCH_WAIT)
+                tab.once("close", lambda _: self._focus_sessions.pop(tab, None))
+            try:
+                for frame in tab.frames:
+                    until = (time.time() + 0.8 * TOUCH_WAIT) * 1000
+                    held.append(await _bounded(frame.evaluate_handle(HOLD_FOCUS_JS, until), TOUCH_WAIT))
+                try:
+                    await _bounded(session.send("Emulation.setFocusEmulationEnabled", {"enabled": False}), TOUCH_WAIT)
+                    return await _bounded(tab.evaluate("document.hasFocus()"), TOUCH_WAIT) is not False
+                finally:
+                    await _bounded(session.send("Emulation.setFocusEmulationEnabled", {"enabled": True}), TOUCH_WAIT)
+            finally:
+                for off in held:
+                    with contextlib.suppress(Exception):
+                        await _bounded(off.evaluate("(off) => off()"), TOUCH_WAIT)
+        except _Hung:
+            _SLOW_TABS[tab] = time.monotonic()
+            return None
+        except Exception:
+            return None
 
     async def at_job_cards(self, tab: Page) -> bool:
         """May the person have pressed or typed in one of the tab's job cards (job_cards) since mark_touches? True too

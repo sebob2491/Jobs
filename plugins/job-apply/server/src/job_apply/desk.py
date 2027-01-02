@@ -3882,7 +3882,7 @@ class Desk:
         # (an optional question of theirs on the card that they left empty, an ID at this employer: left empty from
         # here on, never asked again for the job)
         self.applier.went_on_from_card(run, given)
-        if run.started:
+        if run.started and not run.put_away:  # (one put away has no tab to have done anything in)
             # (its tab may hold what they did while its card was up: a file kept there is theirs)
             run.in_their_hands = True
         queued = self.applier.enqueue(run.job_id, submit=run.submit, front=True)

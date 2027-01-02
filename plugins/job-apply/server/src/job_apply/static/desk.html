@@ -2316,6 +2316,26 @@ function renderWeek(h) {
     <h3>Latest</h3><ul id="week-recent">${recent}</ul>`;
 }
 
+// The boxes of a card's questions the person changed (an answer half typed, a Remember ticked or unticked), and the
+// same put into the card's new boxes
+function typedIn(el) {
+  return [...el.querySelectorAll("form[data-answer] [data-q], form[data-answer] [data-remember]")]
+    .filter((box) => box.type === "checkbox" ? box.checked !== box.defaultChecked : box.value)
+    .map((box) => ({job: box.closest("form").dataset.answer, name: box.dataset.q === undefined ? "data-remember" : "data-q",
+      said: box.dataset.q ?? box.dataset.remember, value: box.value, checked: box.checked,
+      touched: box.dataset.touched}));
+}
+function typedBack(el, typed) {
+  for (const was of typed) {
+    const box = el.querySelector(`form[data-answer="${CSS.escape(was.job)}"] [${was.name}="${CSS.escape(was.said)}"]`);
+    if (!box) continue;
+    if (box.type === "checkbox") box.checked = was.checked;
+    else if (!box.value) box.value = was.value;
+    if (box.dataset.several !== undefined) tickAgain(box);
+    if (was.touched) box.dataset.touched = was.touched;
+  }
+}
+
 // Replace only the children whose markup changed, so typing and focus survive the refresh.
 function patch(container, entries) {
   // (what's gone goes first: the entries kept then stay where they are, and a box being typed in keeps the keyboard;
@@ -2332,6 +2352,7 @@ function patch(container, entries) {
     let refocus = "";  // (a control focused in an entry drawn again: the same control in the new one gets the focus)
     let refocusElse = "";  // (or, with none such, this one)
     let was = null;
+    let typed = [];  // (what's typed in a card's questions and not sent yet: the card drawn again keeps it)
     if (el && el.dataset.html !== html) {
       was = skillKept(el);
       const f = document.activeElement;
@@ -2345,6 +2366,7 @@ function patch(container, entries) {
         refocus = `${refocus}[data-review="${CSS.escape(f.dataset.review || "")}"]`;
         refocusElse = '[data-act="review-next"]';
       }
+      typed = typedIn(el);
       el.remove();
       el = null;
     }
@@ -2356,6 +2378,7 @@ function patch(container, entries) {
       el.dataset.html = html;
       skillPutBack(el, was);
     }
+    typedBack(el, typed);
     existing.delete(key);
     const ref = prev ? prev.nextSibling : container.firstChild;
     if (el !== ref) {
@@ -3507,6 +3530,15 @@ document.addEventListener("change", (e) => {
 // What a card's box gives: its words, or, for a question that takes several, the list of what is ticked
 const answerOf = (el) => el.dataset.several !== undefined && el.value ? JSON.parse(el.value) : el.value;
 const tickBoxes = (el) => [...el.closest(".q").querySelectorAll("[data-tick]")];
+// (a several-choice question's ticks, from the value put back in it: only the choices it still has)
+function tickAgain(box) {
+  let said = [];
+  try { said = [].concat(JSON.parse(box.value || "[]")); } catch { /* (typed before it had choices) */ }
+  const ticks = tickBoxes(box);
+  for (const t of ticks) t.checked = said.includes(t.value);
+  const kept = ticks.filter((t) => t.checked).map((t) => t.value);
+  box.value = kept.length ? JSON.stringify(kept) : "";
+}
 document.addEventListener("change", (e) => {
   if (e.target.dataset?.tick === undefined) return;
   const box = e.target.closest(".q").querySelector("[data-several]");
@@ -4037,7 +4069,16 @@ function renderApHome() {
 // A card's controls (C3): its one main button (primary), at most one next, and the rest in its More menu, each an act
 // key of jobButtons. `flat`: all of them in the line, no menu (the last card of a site that kept refusing: the one card
 // where the person chooses among ways out)
+// A card whose tab was put away to save memory has none to show: its other buttons move up
 function cardActs(r, form) {
+  const plan = stopActs(r, form);
+  if (!r.put_away || r.status !== "needs_you") return plan;
+  const more = (plan.more || []).filter((a) => a !== "show");
+  const main = plan.main === "show" ? plan.next : plan.main;
+  const next = plan.main === "show" || plan.next === "show" ? (main === "resume" ? "" : "resume") : plan.next;
+  return {...plan, main, next, more: more.filter((a) => a !== next)};
+}
+function stopActs(r, form) {
   const letter = r.letter ? ["letter"] : [];
   const tail = (...acts) => [...acts, ...letter, "report"];
   if (r.status === "ready") return {main: "submit", next: "show", more: tail("already", "skip")};
@@ -6389,7 +6430,7 @@ function renderSheet(needs) {
     const was = typed.get(row.key), box = el.querySelector("[data-q]"), keep = el.querySelector("[data-remember]");
     if (was && box && !box.value && was.value) {
       box.value = was.value;
-      if (box.dataset.several !== undefined) for (const t of tickBoxes(box)) t.checked = answerOf(box).includes(t.value);
+      if (box.dataset.several !== undefined) tickAgain(box);
     }
     if (was && keep && was.keep !== null && keep.checked !== was.keep) keep.checked = was.keep;
   }
