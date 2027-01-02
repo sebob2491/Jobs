@@ -1775,6 +1775,99 @@ _MAKE_ONE_TO = re.compile(r"\s*create (?:your|an|a new) account to\b", re.I)
 _MADE_SIGNS_UP = PRECISE | {FUTURE_ROLES, EMAILS}
 
 
+# A Create Account box that consents to making the account and nothing else, by its whole words ("I consent to give
+# information and creation of the account with my email and password", "I agree to creating a candidate home account":
+# a Workday's). A word more, and it isn't one
+ACCOUNT_ITSELF = re.compile(r"\W*(?:yes,? )?i (?:consent|agree) to "
+                            r"(?:(?:giv\w*|provid\w*) (?:my |the )?information and (?:the )?)?"
+                            r"(?:the )?creat(?:ion|ing|e) (?:of )?(?:the |an? |my )?(?:candidate (?:home )?)?account"
+                            r"(?: with my e-?mail(?: address)? and password)?\W*", re.I)
+# The words of making an account: its boxes, its password's rules, its buttons. A line with any other word is about
+# something else (a list of what's allowed, never of what isn't: what's shared, sent, tested or agreed to needs a word
+# that isn't here)
+_ACCOUNT_WORDS = frozenset((
+    "a account address agree already alphabetic an and apply at be been candidate character "
+    "characters choose confirm consent contain create created creating creation digit digits e eight "
+    "email enter finish for forgot give has have home i in include information is least letter "
+    "letters long lowercase mail minimum must my name needs new now number numbers numeric of one "
+    "page password please re required requirements sign special symbol the this to up uppercase user "
+    "username verify welcome when with you your yes").split())
+# A Create Account page's other lines that say nothing of what's agreed to, each whole: the steps bar, the way back
+_STEP_NAMES = r"(?:create account/sign in|my information|my experience|application questions|voluntary disclosures|"\
+              r"self[- ]identify|review)"
+_ACCOUNT_PAGE = re.compile(rf"\W*(?:(?:(?:current |completed )?step \d+ of \d+\s*)?{_STEP_NAMES}|"
+                           r"(?:current |completed )?step \d+ of \d+|back to job posting|skip to main content|english|"
+                           r"search for jobs|application progress)\W*", re.I)
+# Words of agreeing, sharing or being reached: a header's or foot's line with any of them is read like the rest
+_AGREES_OR_SHARES = re.compile(
+    r"\b(?:agree\w*|consent\w*|accept\w*|acknowledg\w*|certif\w*|authori[sz]\w*|shar(?:e[sd]?|ing)|sell\w*|"
+    r"disclos\w*|provid\w*|partners?|affiliat\w*|third.part\w*|text(?:s|ed|ing)?|sms|calls?|receiv\w*|send\w*|"
+    r"market\w*|test\w*|screen\w*|check(?:ed|s)?|arbitrat\w*|waiv\w*|terms|conditions|contact\w*|"
+    r"pass(?:ed|es|ing)?|notif\w*|enrol\w*|recruiters?|agenc\w*|your (?:details|data|information)|"
+    r"by (?:creating|ticking|checking|clicking|signing|registering|submitting|selecting|continuing|pressing|using))\b",
+    re.I)
+# The robots' box's two sentences, and a foot's copyright line: short, and said to nobody
+_FOR_ROBOTS = re.compile(r"(?:enter website\.|this input is for robots only, do not enter if you're human\.|\s)+", re.I)
+_COPYRIGHT = re.compile(r"(?:(?:copyright\s*)?\u00a9|copyright)?\s*(?:\d{4}(?:\s*[-\u2013]\s*\d{4})?)?[,\s]*"
+                        r"(?:[^\s.,]+(?:[\s,]+|(?=\.)|$)){0,7}[.|\s]*(?:all rights reserved)?\W*", re.I)
+
+# A careers site's own name, as its header says it ("Example Fab Careers")
+_SITE_NAME = re.compile(r"(?:[A-Z0-9][\w&.'-]*\s+){1,4}(?:Careers?|Jobs)")
+
+
+def _only_links(line: str, links: Collection[str]) -> bool:
+    """Is a line nothing but whole links' or buttons' words, one after another (a menu drawn on one line), each short
+    (a longer one is a sentence)?"""
+    links, ends = [w for w in links if len(w.split()) <= 6], {0}
+    for at in range(len(line)):
+        if at in ends:
+            ends |= {at + 1} if line[at].isspace() else {at + len(w) for w in links if w and line.startswith(w, at)}
+    return len(line) in ends
+
+
+def says_nothing_agreed(words: str) -> bool:
+    """English letters only, and no word of agreeing or sharing?"""
+    return not _AGREES_OR_SHARES.search(words) and all(c.isascii() for c in words if c.isalpha())
+
+
+def undrawn_says(words: str) -> bool:
+    """Do a form's undrawn words (a closed hover tip) speak of agreeing, sharing or being reached, or say a sentence
+    this can't tell of (no word of making an account in it: another language's)?"""
+    return bool(_AGREES_OR_SHARES.search(words)) or any(
+        len(mine := re.findall(r"[^\W\d_]+", s.lower())) >= 4 and not _ACCOUNT_WORDS & set(mine)
+        for s in _sentences(words))
+
+
+def without_chrome(words: str, parts: Collection[str], title: Collection[str], links: Collection[str]) -> str:
+    """A page's words less the only lines of it that may be left out of only_the_account: of a header or foot (`parts`),
+    a line of links' or buttons' whole words (`links`), the site's name, "Follow Us" or a copyright line; of the
+    job's `title` heading, each line; and the robots' box's sentences. None with a word of agreeing or sharing."""
+    whole = {link.strip() for link in links}
+
+    def passed(line: str, heading: bool) -> bool:
+        return says_nothing_agreed(line.replace("\u00a9", "")) and bool(
+            heading or _only_links(line, whole) or line.lower() == "follow us"
+            or re.search(r"\u00a9|copyright|all rights reserved", line, re.I) and _COPYRIGHT.fullmatch(line)
+            or _SITE_NAME.fullmatch(line))
+
+    for part in sorted({*parts, *title}, key=len, reverse=True):
+        if words.count(part) == 1:
+            kept = [line for line in part.splitlines() if line.strip() and not passed(line.strip(), part in title)]
+            words = words.replace(part, "\n" + "\n".join(kept) + "\n")
+    return "\n".join(line for line in words.splitlines() if not _FOR_ROBOTS.fullmatch(line.strip()))
+
+
+def only_the_account(lines: Collection[str]) -> bool:
+    """Is every line of a page about making the account, and one of them says "account"?"""
+    found = False
+    for s in _sentences("\n".join(lines)):
+        mine = set(re.findall(r"[^\W\d_]+", s.lower()))
+        found = found or "account" in mine
+        if not (mine <= _ACCOUNT_WORDS or _ACCOUNT_PAGE.fullmatch(s)):
+            return False
+    return found
+
+
 def _making_it_signs_up(above: str) -> str:
     """The words above an account box that say making the account signs the person up for what the desk never agrees
     to (job alerts, a talent community, a newsletter): what follows "By creating this account ..." down to the box, its
@@ -1814,6 +1907,7 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
     label = clean_label(box.get("label") or "")
     chosen = box.get("value") if isinstance(box.get("value"), (str, list)) else ""
     refers = bool(_TO_IT.search(f"{label} {chosen}") or _SAYS_ONLY_YES.fullmatch(label)
+                  or ACCOUNT_ITSELF.fullmatch(label)  # (the page says what making the account takes in)
                   or re.search(r"\bnotice\b|\bprivacy\b", label, re.I) and _AGREES.search(label))
     before = _boxes_before(text, at, others)
     takes_all = bool(re.search(r"\b(?:above|foregoing|preceding|terms)\b", label, re.I)

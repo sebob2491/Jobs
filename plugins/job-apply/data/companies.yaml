@@ -157,6 +157,7 @@ companies:
     confidence: high          # live check, Oct 2026: one table of every opening, with its location
     search: {applicantstack: seus}
   - name: Onto Innovation
+    aliases: [ONTO]  # (its own site is "ONTO Website")
     careers_url: https://wd1.myworkdaysite.com/recruiting/onto/ONTO_Careers
     related: [Rudolph Technologies, Nanometrics]  # the two companies it was formed from: a job there is the person's to place
     ats: workday

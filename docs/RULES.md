@@ -181,6 +181,8 @@ a shorter line elsewhere, or not having been read.
   trial), and cookie banners keep their own rule. A box is read with the words it answers to, wherever they stand
   (above it, in a frame or a scrolling box, folded shut, or in the window its link opens): where those hold any of
   these, the box is the person's (`review_check.box_agrees`). Any other dialog over the form stops the desk for the person.
+  - A typed name that only certifies the answers are true may be remembered (the owner's call, Jan 1 2027), as under
+    Remembered answers. One that signs a right away or agrees to more is the person's.
   - Employment at will (the owner's call, Jan 1 2027): with `accept_notices` the desk agrees to a plain statement that
     employment is at will, and to the site's terms standing with it (`never.without_at_will`, `review_check.at_will_alone`).
     Never where pay cuts, deductions, confidentiality, inventions, arbitration, a waiver, a sign-up, a term served, a claim
@@ -261,7 +263,17 @@ a shorter line elsewhere, or not having been read.
 - **Accounts:** with `settings.manage_accounts` (on unless the person turns it off, as the owner
   chose; setup tells each person; never in practice mode, except the live check's test identity)
   the desk creates an account with that system's saved password, ticking only the site's terms
-  (never a newsletter), and resets a saved password the site refuses, through the site's own
+  (never a newsletter). It also ticks a box that consents only to making the account itself with
+  the person's email and password, and to nothing else, in its own words or the page's (the owner's yes, Jan 1 2027).
+  That is a bare "I consent" whose words above don't name the site's terms, or "I consent to give information and
+  creation of the account ..."; only with `accept_notices` too, and only where every line of the page is about making
+  the account. Left out of that reading, only these, each with no word of agreeing or sharing: in the page's header,
+  foot and menus a line that is links' or buttons' whole words (each six at most), the site's own name ("Example Fab Careers"), "Follow Us"
+  or a short copyright line; the job title heading; and the robots' box's two sentences. A cookie line is read like any other. For this consent alone, terms only linked, any other link or closed
+  fold in the form or near the box (but Sign In, Forgot password, Back to Job Posting), a link in its label, undrawn words
+  of agreeing or sharing in its form and words the desk can't read leave it to the person; so does a page that says more just before the press, and the box is
+  unticked (where it won't untick, the card asks the person to). A box that says "I agree to creating a candidate home account" is ticked as a terms box is, with
+  `manage_accounts`, its page's words read as any box's. And it resets a saved password the site refuses, through the site's own
   "Forgot password" and its emailed link. An account there from before that still needs verifying
   (the site refuses the sign-in for it: Workday's "Verify your account before you sign in") isn't
   reset: with the inbox watched the desk presses the site's own "Resend Account Verification",
@@ -317,6 +329,21 @@ a shorter line elsewhere, or not having been read.
     for a link or a password reset takes no turn. While a job waits, no other of its employer's takes a step that may
     send a code, until the mail's window ends, its tab is lost, or 30 minutes by the clock (longer only while the person
     is at work there);
+  - a code is taken only from the job site's, its job system's and the employer's own domains. While a job waits for
+    one, its card names them and says no other address is read; a mail from one of them that wasn't used is said in
+    words, never with its code or subject. Only the person may add a domain, on that card ("It came from ..."), with
+    the page's own key: never Claude, a list update or a web page. It is kept for that employer alone
+    (`mail_from.json`), and never a public mail service's, their own address's, a shared ending's or host's, or anything but a plain domain; they can remove it there. Under a
+    placeholder employer name ("Confidential") it is taken for that job alone and not kept. The desk
+    reads no more of the inbox to find it out. A job system's shared domain named this way still goes by the subject
+    (another employer's named there is passed over);
+  - the employer's own domain may mail its customers their sign-in codes too, so its mail (and one the person
+    named) comes after the job system's (a sender under one of the system's domains is the system's): the system's
+    own wins, even when older, unless the site turned its code down
+    or it was used. A code from such a domain is passed over, and the card says so, where its words are about another
+    kind of account (a customer's, bank, guest, rewards, billing, card or loan one, or "sign in to your ... account";
+    the employer's own name aside) with nothing of a job, application, candidate, career, talent, employment or hiring
+    in its subject or in or beside the code's sentence, nor "confirm your identity" there away from banking and guests;
   - never ask for a password in chat (the desk page holds them).
   - a site password is shown on the desk page only when the person presses Show or Copy there, on a desk opened on
     its own (never inside Claude); the inbox app password and the API key are never shown, and the password routes
@@ -385,7 +412,11 @@ a shorter line elsewhere, or not having been read.
   - A skill row a site added by itself (Cornerstone's, guessed from the resume) is never taken out by the desk of its
     own accord. The card that asks for its level names the skill and offers "Not one of my skills: take it out"; on that
     word the desk presses that row's own delete once, never while the person is at work in the page, and the choice is
-    never kept as an answer (`Applier._take_out_row`, `formjs.ROWDEL_JS`).
+    never kept as an answer (`Applier._take_out_row`, `formjs.ROWDEL_JS`). Many
+    skill rows are one block on the card (`pipeline_filling.skill_block`): a level for all still unanswered, or taking
+    out all that aren't among the profile's skills, or those that are its jobs, employers, schools or degree, is each the
+    person's press, never the default, and only sets the rows' lists until they send the card. A level is never picked by
+    the desk. Rows are taken out one by one, each looked at again, and none after one that doesn't go.
   - An answer given on a card for that application alone goes only in the boxes that card asked
     (`pipeline_filling.AskedBoxes`), and never in one drawn since under another person's or thing's heading. Where the
     page has another box of that name by then and the desk can't tell them apart, it fills in neither. The card asks
@@ -410,6 +441,16 @@ a shorter line elsewhere, or not having been read.
     their choices is for that application alone, whatever Remember says, and stays with the row itself
     (`autofill.one_entrys`, `row_key`); a past employer the profile doesn't have is named on the job's card alone, never
     in a report, a note, a log line or the run history;
+  - a pick from a how-heard list is its employer's: at another employer (or kept with none recorded) it is tried
+    only where it's the same kind of source as the person's general answer (the employer's own site where that is the
+    company's site, the same board where it names one, or the same words; `autofill._same_source`), and with no general
+    answer it isn't. The common question's answer ("How did you hear about jobs there?") is a general answer; in a file
+    without its mark, an exact choice of it under its own pattern counts as it. So does one written into `answers.yaml` by hand (`how did you hear`: no question, employer or mark, and no pattern the desk makes; `autofill._hand_written_heard`). An own-site pick is kept as "[employer] …" and read as this employer's site only under a general
+    answer of the company's site. A newer pick never replaces or drops another employer's, or an unmarked one: they
+    stay in the entry's `earlier`, each listed on Your answers with its own Change and Forget. A site is the
+    employer's only by its whole name, alias or initials and website words, with nothing left over
+    (`autofill.is_own_site`). "Any shift" ticks a list's Weekend only after a Yes to working weekends and no No to open
+    availability, and asks where one choice is wanted;
   - a job's number and a bare follow-up ("If yes, please explain") are for that application alone, never kept;
   - a Yes to something the desk never agrees to, and an answer that agrees to terms or a notice or certifies the
     answers (`review_check.agrees_to`), is for that application alone: asked each time, never given from memory (the
@@ -420,7 +461,9 @@ a shorter line elsewhere, or not having been read.
     or another right away is theirs to type (`signs_away`);
   - an identity number typed in (Social Security, passport, tax, alien registration, EAD, a licence number:
     `autofill._ID_NUMBER`) is for that application alone: never kept, never given from memory, filled as a secret
-    (never in a saved page, the page's state or "What went in"); one an earlier version kept is hidden until Show.
+    (never in a saved page, the page's state or "What went in"); one an earlier version kept is hidden until Show;
+  - a typed name that only certifies the answers are true may be remembered (the owner's call, Jan 1 2027); one that
+    signs a right away or agrees to more is the person's (Notices and attestations).
 - **Learning from the person:** with `settings.learn_from_me` (on unless the person turns it off; never in
   practice mode, with `JOB_APPLY_NEVER_SUBMIT=1` or for the live check's test identity) the desk learns only the
   words of one button the person pressed to move a step on, at a stop where it found none (`no_step_button`), and
@@ -435,6 +478,13 @@ a shorter line elsewhere, or not having been read.
   - Never from a stop for a bot check, a CAPTCHA, a sign-in, an emailed code, security questions, a notice, an
     agreement, an assessment or a submit; never anything typed; never a click the desk or Claude's tools made.
     Each learned press is logged on the job's card and can be forgotten there or in Settings, Applying.
+- **The page it stopped on** (a stopped job's card): the page's headings, errors and every box, as the desk read them
+  as it stopped, fetched only when the fold is opened; read-only, and nothing in it acts on the application. Words
+  alone, never what a box holds, a password, a code or an ID number. A heading or error that speaks of a code, PIN,
+  password, passport, licence, ID or account number shows no number of four digits or more. The person's contact details
+  and address, and what is this application's alone, are taken out of its words; while a password, code or ID box is
+  marked wrong, only messages about another box are shown. On a page that isn't in English no heading or error is
+  shown, only the boxes' questions (`page_view.py`).
 - **Carrying on by itself:** where the desk stops for one thing the person does in its browser window (a cookie
   banner, a notice or agreement that is theirs, an assessment, a greyed step button, a step it couldn't move on), it
   watches that tab, only reading it, and carries on as after their Carry on once that thing is done there and the tab

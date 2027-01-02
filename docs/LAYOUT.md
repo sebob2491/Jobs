@@ -91,6 +91,9 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     its settings in desk.json, why it does nothing (`why_not`), how it slows and stops itself (from the ledger and the
     history), and `/api/autopilot`; what a restart or a closed browser does to its jobs is pipeline's
     (`_restore_job`, `_fill_again`, `_again_later`);
+  - `mail_from.json` (the desk's own folder, not the repo): the sender domains the person named on a job's card, by
+    employer; written only by that card's routes (`name_mail_domain`, `forget_mail_domain`), never under a
+    placeholder employer name.
   - `mailbox.py`: emailed codes, and the confirmation and password-reset links (one message's checks, `pick`, shared
     with the messages Claude reads in Gmail for the desk's mail requests: `pipeline_mail.MailAsk`, `mail_requests`,
     `give_mail`, and `mailwatch.py`, the `job-apply-wait-mail` watch Claude runs in the background). Where one
@@ -120,6 +123,9 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
   - `from_before.py`: the questions on a waiting job's card that the next fill answers by itself (folded into "N more are
     answered from before", each with its answer and Change): only what `autofill.resolve_field` finds, never what a card
     asks each time; it fills, keeps and gives nothing;
+  - `page_view.py`: "The page it stopped on", a stopped job's card: the boxes of the page as read at the stop (words
+    alone, values taken out), read-only; kept in memory only, served by `/api/page`, never in the
+    state, a report or a log;
   - `learned.py`: the step buttons learned from the person's presses (`learned.json`).
   - `agreements.py`: "Agree to these same terms next time" (`agreements.json`): the three sums of a terms box (label,
     terms' element, links), the shipped read list they are looked up in, and the kept fingerprints (RULES.md, Notices
@@ -146,6 +152,10 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
   job's own requirements, consents to a talent community, texts, calls or marketing, an ID number, a legal waiver)
   stays. A new yes or no question is `plain` (a kept Yes never picks "Yes, and ...", nor answers a label with a note
   in it), and a common answer is never given under another person's section.
+- How-heard picks: `answers.yaml` keeps each under its question, other employers' and unmarked ones in `earlier`
+  (`config.save_answer`; `autofill.heard_wordings` reads which may be tried where, as RULES.md "Remembered answers"
+  says). `list_groups.json` in the desk's folder keeps which group of a site's list each entry was seen in
+  (`browser_menus._learn_group`), so a picked entry is found inside its group on a later run; safe to delete.
 - `data/job_kinds.yaml`: the kinds of hourly work (store, grocery, food, warehouse...) and each kind's job titles: the
   title ideas of the desk's "What and where" window, and the titles added for the kinds a person chose
   (`preferences.job_kinds`). Shipped with the plugin only, never in a list-updates pack. A title added for a chosen

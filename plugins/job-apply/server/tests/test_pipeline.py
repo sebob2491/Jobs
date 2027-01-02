@@ -4498,7 +4498,8 @@ def test_with_no_account_known_there_a_refused_password_makes_one_before_any_res
 
     sent: list[str] = []
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         if want != "reset":
             return None
         sent.append(link := fixture_url("site/reset-password.html") + f"?token=t{len(sent)}")  # (each reset its own)
@@ -4547,7 +4548,8 @@ def test_a_site_with_a_job_applied_to_there_is_reset_at_once(srv, monkeypatch, j
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         link = fixture_url("site/reset-password.html") + "?token=abc"
         return pipeline.mailbox.Found(want, link, "careers.example.com", time.time()) if want == "reset" else None
 
@@ -4599,7 +4601,8 @@ def test_with_manage_accounts_a_refused_saved_password_is_reset(srv, monkeypatch
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
     wanted = []
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         wanted.append(want)
         link = (fixture_url("site/reset-password.html") + "?token=abc" + (f"&then={then}" if then else "")
                 + (f"&slow={slow}" if slow else ""))
@@ -4657,7 +4660,8 @@ def test_a_new_password_the_site_never_takes_is_left_to_the_person(srv, monkeypa
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         link = fixture_url("site/reset-password.html") + "?token=abc&slow=600000"
         return pipeline.mailbox.Found(want, link, "careers.example.com", time.time()) if want == "reset" else None
 
@@ -4694,7 +4698,8 @@ def _reset_through(monkeypatch, job_apply_home, srv, link: str, resumes: int = 0
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         return pipeline.mailbox.Found(want, link, "careers.example.com", time.time()) if want == "reset" else None
 
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
@@ -5645,6 +5650,14 @@ def test_a_greyed_submit_beside_the_screening_says_the_pages_own_error_first_and
                         "Carry on."), r.reason
 
 
+def test_a_tax_credit_assessment_with_no_submit_yet_is_the_screening_not_a_missing_next_button(srv, monkeypatch):
+    """A real desk's Oracle page (Jan 2): no Submit, only "You need to fill out the required fields to continue.", and
+    the card told the person to press a Next that isn't there. It is the screening's stop, and nothing is pressed."""
+    r = _stop_at(srv, monkeypatch, fixture_url("site/oracle-tax-credit-submit.html") + "?fillout")
+    assert (r.status, r.need, r.code) == ("needs_you", "stuck", "screening"), (r.status, r.reason, r.log)
+    assert "Take Tax Credit Assessment" in r.reason and "Next" not in r.reason, r.reason
+
+
 def test_a_greyed_submit_names_what_is_unanswered_first_and_the_screening_button_is_found_too():
     """Where a required box is also left, the unanswered box is named first and the screening said beside it: both
     true, the stop the greyed Submit's."""
@@ -6125,7 +6138,8 @@ def watched_inbox(monkeypatch, reset_link=None):
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         if want == "reset" and reset_link:
             return pipeline.mailbox.Found(want, reset_link, "careers.example.com", time.time())
         return None
@@ -8413,7 +8427,7 @@ def test_dont_wait_for_me_never_gives_one_jobs_late_code_to_the_next(srv, monkey
             inbox.append(pipeline.mailbox.Found("code", codes[r.job_id], "oraclecloud.com", time.time() + late))
         return real_pause(self, r, need, reason, questions, seen, code=code)
 
-    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None):
+    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None, **more):
         now = time.time()
         got = [m for m in inbox if since - look_back <= m.received <= now and (before is None or m.received < before)]
         return max(got, key=lambda m: m.received) if got else None
@@ -9569,7 +9583,8 @@ def test_with_the_inbox_a_new_account_to_verify_is_signed_in_to_once_its_link_is
     with served_fixtures() as site:
         link = f"{site}site/workday-verify.html"
 
-        def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+        def inbox(address, password, since, senders, want, allowed_link, before=None,
+                  look_back=None, others=None, **more):
             asked.append(want)
             assert allowed_link(link) and not allowed_link("https://elsewhere.example.net/verify?t=1")
             return pipeline.mailbox.Found(want, link, "myworkday.com", time.time()) if want == "link" else None
@@ -9716,7 +9731,8 @@ def test_an_account_there_from_before_that_still_needs_verifying_gets_its_email_
     with served_fixtures() as site:
         link = f"{site}site/workday-verify.html"
 
-        def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+        def inbox(address, password, since, senders, want, allowed_link, before=None,
+                  look_back=None, others=None, **more):
             asked.append(want)
             return pipeline.mailbox.Found(want, link, "myworkday.com", time.time()) if want == "link" else None
 
@@ -10141,7 +10157,8 @@ def test_an_emailed_code_or_link_is_read_from_the_inbox(srv, monkeypatch, query)
     applier = Applier(srv)
     asked = []
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         asked.append((address, password, want))
         assert since > time.time() - 120  # since the wait began
         if want == "code":
@@ -10188,7 +10205,8 @@ def test_a_job_past_its_emailed_code_carries_on_with_the_queue_paused(srv, monke
     applier = Applier(srv)
     arrived = []  # the code's in the inbox once the queue is paused
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if arrived else None
 
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
@@ -10227,7 +10245,8 @@ def test_a_code_that_comes_after_the_queue_went_on_is_still_used(srv, monkeypatc
     applier = Applier(srv)
     sent = {"yet": False}
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if sent["yet"] else None
 
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
@@ -10263,7 +10282,8 @@ def test_a_job_the_queue_went_on_without_carries_on_past_its_code_with_the_queue
     applier = Applier(srv)
     sent = {"yet": False}
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if sent["yet"] else None
 
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
@@ -12199,6 +12219,34 @@ def test_undo_puts_a_skipped_job_back_in_its_place_and_until_then_it_isnt_applie
     assert driven == [a, c, b] and applier.runs[b].status == "ready"
 
 
+def test_undo_of_a_skip_from_before_a_restart_gives_a_begun_job_its_card_back(srv):
+    """Undo on a job skipped before the desk restarted only changed the tracker's word ("Started"): no card, no
+    Carry on, nothing queued. A begun one gets its card, and nothing starts until the person's Carry on; one whose
+    Submit was pressed is for them to check; one never begun goes back to the list."""
+    begun, pressed, saved = (srv.add_job(url=f"https://example.com/jobs/{n}", title=f"Job {n}", company="Example Co")
+                             ["job"]["id"] for n in "abc")
+    srv.update_job(begun, status="in_progress")
+    srv.tracker().update(pressed, status="ready_to_submit", note="pressed Submit; no confirmation showed")
+    for job_id in (begun, pressed, saved):
+        srv.update_job(job_id, status="skipped")
+    applier = Applier(srv)  # (a desk begun since: it has no run for them)
+
+    r = run(applier.unskip(begun))
+    assert r is applier.runs[begun] and (r.status, r.need) == ("needs_you", "restarted"), applier.runs
+    assert "Carry on" in r.reason and "I submitted it myself" in r.reason and not r.submit
+    assert r.filled_again == "step"  # (whether a step's button sent it isn't known: what may send it stays theirs)
+    assert srv.get_job(begun)["job"]["status"] == "in_progress" and not applier.tasks
+    r = run(applier.unskip(pressed))
+    assert r is not None and r.need == "check_submit" and r.pressed_before and not applier.tasks
+    assert run(applier.unskip(saved)) is None and saved not in applier.runs
+    assert srv.get_job(saved)["job"]["status"] == "saved"
+    never = srv.add_job(url="https://example.com/jobs/d", title="Job d", company="Example Co")["job"]["id"]
+    srv.update_job(never, status="in_progress")  # (an Undo from a stale page, on one that isn't skipped)
+    assert run(applier.unskip(never)) is None and never not in applier.runs
+    applier.resume(begun)
+    assert [j for _, j in applier.tasks] == [begun] and not applier.runs[begun].submit
+
+
 def test_undo_waits_for_the_step_the_job_was_skipped_in(srv, monkeypatch):
     """Skip pressed while the worker was still on the job (saving the page it paused on, say): an
     Undo straight after it put the job back while that step still ran, which could carry on in the
@@ -13698,7 +13746,8 @@ def test_an_emailed_code_put_in_between_jobs_gives_the_tools_back(srv, monkeypat
     held_by = []
     real_type = srv.browser.type_code
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if sent["yet"] else None
 
     async def type_code(ids, code):
@@ -13780,7 +13829,7 @@ def test_an_emailed_code_is_read_only_from_its_own_mail_and_its_own_site(srv, mo
     asked = {}
 
     def search(address, password, since, senders, want, allowed_link, before=None, look_back=pipeline.mailbox.LOOK_BACK,
-               others=None):
+               others=None, **more):
         asked[since] = (before, look_back, allowed_link)
         return None
 
@@ -14608,9 +14657,7 @@ def test_mail_from_gmail_the_inbox_would_pass_over_is_never_used_and_the_request
     r, want, used, said, due_at_once, due_later, page = run(go())
     assert want == ("link" if given == "a link elsewhere" else "code")
     assert not used and not r.mail_done and "482913" not in said and "482913" not in page, said
-    if given == "taken":
-        assert "another job's" in said, said
-    elif given != "nothing":
+    if given != "nothing":
         assert ": none" in said, said
     assert (due_at_once, due_later) == (0, 1)
     assert "evil.example.net" not in r.page.url
@@ -14637,7 +14684,7 @@ def test_two_jobs_whose_codes_come_from_one_sender_each_get_their_own(srv, monke
             inbox.append(pipeline.mailbox.Found("code", "123456", "oraclecloud.com", sent[r.job_id]))
         return real_pause(self, r, need, reason, questions, seen, code=code)
 
-    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None):
+    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None, **more):
         got = [m for m in inbox if m.received >= since - look_back and (before is None or m.received < before)]
         return max(got, key=lambda m: m.received) if got else None
 
@@ -16971,7 +17018,7 @@ def test_an_oracle_application_signed_in_by_its_code_has_its_kept_answers_checke
             asked_at.append(time.time())
         return real_pause(self, r, need, reason, questions, seen, code=code)
 
-    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None):
+    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "oraclecloud.com", asked_at[-1] + 1) if asked_at else None
 
     monkeypatch.setattr(Applier, "_pause", pause)
@@ -17890,7 +17937,8 @@ def inbox_with_code(monkeypatch, codes=None, spam=False):
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         if codes is not None:
             codes.append(want)
         found = pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time())
@@ -19230,7 +19278,8 @@ def test_a_refusal_for_want_of_verification_drawn_after_the_look_is_still_the_wa
         account_there(f"{site}site/workday-account.html")
         link = f"{site}site/workday-verify.html"
 
-        def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+        def inbox(address, password, since, senders, want, allowed_link, before=None,
+                  look_back=None, others=None, **more):
             asked.append(want)
             return pipeline.mailbox.Found(want, link, "myworkday.com", time.time()) if want == "link" else None
 
@@ -19277,7 +19326,8 @@ def test_a_new_accounts_refusal_drawn_after_the_look_is_still_the_wait(srv, monk
     with served_fixtures() as site:
         link = f"{site}site/workday-verify.html"
 
-        def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+        def inbox(address, password, since, senders, want, allowed_link, before=None,
+                  look_back=None, others=None, **more):
             asked.append(want)
             return pipeline.mailbox.Found(want, link, "myworkday.com", time.time()) if want == "link" else None
 
@@ -19627,7 +19677,8 @@ def test_a_wait_on_an_emailed_code_holds_another_jobs_sign_in_until_its_code_is_
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
     sent = {"yet": False}
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if sent["yet"] else None
 
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
@@ -19716,7 +19767,8 @@ def test_the_inbox_isnt_read_for_a_job_left_waiting_while_another_job_is_signing
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
     looked: list = []
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         looked.append(want)
         return None
 
@@ -20163,7 +20215,7 @@ def test_a_code_sent_as_a_job_took_the_inbox_is_its_own_not_an_earlier_jobs(srv,
     now = time.time()
     inbox = [("oracle.com", "111111", now - 290), ("oracle.com", "222222", now - 100)]  # the earlier job's, B's
 
-    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None):
+    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None, **more):
         got = [m for m in inbox if m[2] >= since - look_back and (before is None or m[2] < before)]
         m = max(got, key=lambda m: m[2]) if got else None
         return pipeline.mailbox.Found("code", m[1], m[0], m[2]) if m else None
@@ -20263,7 +20315,7 @@ def _waiting_on_resets(srv, monkeypatch, inbox: list) -> tuple:
     monkeypatch.setattr(pipeline, "_another_employers_mail", lambda *a, **k: None)
     asked: list = []
 
-    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None):
+    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None, **more):
         asked.append((want, since))
         return inbox[-1] if want == "reset" and inbox else None
 
@@ -20637,7 +20689,7 @@ def _fake_inbox(monkeypatch, inbox):
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
     monkeypatch.setattr(pipeline, "_another_employers_mail", lambda *a, **k: None)
 
-    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None):
+    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None, **more):
         got = [m for m in inbox if m[2] >= since - look_back and (before is None or m[2] < before)]
         m = max(got, key=lambda m: m[2]) if got else None
         return pipeline.mailbox.Found("code", m[1], m[0], m[2]) if m else None

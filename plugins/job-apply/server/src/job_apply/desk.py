@@ -53,6 +53,7 @@ from .desk_open import window_address as window_address
 from . import render
 from .review_check import agrees_to
 from .systems import SYSTEMS
+from .pipeline_filling import skill_block
 from .pipeline import (_CLOSED_IF, _KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, FINISHED, MAIL_WATCH_MAX, OFFERS_GONE,
                        QUEUE_NO_LOCK, TAKE_OUT, Applier, _closed_notice, _keep_asked_once, _maintenance_page,
                        _may_accept_notices, _may_manage_accounts, _secret, _test_identity, once_key, own_key,
@@ -85,7 +86,8 @@ _STARTS = frozenset({"resume", "carry_same", "retry", "submit", "round", "usual_
 # The job actions that are the person's own presses for a job (Applier.touched counts each); not Show, a round's tab,
 # or the report, which open or read things and decide nothing
 _TOUCHES = frozenset({"resume", "retry", "later", "skip", "unskip", "submit", "usual_resume", "letter_ok",
-                      "letters_off", "apply_anyway", "applied", "apply_again", "went_in"})
+                      "letters_off", "apply_anyway", "applied", "apply_again", "went_in", "mail_from",
+                      "mail_forget"})
 OPEN_URL_MOST = 2000  # the longest address /api/open hands to the person's usual browser
 # The desk's own window is started with a one-time code in its address, never the page's key: a program's command
 # line can be read by the computer's other accounts for as long as it runs. A code is good for one use and this many
@@ -870,6 +872,7 @@ class Desk:
             r("/api/pick", self.pick_view, methods=["POST"]),
             r("/api/preflight", self.preflight_view, methods=["POST"]),
             r("/api/answer", self.answer_view, methods=["POST"]),
+            r("/api/page/{job_id:int}", self.stopped_view, methods=["GET"]),
             r("/api/job/{job_id:int}/letter", self.letter_view, methods=["GET"]),
             r("/api/handoff/{job_id:int}", self.handoff_view, methods=["GET"]),
             r("/api/sent/{job_id:int}/picture", self.picture_view, methods=["GET"]),
@@ -1631,6 +1634,12 @@ class Desk:
                 self.agreed_terms.pop(job_id, None)
             elif action == "remember":  # Yes or No to an offer to remember a fix made in the browser
                 return await self._remember_fix(job_id, await self._body(request))
+            elif action == "mail_from":  # "It came from ...": where the emailed code's mail came from, as they saw
+                said = (await self._body(request)).get("domain")
+                return JSONResponse({"ok": True, "note": a.name_mail_domain(job_id, str(said or ""))})
+            elif action == "mail_forget":  # "Remove" beside a domain they named
+                said = (await self._body(request)).get("domain")
+                return JSONResponse({"ok": True, "note": a.forget_mail_domain(job_id, str(said or ""))})
             elif action == "retry":  # Try now, on a job waiting to be tried again after the site's error
                 a.retry_now(job_id)
             elif action == "later":
@@ -2438,6 +2447,16 @@ class Desk:
                     offers.append({"label": q.get("label") or "", "earlier": offer["earlier"],
                                    "answer": offer["answer"]})
         return JSONResponse({"offers": offers}, headers={"Cache-Control": "no-store"})
+
+    async def stopped_view(self, request: Request) -> Response:
+        """"The page it stopped on" (page_view): its words, fetched as a card's fold is opened, never in /api/state nor
+        a report."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            return JSONResponse(self.applier.page_shown(request.path_params["job_id"]))
+        except ValueError as e:
+            return self._bad(e)
 
     async def from_before_view(self, request: Request) -> Response:
         """What answers a job's questions from before (from_before.answers): {"answers": [{"i": its place among the
@@ -3768,7 +3787,8 @@ class Desk:
                     if kept_keys is not None:
                         kept_keys.add(question_key(label))
                     self._remembered_here(run, question_key(label), its)
-                    if kept == value and not (its or {}).get("twin"):
+                    if kept == value and not (its or {}).get("twin") \
+                            and not (prof is not None and autofill.keeps_the_pick(prof, label, card_box)):
                         run.once.pop(question_key(label), None)  # an earlier answer for this application only
                         continue
                     # (remembered in its general form: this application gets the choice as picked, which a
@@ -4315,6 +4335,8 @@ class Desk:
                      **({"before": True} if i in before else {})}
                     for i, q in enumerate(mine["questions"])]
                 mine["reason"] = reason_now(stop, before, resume, self._may_carry(stop))
+                if block := skill_block(mine["questions"], prof):
+                    mine["skill_block"] = block
                 if stop.wants_resume and not resume:  # (its card's two ways to add one)
                     mine["no_resume"] = "make" if self._can_make(prof) else "pick"
         for waiting, shown in runs.items():  # (a job whose emailed code Claude is looking for in the person's Gmail)
@@ -4322,6 +4344,8 @@ class Desk:
             shown["gmail"] = self.applier.gmail_looking(waiting)
             shown["texted"] = self.applier.runs[waiting].mail_texted  # (a code sent to the phone: no inbox has it)
             shown["gmail_note"] = self.applier.gmail_note(waiting)  # (and why Claude no longer does, when it doesn't)
+            shown["mail_from"], shown["mail_passed"] = self.applier.mail_from_shown(self.applier.runs[waiting])
+            shown["mail_named"] = self.applier.mail_named_shown(self.applier.runs[waiting])
         made = self._rows(prof, profile_problem, settings, t, self.seen_since)
         seen, home, home_problem = made["seen"], made["home"], made["home_problem"]
         rows = _Rows(made, runs)

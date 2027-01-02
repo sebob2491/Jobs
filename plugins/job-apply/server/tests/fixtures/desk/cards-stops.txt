@@ -10,6 +10,7 @@ Equipment Technician · Example Sign In Sign in
 12 min
 Show in browser
 Sign in on Example Sign In's site in the desk's browser window, then press Carry on.
+The page it stopped on
 Carry on
 More
 Equipment Technician · Example Bot Bot check
@@ -18,6 +19,7 @@ Show in browser
 A bot check: solve it in the desk's browser window. The desk never does.
 If the check keeps coming back here, apply in your own browser: Open the posting
 Your details to copy
+The page it stopped on
 Carry on
 More
 Equipment Technician · Example Code Emailed code
@@ -25,6 +27,7 @@ Equipment Technician · Example Code Emailed code
 Show in browser
 The site emailed a code: type it in the desk's browser window, then press Carry on.
 Claude is looking in your Gmail for the code. You can still enter it yourself: whichever comes first goes in.
+The page it stopped on
 Carry on
 More
 Process Technician · Example Code Emailed code
@@ -32,6 +35,7 @@ Process Technician · Example Code Emailed code
 Show in browser
 The site emailed a code: type it in the desk's browser window, then press Carry on.
 Claude can't tell this job's code from another job's in your Gmail (one sender emails both, and the other began its own email step after this one paused), so it's yours to enter in the desk's browser window.
+The page it stopped on
 Carry on
 More
 Equipment Technician · Example Late Code Emailed code
@@ -39,6 +43,7 @@ Equipment Technician · Example Late Code Emailed code
 Show in browser
 The site emailed a code: type it in the desk's browser window, then press Carry on.
 The code hasn't come in 3 minutes. Look for it in your email (its spam folder too) and enter it in the desk's browser window. The desk keeps looking meanwhile.
+The page it stopped on
 Carry on
 More
 Equipment Technician · Example Questions Questions
@@ -49,6 +54,7 @@ What went in (1 answer)
 My Information
 First Name
 Sam
+The page it stopped on
 Do you have a valid driver's license?
 Yes
 No
@@ -71,18 +77,21 @@ Equipment Technician · Example Stuck Stuck
 12 min
 Show in browser
 I couldn't find the button that moves this application on. Press the page's Next or Continue button in the desk's browser window, then press Carry on here.
+The page it stopped on
 Carry on
 More
 Equipment Technician · Example Looks Sent Stuck
 12 min
 Looks sent: mark as applied
 Read the notice “Notice about our hiring tools” over Example Looks Sent's form in the desk's browser window and press its button there, then press Carry on here. Only you can answer it; the desk fills the form in after that. Its page now says “Thank you for applying!”, so it looks like the application went in. If it did, press Looks sent: mark as applied; if not, press Carry on.
+The page it stopped on
 Carry on
 More
 Equipment Technician · Example Watching Stuck
 12 min
 Show in browser
 Example Watching shows a cookie banner over the page that the desk can't decline for you. Choose in the banner in the desk's browser window, then press Carry on. The desk also carries on by itself once it sees that done, on the page it stopped on or the next step. To have the desk accept banners that have no way to decline, choose that in Settings, under Applying.
+The page it stopped on
 Carry on
 More
 Equipment Technician · Example Refusing Stuck
@@ -91,6 +100,7 @@ Details
 Example Refusing's site has refused 3 tries since HH:MM PM. It may be turning away the desk's browser. Apply on their site in your own browser, or skip this job.
 If the site keeps turning the desk away, apply in your own browser with Open the posting: your details are below to copy.
 Your details to copy
+The page it stopped on
 Report a problem
 Open the posting
 I submitted it myself
@@ -100,11 +110,13 @@ Equipment Technician · Example Tailor Waiting for a resume
 12 min
 Use my usual resume
 Waiting for Claude to write a resume for this job.
+The page it stopped on
 More
 Equipment Technician · Example Letter Cover letter to check
 12 min
 Read it
 This is the first cover letter the desk wrote for you, and this job waits for your say. If it's right, press Use it: from then on each job's letter goes in without asking. If it isn't, press Turn cover letters off. Or tell Claude in the chat what to change.
+The page it stopped on
 # Sam Rivera
 sam.rivera@example.com · 480-555-0123 · Chandler, AZ
 Dear Hiring Team,
@@ -118,6 +130,7 @@ Equipment Technician · Example Twice Already begun?
 12 min
 Decide
 This may be a job you began or applied to on Indeed.
+The page it stopped on
 Apply anyway
 Skip job
 More
@@ -130,6 +143,7 @@ Equipment Technician · Example Site Error Stuck
 12 min
 Show in browser
 Example Site Error's site had an error. Nothing to do: the desk tries again by itself at HH:MM PM.
+The page it stopped on
 Try now
 More
 
@@ -141,24 +155,28 @@ Submit
 A CAPTCHA before Submit: tick it, then press Submit here.
 If the check keeps coming back here, apply in your own browser: Open the posting
 Your details to copy
+The page it stopped on
 Show in browser
 More
 Equipment Technician · Example Not Sent Stuck
 12 min
 Submit
 Submit was pressed and the form is still there.
+The page it stopped on
 Show in browser
 More
 Equipment Technician · Example Own Submit Your Submit
 12 min
 Show in browser
 Its send button reads Apply: yours to press.
+The page it stopped on
 I submitted it myself
 More
 Equipment Technician · Example Check Check if it went in
 12 min
 Show in browser
 Submit was pressed and no confirmation showed.
+The page it stopped on
 I submitted it myself
 More
 
