@@ -2584,6 +2584,15 @@ _ADVISORY = re.compile(r"has been used to (?:pre-?fill|populate)|^\W*please (?:v
                        r"(?:all (?:of )?)?your (?:information|details) (?:is|are) (?:correct|accurate)\W*$", re.I)
 
 
+def _phone_refused(f: dict[str, Any], prof: config.Profile) -> bool:
+    """A phone box the page marks invalid that holds the profile's number (with or without its country code)."""
+    if not (f.get("invalid") and f.get("kind") == "text" and not f.get("disabled")
+            and str(f.get("autocomplete") or "").startswith("tel")):
+        return False
+    shown, own = (re.sub(r"\D", "", str(x or "")) for x in (f.get("value"), prof.get("personal.phone")))
+    return len(shown) >= 10 and bool(own) and (own.endswith(shown) or shown.endswith(own))
+
+
 def _errorish(said: str) -> bool:
     """Words the page shows that say something on it is wrong (not a note to look things over)."""
     # sentence by sentence, so a real error in the same message as the note still counts
@@ -9308,6 +9317,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     and not f.get("disabled") and not f.get("signs")
                     and not is_empty_value(f.get("value")) and len(norm(clean_label(f.get("label") or ""))) >= 3
                     and re.search(rf"\b{re.escape(norm(clean_label(f.get('label') or '')))}\b", said)]
+            # and the profile's own phone number in a box the page marks refused, though its message names no box
+            # (Oracle's "Enter a valid number."): it may have judged it before it had its country code, so it's
+            # typed again with the others, once a page
+            refused_phones = [f for f in seen_now.get("fields") or [] if f not in lost
+                              and _phone_refused(f, config.Profile.load())]
+            lost += refused_phones
             # a date's parts (Workday's Month / Day / Year) are answered again as a date is, in one run: typed
             # again one by one, each left before the next, they'd go into the wrong part
             # (only a date its label names alone: an "Error-From" on My Experience isn't about every job's From)
@@ -9390,7 +9405,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 again = await srv.browser.retype([f["id"] for f in lost])
                 if again:
                     names = ", ".join(clean_label(f.get("label") or "") for f in lost if f["id"] in again)
-                    self._log(run, f"typed again what the page said was empty though it showed it: {names}")
+                    self._log(run, f"typed your phone number again, as the page refused it: {names}"
+                              if all(f in refused_phones for f in lost) else
+                              f"typed again what the page said was empty though it showed it: {names}")
                     ps.stalls, ps.fixed_at = 0, len(ps.pressed)
                     return _Then.AGAIN
             # boxes the errors name that the page has emptied since they were filled (Nikon's resume parse

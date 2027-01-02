@@ -139,3 +139,10 @@ def test_a_cascading_state_list_that_comes_late_is_waited_for(srv, monkeypatch, 
     r, value = _filled(srv, monkeypatch, job_apply_home, "site/sf-cascading-state.html",
                        "() => document.getElementById('state').value")
     assert value == "Arizona", (value, r.reason, r.questions, r.log)
+
+
+@pytest.mark.parametrize("query", ["", "?never"])
+def test_a_phone_the_page_refused_without_naming_its_box_is_typed_once_more(srv, monkeypatch, job_apply_home, query):
+    r = _stopped(srv, monkeypatch, job_apply_home, fixture_url("site/oracle-phone-refused.html") + query)
+    assert sum("typed your phone number again" in line for line in r.log) == 1, r.log
+    assert (r.code == "step_not_saved") is bool(query), (r.code, r.reason, r.log)  # (refused again: theirs)
