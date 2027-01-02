@@ -24,6 +24,7 @@ import functools
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -1870,6 +1871,7 @@ class Run:
     changed_since: str = ""  # its posting isn't what it was when they picked it (still_posted): what it now shows
     change_ok: bool = False  # ... and they pressed Carry on
     hands_on: bool = False  # the person pressed Resume on it: what they did in the browser is never reloaded away
+    mail_seen: frozenset[str] = frozenset()  # who emails its code, by the page it got to (_goes_back)
     lack_told: list[str] = field(default_factory=list)  # "resume", "work": said lacking on a not_ready card
     tab_touched: bool = False  # they did what its stop waited on in its tab, and the desk went on by itself
     # a taken job filled again (after a restart, or a closed browser) is held for the person's Submit: why
@@ -2323,7 +2325,7 @@ class Run:
                                 "hand_bound", "learned_tried", "similar", "stop_boxes", "page_view",
                                 "offer_n", "mail_told", "mail_theirs",
                                 "mail_texted", "mail_doubt", "code_lost", "form_shapes", "rechecked", "before_apply",
-                                "filled_with", "wont_take", "wants_resume", "carried_for",
+                                "filled_with", "mail_seen", "wont_take", "wants_resume", "carried_for",
                                 # (the person's answers for this application alone, as typed on its card: never sent
                                 # to the page, which has no use for them, on every poll of the state)
                                 "once", "once_page", "once_boxes", "once_held", "remembered", "ids_typed")},
@@ -2515,6 +2517,11 @@ class _Lap:
     read: float = field(default_factory=time.monotonic)
     action: dict[str, Any] | None = None  # the button the lap presses: _pick_action's
     key: tuple[Any, ...] = ()  # and its press, as the circle and stall checks compare them: _before_press's
+
+
+class _HeldBack(Exception):
+    """A job's first step that may bring on a code comes while another job's is awaited from the same sender: it goes
+    back to the queue, its tab closed (Applier._goes_back)."""
 
 
 class _NotKept(Exception):
@@ -5736,6 +5743,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 except asyncio.CancelledError:
                     cancelled = cut = True
                     raise
+                except _HeldBack:
+                    await self._back_in_queue(run)
                 except TabClosed:
                     # (skipped, or marked applied, as it went: that stands)
                     if run.status not in ("skipped", "submitted"):
@@ -6015,13 +6024,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if isinstance(saved, dict):
                 for part in ("unfound", "limited"):
                     if isinstance(entries := saved.get(part), dict):
-                        kept[part] = {str(k): v for k, v in entries.items() if isinstance(v, (int, float))}
+                        kept[part] = {str(k): v for k, v in entries.items() if _is_number(v)}
                 most = time.time() + LIMITED_HOLD  # (never longer, whatever the file or the clock said)
                 kept["limited"] = {k: min(v, most) for k, v in kept["limited"].items()}
                 if isinstance(owed := saved.get("owed"), list):
                     kept["owed"] = [e for e in owed if isinstance(e, dict) and isinstance(e.get("job"), int)
                                     and isinstance(e.get("company"), str) and isinstance(e.get("senders"), list)
-                                    and isinstance(e.get("since"), (int, float))]
+                                    and all(isinstance(s, str) for s in e["senders"]) and _is_number(e.get("since"))]
             self._holds_read = path, kept
         return self._holds_read[1]
 
@@ -6108,6 +6117,31 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.reason = why
         return bool(why)
 
+    def _goes_back(self, run: Run, ps: _Pass) -> bool:
+        """Does this job, at its first step that may bring on a code, go back to the queue for _code_hold (its posting
+        was on the employer's own site, so only its Apply said who emails its codes)? Only where nothing of the
+        application was begun: no form seen, no sign-in made, nothing agreed to, and the person's hands not in it. Any
+        other waits in its tab (_take_inbox)."""
+        if (run.seen_form or run.inbox_since or ps.sign_ins or ps.agreed or run.accounts_tried or run.pressed_before
+                or run.maybe_sent or run.begun_before or _persons_hands(run) or not self._code_hold(run)):
+            return False
+        run.mail_seen |= frozenset(self._senders_likely(run))
+        return True
+
+    async def _back_in_queue(self, run: Run) -> None:
+        """A job held at its first step that may bring on a code: its tab closed, and back in the queue, where it says
+        why it waits and has its Carry on (_held_for_code)."""
+        if run.status != "running":  # (skipped, or marked applied, as it went)
+            return
+        await self._close_job_tabs(run)
+        run.page, run.status, run.started = None, "queued", False
+        self._log(run, "its sign-in may bring on a code while another job waits for one from the same address: back in "
+                  "the queue until that one is in")
+        try:
+            self.enqueue(run.job_id, submit=run.submit, front=True)
+        except (KeyError, ValueError):  # (marked applied or Not interested meanwhile)
+            run.status, run.reason = "skipped", ""
+
     def _senders_likely(self, run: Run) -> set[str]:
         """Who may email this job a code (_mail_senders), for a job that may not have begun: from its addresses and its
         employer. Empty where that isn't known (no address, or only a job board's)."""
@@ -6118,7 +6152,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.employer_mail = kept
         if run.page is not None and not run.page.is_closed():
             found |= mailbox.ATS_MAIL_DOMAINS.get(detect_ats(run.page.url), set())
-        return {d for d in found if d not in _JOB_BOARD_MAIL}
+        return {d for d in found | run.mail_seen if d not in _JOB_BOARD_MAIL}
 
     def _codes_meet(self, one: set[str], other: set[str]) -> bool:
         """May one message be read for both? Where either's senders aren't known, yes."""
@@ -6373,8 +6407,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             while run.status not in ("skipped", "submitted"):
                 other = self._inbox_holder(run) or self._hands_on(run)
                 mate = self._code_holder(run) if mates and other is None else None
-                # (a job already under way as another's wait began: it waits as it would have)
-                held = ((self._code_hold(run) if mates else self._sender_wait(run))
+                # (never one already on its code's page: its code is on its way, and only a job seen waiting for one
+                # keeps an earlier job from taking it)
+                held = ((self._code_hold(run) if mates else "" if step else self._sender_wait(run))
                         if other is None and mate is None else "")
                 if other is None and mate is None and not held:
                     break
@@ -6387,7 +6422,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         self._wake.set()  # (another employer's may begin)
                 elif held:
                     why, run.inbox = held, False
-                    if run.job_id not in self._off:
+                    # (no more of them than go at once: a tab each, and every one let the next begin)
+                    if run.job_id not in self._off and len(self._off) < self.at_once():
                         self._off.add(run.job_id)
                         self._wake.set()
                 else:
@@ -8100,6 +8136,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.email_step = True  # (a stop on this page is never tried again by itself: Run.email_step)
             ps.email_lap = lap.kind != "sign_in"  # (nor on the next, but after a sign-in with its password)
             # one job under way at a time in the steps that may email the person (the inbox is one)
+            if lap.kind != "email_code" and self._goes_back(run, ps):
+                raise _HeldBack()
             if inbox_wait := await self._take_inbox(run, mates=lap.kind != "email_code"):
                 ps.began += inbox_wait
                 ps.steps -= 1  # (a wait's no step: the page is looked at again, as it is after it)
@@ -15627,6 +15665,11 @@ _QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "mult
 
 # An error as the browser raises it for a choice it couldn't find, and any error's own type before its words
 _NO_SUCH_CHOICE = re.compile(r"^(?:\w+: )?(.+?) doesn't match any (?:option|suggestion)(?:: (\[.*\]|None))?$", re.S)
+
+
+def _is_number(value: Any) -> bool:
+    """A finite number, as a file of ours should hold (json reads NaN and Infinity too)."""
+    return isinstance(value, (int, float)) and math.isfinite(value)
 
 
 def _in_plain_words(q: dict[str, Any]) -> dict[str, Any]:
