@@ -1565,7 +1565,8 @@ def beside_at_will(text: str, own: Collection[str] = (), apart: Collection[str] 
     """The sentence that keeps a plain at-will statement the person's: "" where none does, None where these words hold
     no such statement (never.says_at_will) and no other terms of the job. Read for it: other terms of the job anywhere
     (never.OTHER_JOB_TERMS: pay cut or taken back, confidentiality, inventions), and near the statement anything the
-    desk never agrees to, or a sentence that binds them to more than an application's own statement does (_binds_to_more).
+    desk never agrees to, or a sentence that binds them to more than an application's own statement
+    does (_binds_to_more).
     `own`: other questions' words, which their answers give; `apart`: the words that can't be placed on the page. What
     stands there is the person's with the statement, as it was before the desk took one."""
     whole = "\n".join([text, *apart])

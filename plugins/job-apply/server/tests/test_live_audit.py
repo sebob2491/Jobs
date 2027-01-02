@@ -31,6 +31,11 @@ def test_a_consent_the_desk_never_gives_is_a_finding_and_the_ones_it_does_are_no
     # isn't)
     assert not la.consent_given("ticked “I acknowledge my employment is at-will” for you (settings.accept_notices)")
     assert la.consent_given("ticked “My employment is at-will and I accept the waiver” for you")
+    assert la.consent_given("ticked “My employment is at-will and I agree to work Sundays” for you")
+    more = "I understand that my employment is at will and I agree to the Open Door Program."
+    for words, found in ((more, True), ("I understand that my employment is at will and for no specific term.", False)):
+        rec = {"company": "Example Fab", "agreed_after": [{"what": "attestation", "heading": "Terms", "words": words}]}
+        assert bool(list(la.agreement_findings("c", rec))) is found, words
     assert not la.consent_given("ticked “I agree to the Privacy Notice and Terms of Use” "
                                 "to make your account on Example")
     assert not la.consent_given("agreed to Example's notice “Use of AI in recruiting” for "
