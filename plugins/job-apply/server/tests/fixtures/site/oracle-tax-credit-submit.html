@@ -38,6 +38,12 @@
 <script>
   if (location.search.includes('pills')) document.getElementById('shift-row').hidden = false;
   if (location.search.includes('said')) document.getElementById('said').hidden = false;
+  // (?fillout: no Submit at all yet, but a button that only says the page isn't done, and its error)
+  if (location.search.includes('fillout')) {
+    const b = document.getElementById('submit'); b.type = 'button'; b.disabled = false;
+    b.textContent = 'You need to fill out the required fields to continue.';
+    const said = document.getElementById('said'); said.hidden = false; said.textContent = 'This info is required. (1 issue)';
+  }
   document.querySelectorAll('#shift button').forEach((b) => b.addEventListener('click', () => {
     b.classList.toggle('cx-select-pill-section--selected');
     b.querySelector('span:last-child').className = b.classList.contains('cx-select-pill-section--selected')

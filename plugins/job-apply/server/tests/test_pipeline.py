@@ -5645,6 +5645,14 @@ def test_a_greyed_submit_beside_the_screening_says_the_pages_own_error_first_and
                         "Carry on."), r.reason
 
 
+def test_a_tax_credit_assessment_with_no_submit_yet_is_the_screening_not_a_missing_next_button(srv, monkeypatch):
+    """A real desk's Oracle page (Jan 2): no Submit, only "You need to fill out the required fields to continue.", and
+    the card told the person to press a Next that isn't there. It is the screening's stop, and nothing is pressed."""
+    r = _stop_at(srv, monkeypatch, fixture_url("site/oracle-tax-credit-submit.html") + "?fillout")
+    assert (r.status, r.need, r.code) == ("needs_you", "stuck", "screening"), (r.status, r.reason, r.log)
+    assert "Take Tax Credit Assessment" in r.reason and "Next" not in r.reason, r.reason
+
+
 def test_a_greyed_submit_names_what_is_unanswered_first_and_the_screening_button_is_found_too():
     """Where a required box is also left, the unanswered box is named first and the screening said beside it: both
     true, the stop the greyed Submit's."""
