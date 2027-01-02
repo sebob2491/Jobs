@@ -1304,6 +1304,8 @@ class WentIn:
     words: Counter[str] = field(default_factory=Counter)
     # the boxes of a step the person's Carry on went on from with what the desk filled in gone: said on the ready card
     emptied: dict[tuple[Any, ...], list[Look]] = field(default_factory=dict)
+    # a page's required lists still greyed once the one before each was picked (Applier._had_their_time): to look at
+    greyed: dict[tuple[Any, ...], list[Look]] = field(default_factory=dict)
     declined: bool = False  # the desk gave a No of its own to a sign-up (settings.decline_sign_ups)
 
     def still_in(self, data: dict[str, Any]) -> None:
@@ -8188,7 +8190,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # on since, or one it took for optional. The page filled once more (once a step); then the person's, on the
         # card. Never one the profile's plan leaves empty on purpose (a current job's end date: autofill's "skipped")
         skipped = {str(i) for i in result.get("skipped") or []}
-        lap.data = await self._had_their_time(lap.data)
+        lap.data = await self._had_their_time(run, lap.data)
         run.skipped_on = (_step_page(lap.data), frozenset(skipped))
         empty = [f for f in _left_empty(lap.data) if str(f.get("id")) not in skipped]
         if empty and _step_page(lap.data) not in ps.rechecked:
@@ -10656,8 +10658,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                            and str(f.get("value") or "").strip() != typed_as[str(f.get("id"))]]
         if (hands := await self._hear(run)) is not None and (lost or not hands.done):
             await self._desk_done(run, data)
-        if _waiting_lists(data):
-            data = await self._had_their_time(data)
+        data = await self._had_their_time(run, data)
         await self._filled(run, data, text, changed, ats, job, hands)
 
     async def _filled(self, run: Run, data: dict[str, Any], text: str, changed: list[str], ats: str,
@@ -10890,11 +10891,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     "application. Then press Carry on here, and the desk goes on with your application.",
                     code="profile_dialog")
 
-    async def _had_their_time(self, data: dict[str, Any]) -> dict[str, Any]:
+    async def _had_their_time(self, run: Run, data: dict[str, Any]) -> dict[str, Any]:
         """A required list greyed until the one before it is picked: given its time to load. The page as read once it
-        has, or with each one still greyed marked as waited for, which counts as left empty (_left_empty)."""
-        if not _waiting_lists(data):
-            return data
+        has, or as it stands. One still greyed may be greyed for good, with nothing anyone could pick ("State" after a
+        country with none): no box left empty, but a thing to look at before the application goes (Submit for me holds
+        it; the person's own Submit works)."""
         latest = data
 
         async def loaded() -> bool:
@@ -10902,11 +10903,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             latest = _rowed(await self.srv.inspect_form(include_dropdown_options=False))
             return not _waiting_lists(latest)
 
-        with tally.part("answer"):
-            if await self._until(DEPENDENT_WAIT, WAIT_STEP, loaded):
-                return latest
-        for f in _waiting_lists(latest):
-            f["waited"] = True
+        if _waiting_lists(data):
+            with tally.part("answer"):
+                await self._until(DEPENDENT_WAIT, WAIT_STEP, loaded)
+        run.went_in.greyed[_step_page(latest)] = [Look("greyed", clean_label(f.get("label") or ""))
+                                                  for f in _waiting_lists(latest)]
         return latest
 
     def _unready(self, run: Run, data: dict[str, Any], changed: list[str] | None = None) -> bool:
@@ -10954,7 +10955,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return False
         if await self._before_the_application(run, data):
             return False
-        data = await self._had_their_time(data)
+        data = await self._had_their_time(run, data)
         if empty := [f.get("label") or "a field" for f in _left_empty(data)]:
             self._pause(run, "stuck", "Not submitted: required fields are still empty (" + ", ".join(empty[:5])
                         + "). Fill them in the desk's browser window, then press Carry on.", code="review_errors")
@@ -12718,10 +12719,10 @@ def _left_empty(data: dict[str, Any]) -> list[dict[str, Any]]:
     the browser's own validity (`missing`); empty as autofill reads it (a list on its placeholder, a group with nothing
     chosen, a box to tick unticked, a file box with no file in it or named beside it); and one holding what the
     browser's own rules for it refuse (`bad`). Never a box not drawn (the reader reads none: a hidden one, a section
-    folded shut), greyed, read-only (a text box), the page's own language list, a sign-up's beside the application
-    (_application_boxes), a password's, nor a file box drawn nowhere (`unseen`). A greyed list given its time to load
-    once the list before it was picked counts all the same (Applier._had_their_time)."""
-    return [f for f in data.get("fields") or [] if f.get("waited")] + [f for f in _application_boxes(data)
+    folded shut), greyed (a required list greyed for good is only looked at: Applier._had_their_time), read-only (a text
+    box), the page's own language list, a sign-up's beside the application
+    (_application_boxes), a password's, nor a file box drawn nowhere (`unseen`)."""
+    return [f for f in _application_boxes(data)
             if (f.get("required") or f.get("missing")) and not f.get("aside") and not _page_chrome(f)
             and f.get("kind") != "password" and not f.get("unseen")
             and not (f.get("readonly") and f.get("kind") not in _CHOICE_KINDS)

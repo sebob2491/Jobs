@@ -60,6 +60,7 @@ SAID = {
                     "in",
     "unnamed": "a question with choices was left empty, and the desk couldn't read what it asks",
     "emptied": "{label} is empty: the desk filled it in, and the page emptied it again",
+    "greyed": "{label} is required and stayed greyed, so nothing is in it",
     "no_resume": "it asks for a resume, and none went in",
     "entries_left_out": "{why}",
     "no_name": "your name isn't on any page of it the desk saw, so it may not be the application",
@@ -147,7 +148,7 @@ class Look:
                               "why": why})
 
 
-_WAS = {"{label} shows": "{label} showed", "{label} holds": "{label} held", "button says": "button said",
+_WAS = {"stayed greyed, so nothing is": "was still greyed, so nothing was", "{label} shows": "{label} showed", "{label} holds": "{label} held", "button says": "button said",
         "page says": "page said"}
 
 

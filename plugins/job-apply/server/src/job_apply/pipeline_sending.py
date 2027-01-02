@@ -698,6 +698,7 @@ class SendingMixin:
             shown = await self.srv.browser.all_words(WORDS_READ)
             looks += _as_its_sent(data, shown)
             looks += [look for lost in run.went_in.emptied.values() for look in lost]
+            looks += [look for waiting in run.went_in.greyed.values() for look in waiting]
             if (gone := await self._gone(run, data, {})).matters():
                 looks += gone.looks()
             if signs := await self.srv.browser.unfilled_signature(data):  # (one the desk can't fill, nor see filled)

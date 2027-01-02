@@ -67,6 +67,8 @@ a shorter line elsewhere, or not having been read.
     took can't be told for sure);
   - anything it agrees to that the desk never agrees to: a consent ticked on the page, given by applying, or said by the
     button; and, with `accept_notices` off, a Submit that certifies the answers for them;
+  - a required list still greyed once the one before it was picked (the site may grey it for good: it is not counted
+    as left empty, and the person's Submit goes);
   - a question the desk couldn't read, a resume the site kept from before, or a window still loading over the page;
   - a page of it the desk didn't see or couldn't read (a draft opened past its first pages, steps the site went past, one
     begun before the desk restarted), a dialog over it, or a way into an application still on it.

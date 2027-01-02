@@ -71,11 +71,16 @@ def test_nothing_says_more_of_a_complete_form_follows(srv, word, monkeypatch):
     assert (r.status, sent) == ("submitted", 1), (r.reason, r.log)
 
 
-def test_a_required_list_still_greyed_once_its_parent_is_picked_is_left_empty(srv, monkeypatch):
+@pytest.mark.parametrize("mine", [False, True])
+def test_a_required_list_still_greyed_once_its_parent_is_picked_is_looked_at(srv, monkeypatch, mine):
     monkeypatch.setattr(pipeline, "DEPENDENT_WAIT", 2, raising=False)
-    first, r, sent = look_over_run(srv, "never", page="site/waiting-list.html")
-    assert (r.status, r.code, sent) == ("needs_you", "questions", 0), (r.reason, r.log)
-    assert "Region" in r.reason, r.reason
+    async def submit(applier, r):
+        applier.submit_now(r.job_id)
+
+    first, r, sent = look_over_run(srv, "never", page="site/waiting-list.html", then=submit if mine else None)
+    assert (first["status"], first["code"]) == ("ready", ""), (first, r.log)  # (Submit for me holds it)
+    assert any("Region" in line and "greyed" in line for line in first["look_at"]), first
+    assert (r.status, sent) == (("submitted", 1) if mine else ("ready", 0)), (r.reason, r.log)
 
 
 def test_a_greyed_list_whose_parent_is_not_picked_is_not_counted(srv, monkeypatch):
