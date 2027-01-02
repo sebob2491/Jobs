@@ -196,15 +196,22 @@ def test_a_tab_the_pass_did_not_open_is_kept_and_said(srv, monkeypatch):
 
 
 @needs_browser
-def test_a_hung_frame_of_another_site_does_not_mark_the_page_hung(srv, short):
-    chat = Site({"/f": "<p>chat</p><script>setTimeout(() => { while (true) {} }, 300)</script>"}, {})
+def test_a_hung_frame_of_another_site_does_not_mark_the_page_hung(srv, short, monkeypatch):
+    # (a frame that never answers, by the test's own hand: one whose script hangs holds its page too in the headless
+    # shell, which runs both sites in one process as people's Chrome doesn't)
+    chat = Site({"/f": "<p>chat</p>"}, {})
+
+    async def never(*args, **kw):
+        await asyncio.Event().wait()
+
     frame = chat.at.replace("127.0.0.1", "localhost") + "/f"
     site = Site({"/apply/1": page(foot=f'<iframe src="{frame}" width=300 height=100></iframe>')}, {})
 
     async def go():
         await srv.browser.goto(site.at + "/apply/1")
-        await asyncio.sleep(1)
         tab = await srv.browser.page()
+        for read in ("evaluate", "evaluate_handle", "content"):
+            monkeypatch.setattr(tab.frames[1], read, never)
         await srv.browser.inspect(include_dropdown_options=False)
         await srv.browser.visible_text()
         marked = tab in browser_module._HUNG_TABS
