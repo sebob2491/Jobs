@@ -381,6 +381,7 @@ class MailMixin:
         """A job's employer's senders worked out anew, for its jobs; Claude's request for the old ones dropped."""
         for r in self.runs.values():
             if r is run or self._same_employer(r, run):
+                r.mail_came = r.mail_came or bool(r.mail_passed)
                 r.employer_mail, r.others_mail, r.mail_checked, r.mail_passed = None, False, 0.0, set()
                 self._drop_ask(r.job_id, "the senders changed")
 
@@ -636,6 +637,10 @@ class MailMixin:
         # (Gmail's look worked: an earlier look's trouble is past. Not a saved app password's, which is still said)
         if login is not None or not pipeline._secret("email_password"):
             self.mail_problem = None
+        # (a mail of its senders came, or may have unseen: one before another job's step, or an earlier one's by turn,
+        # is left out of the look. The card then never says none was found: pipeline._looks_says)
+        run.mail_came = (run.mail_came or found is not None or bool(more["passed"] or doubts) or before is not None
+                         or floor > 0 or any(t <= since for t in others))
         if (gen != self._inbox_gen and handed is None) or self._inbox_holder(run) is not None:
             # (the peek, the lists and the login take seconds: a job that took the inbox meanwhile may have had a code
             # sent that this look found as this one's. Looked at again once that job is past it)
@@ -643,7 +648,7 @@ class MailMixin:
             run.mail_held_at = run.mail_held_at or time.time()
             return
         run.mail_looks += 1
-        run.mail_looked = time.time()
+        run.mail_looked = run.mail_read_at = time.time()
         run.mail_last = (f"looked for a {want}" + (" in your Gmail, through Claude" if handed is not None else "")
                          + ": " + ("none" if found is None else f"found one from {found.sender}")
                          + f" ({len(boxes)} code box(es) on the page)")

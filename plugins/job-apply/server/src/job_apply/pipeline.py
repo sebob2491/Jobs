@@ -71,7 +71,7 @@ from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATI
 from .never import (ANYWHERE, CALLS_OR_TEXTS, EMAILS, FUTURE_ROLES, GATE_OWN, GATE_PAGE, MAIL, NEVER,
                     PARAGRAPH_WORDS, PRECISE, _never_for_them, says_at_will, without_at_will)
 from .pipeline_accounts import AccountsMixin, account_known, note_account
-from .pipeline_filling import AskedBoxes, FillingMixin
+from .pipeline_filling import AskedBoxes, FillingMixin, asked_count
 from .pipeline_letters import LettersMixin
 from .pipeline_mail import MailAsk, MailMixin, _kept_as
 from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress,
@@ -232,6 +232,19 @@ CODE_CLOCK = 5  # seconds this computer's clock and the mail service's may be ap
 READING_SAYS = {"code": "Reading the emailed code from your inbox",
                 "link": "Reading the emailed link from your inbox",
                 "reset": "Reading the password reset email from your inbox"}
+
+
+def _looks_says(run: Run) -> str:
+    """How often and when the inbox was read for an email that hasn't come: counts and times alone, never a subject, an
+    address or a mail's words. That nothing was found is said only where no mail of the site's senders may have come
+    in this wait: found, passed over, doubted or another job's."""
+    if not run.mail_looks or not run.mail_read_at:
+        return ""
+    times = "once" if run.mail_looks == 1 else f"{run.mail_looks} times"
+    none = "" if run.mail_came or run.mail_passed or run.mail_doubt or run.code_refused_at else \
+        ", and found no mail from this site's known senders"
+    return (f" The desk looked in your inbox {times}, last at "
+            f"{time.strftime('%H:%M', time.localtime(run.mail_read_at))}{none}.")
 
 
 def _late_says(want: str, still: bool) -> str:
@@ -2146,6 +2159,9 @@ class Run:
     # what the desk's looks in the inbox came to, for the live check's LIVE_INBOX line (not the person's)
     mail_looks: int = 0
     mail_last: str = ""
+    # when the last of those looks that read the inbox was, for the card of an email that didn't come
+    mail_read_at: float = 0.0
+    mail_came: bool = False  # a mail of its senders came in this wait, or may have, used or not
     # when its mail was last looked for (found or not); and how long its looks were held off meanwhile (another job
     # under way in a step that may email), and since when they are now: its waits don't run on while they are
     mail_looked: float = 0.0
@@ -2367,7 +2383,7 @@ class Run:
                                 "said_in", "listed", "first_step", "led_off",
                                 "hand_stop", "hand_press", "hand_heard", "hand_listening",
                                 "hand_bound", "learned_tried", "similar", "stop_boxes", "page_view",
-                                "offer_n", "mail_told", "mail_theirs",
+                                "offer_n", "mail_told", "mail_theirs", "mail_read_at", "mail_came",
                                 "mail_texted", "mail_doubt", "code_lost", "form_shapes", "rechecked", "before_apply",
                                 "filled_with", "mail_seen", "wont_take", "wants_resume", "carried_for",
                                 # (the person's answers for this application alone, as typed on its card: never sent
@@ -2743,8 +2759,9 @@ def _never_kept(q: dict[str, Any]) -> bool:
     return bool(kept_for_one_application(label, str(q.get("kind") or "text"), q) or asks_citizenship_status(label))
 
 
-def _asks_said(asks: list[dict[str, Any]]) -> str:
-    """What a questions card says of the questions it asks: how many, and what becomes of the answers."""
+def _asks_said(asks: list[dict[str, Any]], whole: list[dict[str, Any]] | None = None) -> str:
+    """What a questions card says of the questions it asks: how many, and what becomes of the answers. `whole`: all
+    the card's questions, where `asks` are those left of them (asked_count)."""
     them = "it" if len(asks) == 1 else "them"
     # (an optional question of theirs alone, an ID at this employer: Save and carry on with it left empty leaves it
     # empty)
@@ -2764,7 +2781,7 @@ def _asks_said(asks: list[dict[str, Any]]) -> str:
     # quoted on the card)
     agreeing = sum(bool(q.get("theirs")) for q in asks)
     why = (f"{len(asks)} {'box is' if len(asks) == 1 else 'boxes are'} yours to agree to" if agreeing == len(asks)
-           else f"{_count(len(asks), 'question')} your profile doesn't answer"
+           else f"{_count(asked_count(asks, whole), 'question')} your profile doesn't answer"
            + (f" ({agreeing} of them yours to agree to)" if agreeing else ""))
     return (f"{why}. Answer {them} here: the desk fills "
             f"{them} in{keeps}"
@@ -2781,11 +2798,11 @@ def reason_now(run: Run, before: Collection[int], resume: bool, by_itself: bool 
     left = [q for i, q in enumerate(run.questions) if i not in before and not q.get("in_browser")]
     said = run.reason
     if before and run.need == "questions":
-        said = said.replace(_asks_said(asked), _asks_said(left) if left else
+        said = said.replace(_asks_said(asked), _asks_said(left, asked) if left else
                             "Everything it asks is answered from before. Press Save and carry on.")
     elif before:
         for noun in ("question", "other question"):
-            said = said.replace(_also_asks(len(asked), noun), _also_asks(len(left), noun))
+            said = said.replace(_also_asks(asked_count(asked), noun), _also_asks(asked_count(left, asked), noun))
     if run.wants_resume and resume:
         said = _NO_RESUME.sub(". You have a resume now: press Carry on, and it goes in.", said)
         said = said.replace(f" {ADD_RESUME_ASKS}", "").replace(f" {ADD_RESUME}", "")
@@ -6630,7 +6647,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if run.mail_done:
                 return "late", (f"The desk entered the emailed code, but {_site(run, {'url': run.url})} hasn't moved "
                                 "on. Check it in the desk's browser window, then press Carry on.")
-            return "late", _late_says(want, still=reads)
+            return "late", _late_says(want, still=reads) + _looks_says(run)
         finally:
             self.mail_problem = problem
 
@@ -6761,7 +6778,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         only = bool(resumes) and len(resumes) == len(missing_files) and not gaps and not couldnt
         if only:
             self._pause(run, "stuck", "The form wants a file (" + ", ".join(str(f["label"]) for f in documents)
-                        + ") and your profile doesn't have one." + _also_asks(len(asks))
+                        + ") and your profile doesn't have one." + _also_asks(asked_count(asks))
                         + f" {ADD_RESUME_ASKS if asks else ADD_RESUME}{wrong}", pending, code="profile_gap")
         elif missing_files:
             self._pause(run, "stuck", ("The form wants a file (" + ", ".join(f["label"] for f in documents)
@@ -6777,11 +6794,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                        f"The form wants {noplace}: {named}. "
                                        f"{attach[0].upper()}{attach[1:]}, then press Carry on.")
                         + (f" {gaps}" if gaps else "")
-                        + _also_asks(len(asks))
+                        + _also_asks(asked_count(asks))
                         + couldnt, pending, code="profile_gap")
         elif gaps:
             self._pause(run, "stuck",
-                        gaps + _also_asks(len(asks), "other question")
+                        gaps + _also_asks(asked_count(asks), "other question")
                         + couldnt, pending, code=gap_code)
         elif pending and not asks:
             self._pause(run, "stuck", (f"{_couldnt_fill(unfilled)} " if unfilled else "")
@@ -7616,6 +7633,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.questions = [{**q, mark: True} if says(q) else q for q in run.questions]
         run.page_view = None  # (a new stop forgets the old page: _keep_page_view reads this one)
         run.wont_take = {}
+        self._offer_no(run)
         if run.questions and run.filled_with == config.answers_key():
             with contextlib.suppress(Exception):  # (a profile that doesn't read answers nothing)
                 from_before.keep_refused(run, self.srv.tracker().get(run.job_id, with_description=False))
@@ -7645,6 +7663,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._code_holds()["limited"][key] = time.time() + LIMITED_HOLD
             self._keep_code_holds()
         run.mail_told, run.mail_theirs, run.mail_texted, run.mail_looks = False, False, False, 0
+        run.mail_read_at, run.mail_came = 0.0, False
         run.mail_passed = set()
         run.mail_looked, run.mail_held, run.mail_held_at = 0.0, 0.0, 0.0
         run.mail_mate, run.mail_turn_at, run.mail_wants, run.tab_url = False, 0.0, "", ""
@@ -7668,6 +7687,18 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._take_note(run)
         if need == "questions" or self._similar_tasks or run.similar:
             self._suggest_soon(run, need)
+
+    def _offer_no(self, run: Run) -> None:
+        """A "worked here or a subsidiary?" question on the card, its "No" offered for the person to press
+        (autofill.suggested_no): `suggest` on the question, which fills and sends nothing by itself."""
+        if not any("subsidiar" in str(q.get("label") or "").lower() or "affiliat" in str(q.get("label") or "").lower()
+                   for q in run.questions):
+            return
+        with contextlib.suppress(Exception):  # (a profile that doesn't read offers nothing)
+            prof = config.Profile.load()
+            job = {"company": run.company}
+            run.questions = [{**q, "suggest": no} if (no := autofill.suggested_no(q, prof, job)) else q
+                             for q in run.questions]
 
     def _take_note(self, run: Run) -> None:
         """A note on this stop, for the person to file on the desk's Notes. Whatever goes wrong
@@ -16244,15 +16275,17 @@ def question_key(label: str) -> str:
 
 def _rowed(data: dict[str, Any]) -> dict[str, Any]:
     """One of Phenom's pages as read, a row's boxes under their row's section, as the plan names them: the person's
-    answers, and what went in, are found by it. Any other page is as it was."""
+    answers, and what went in, are found by it. Any other page is as it was, but for a school block's field-of-study
+    box, told the school its block shows (autofill.with_schools)."""
     if not any(isinstance(f, dict) and f.get("phenom") for f in data.get("fields") or []):
-        return data
+        fields = data.get("fields") or []
+        return data if (told := autofill.with_schools(fields)) == fields else {**data, "fields": told}
     return {**data, "fields": in_rows(data["fields"], config.Profile.load())}
 
 
 # What a box read on the page is asked with on the card
-_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "multiple", "role", "twin", "row_text",
-                  "skill_row", "site_adds", "take_out")
+_QUESTION_KEYS = ("id", "school_shown", "kind", "label", "section", "sublabel", "options", "multiple", "role", "twin",
+                  "row_text", "skill_row", "site_adds", "take_out")
 
 
 # An error as the browser raises it for a choice it couldn't find, and any error's own type before its words
@@ -16348,7 +16381,7 @@ def _shown_but_lost(run: Run, data: dict[str, Any], job: dict[str, Any]) -> list
     if not said:
         return []
     prof, here, out = config.Profile.load(), _answers_page(data), []
-    for f in data.get("fields") or []:
+    for f in autofill.with_address(data.get("fields") or [], prof):
         shown, label = str(f.get("value") or "").strip(), norm(clean_label(f.get("label") or ""))
         if (f.get("kind") != "text" or not f.get("invalid") or f.get("disabled") or f.get("readonly")
                 or str(f.get("id")) in run.review_retyped or not shown or len(shown) > 80 or len(label) < 3
