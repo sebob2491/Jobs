@@ -167,6 +167,14 @@ def _late_list(monkeypatch):
         monkeypatch.setattr(browser, name, wait)  # (production's: the list comes late)
 
 
+@pytest.mark.parametrize("ms", [1, 5000])
+def test_a_state_listed_only_once_its_name_is_typed_is_picked(srv, monkeypatch, job_apply_home, ms):
+    _late_list(monkeypatch)
+    r, value = _filled(srv, monkeypatch, job_apply_home, f"site/sf-cascading-state.html?paged&ms={ms}",
+                       "() => document.getElementById('state').value")
+    assert value == "Arizona" and r.status == "ready", (value, r.status, r.reason, r.questions, r.log)
+
+
 def test_a_value_put_in_the_box_while_its_list_loads_is_left(srv, monkeypatch, job_apply_home):
     _late_list(monkeypatch)
     r, value = _filled(srv, monkeypatch, job_apply_home, "site/sf-cascading-state.html?set=Alaska",

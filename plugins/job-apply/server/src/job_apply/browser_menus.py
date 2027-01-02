@@ -519,6 +519,7 @@ class MenusMixin:
             await leave_set()
             await loc.fill("")
             await loc.press_sequentially(query, delay=30)
+            held = await loc.input_value() if cascading else ""  # (the desk's own search words, not the person's)
             options = await self._field_options(page, field["id"], loc, browser.LIST_FILTER_WAIT)
             if options and options == opened and not await loc.evaluate(browser.WORKDAY_PROMPT_JS):
                 # still the list from before the search (Oracle's ZIP lists "00000, …" on opening):

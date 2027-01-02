@@ -1001,6 +1001,8 @@ def _action_in(action: dict[str, Any]) -> bool:
     """A way into the application by its words (_way_in), or a link the form reader marks as one that goes on to the
     rest of it ("Fill Out Application": Five Guys' Phenom, the live check of Dec 23)."""
     return bool(action.get("way_link")) or _way_in(final_text(action.get("text") or ""))
+
+
 def _way_on(data: dict[str, Any]) -> bool:
     """A button or link on the page that goes on: a way into the application, a "Sign in with ..." or a step's button.
     A header's bare "Sign In" is none."""
