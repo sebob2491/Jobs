@@ -3607,7 +3607,8 @@ class Desk:
                 continue
             if its is not None and its.get("skill_row"):
                 run.take_out.pop(own_key(its), None)
-            if a.get("remember", True) and " | " not in label:  # (one box's own answer is never remembered)
+            # (several ticked: this application's alone, as its card says)
+            if a.get("remember", True) and " | " not in label and not isinstance(value, list):  # (one box's own answer is never remembered)
                 # an ID at this employer (a text box's) is remembered as it was given, for this employer alone
                 # (answers.yaml's `at`): it's never another's (with no employer named, it's for this application
                 # only). A text box whose words alone would ask the person's ID here but that is another's or someone

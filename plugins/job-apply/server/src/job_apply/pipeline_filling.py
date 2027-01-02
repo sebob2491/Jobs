@@ -35,7 +35,7 @@ _PRESET_FOR_ANYONE = re.compile(r"\b(?:country|countries|phone|dial\w*|calling c
                                 r"locale|prefix|suffix)\b")
 
 # what the card is told of a box whose answer didn't go in: what it needs to ask it, and its place (placed_key)
-_ASKED_AGAIN = ("id", "kind", "label", "section", "sublabel", "required", "options", "twin", "row_text",
+_ASKED_AGAIN = ("id", "kind", "label", "section", "sublabel", "required", "options", "multiple", "twin", "row_text",
                 "skill_row", "site_adds", "take_out")
 
 
@@ -272,6 +272,7 @@ class FillingMixin:
                                    "error": "the site didn't keep your answer" + (
                                        ": this box takes a number" if number else ", and emptied the box again")}
         filled -= set(failed) | dropped
+        given = {key: ", ".join(map(str, v)) if isinstance(v, list) else v for key, v in given.items()}
         pipeline._went_in(run, [{"id": fid, "value": given.get(key)} for fid, key in sent.items() if key in filled],
                           first, data, shown=data, own=True)
         if filled:

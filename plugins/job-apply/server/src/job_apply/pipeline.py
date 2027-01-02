@@ -16,6 +16,7 @@ front) and carries on by itself once the page moves past it, or when they choose
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextlib
 import errno
@@ -2227,7 +2228,7 @@ class Run:
         return self.repeat_stop and self.watched()
 
     def public(self) -> dict[str, Any]:
-        return {**{k: v for k, v in self.__dict__.items()
+        out = {**{k: v for k, v in self.__dict__.items()
                    if k not in ("page", "tab_mark", "tab_boxes", "tab_changed", "code_wrong_since",
                                 "session_ends", "desk_at", "desk_code", "code_refused_at", "code_said", "mail_wants",
                                 "cut_in", "tab_url",
@@ -2295,6 +2296,7 @@ class Run:
                 "code": self.code if self.status == "needs_you" else "",  # (a stop's alone: never one gone by)
                 # (an offer to remember a fix, while the job is still the person's to finish: Applier.corrections)
                 "remember_offers": [] if self.status in OFFERS_GONE else list(self.remember_offers)}
+        return {**out, "questions": [_in_plain_words(q) for q in out.get("questions") or []]}
 
     def at_a_step(self) -> bool:
         """Does it wait on a page whose button may be a mere step's (review_check's "may_send"), not its review page?"""
@@ -11388,7 +11390,8 @@ def _pending(result: dict[str, Any], once_failed: dict[str, dict[str, Any]],
     pending += [{"label": f.get("label") or "", "kind": f.get("kind") or ("combobox" if f.get("options") else "text"),
                  "required": True, "error": f.get("error"),
                  **({"options": f["options"]} if f.get("options") else {}),
-                 **{k: f[k] for k in ("section", "sublabel", "role", "group") if f.get(k)}, **asked_with(f, ()),
+                 **{k: f[k] for k in ("section", "sublabel", "role", "group", "multiple")
+                    if f.get(k)}, **asked_with(f, ()),
                  **turned_down(f),
                  "id": f["id"]}
                 for f in result["failed"] if f.get("required", True)]
@@ -14949,8 +14952,33 @@ def _rowed(data: dict[str, Any]) -> dict[str, Any]:
 
 
 # What a box read on the page is asked with on the card
-_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "role", "twin", "row_text",
+_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "multiple", "role", "twin", "row_text",
                   "skill_row", "site_adds", "take_out")
+
+
+# An error as the browser raises it for a choice it couldn't find, and any error's own type before its words
+_NO_SUCH_CHOICE = re.compile(r"^(?:\w+: )?(.+?) doesn't match any (?:option|suggestion)(?:: (\[.*\]|None))?$", re.S)
+_ERROR_TYPE = re.compile(r"^(?:[A-Z]\w*)?(?:Error|Exception|Timeout): ")
+
+
+def _in_plain_words(q: dict[str, Any]) -> dict[str, Any]:
+    """A card's question, its error said for the person: never an error's type or a list as Python writes it ("...
+    (ValueError: ['Nights'] doesn't match any option: [...])" showed on one). Its choices are the box's own."""
+    error = str(q.get("error") or "")
+    if not error:
+        return q
+    m = _NO_SUCH_CHOICE.match(error)
+    if m is None:
+        return {**q, "error": _ERROR_TYPE.sub("", error)}
+    given, choices = m[1], []
+    with contextlib.suppress(ValueError, SyntaxError):
+        value = ast.literal_eval(given)
+        given = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+    with contextlib.suppress(ValueError, SyntaxError):
+        choices = [str(o) for o in ast.literal_eval(m[2] or "[]") or []]
+    options = q.get("options") or choices
+    return {**q, **({"options": options} if options else {}), "error": f"the site's list has no \u201c{given}\u201d: "
+            + ("pick from its choices" if options else "give one of the site's own choices")}
 
 
 def _more_boxes_said(questions: list[dict[str, Any]]) -> str:

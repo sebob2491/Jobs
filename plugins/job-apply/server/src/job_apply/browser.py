@@ -2502,6 +2502,15 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 # (only once it's sent: a dialog's Upload that didn't go is pressed again on the next fill)
                 await loc.evaluate("(el, k) => { el.__jaUploaded = k; }", path.name, timeout=1500)
             return said
+        if isinstance(value, list) and kind == "select":  # (a list that takes several: all of them picked at once)
+            options = field.get("options") or []
+            chosen = [choose_option(each, options) for each in value]
+            if not all(chosen):
+                raise ValueError(f"{value!r} doesn't match any option: {options[:40]}")
+            await loc.select_option(label=[str(c) for c in chosen])
+            return "selected " + ", ".join(str(c) for c in chosen)
+        if isinstance(value, list) and kind in ("listbox", "combobox"):  # (one pick after another)
+            return ", ".join([await self._fill_one(page, field, each, given) for each in value])
         if kind == "checkbox":
             want = value if isinstance(value, bool) else bool(polarity(value))
             await self._set_checked(loc, want)
