@@ -212,6 +212,49 @@ a shorter line elsewhere, or not having been read.
     window without such a line is read as before. A window whose words aren't in the page until it is opened is neither
     opened nor read: the box is taken by its label and the page's own words, as before; a page that can't be read whole
     leaves the box to the person.
+  - Agree to these same terms next time (the owner's yes, Jan 1 2027): on the card of a required tick box left to the
+    person over its terms, the card shows them all and, apart from Remember, offers that choice: off until the person
+    ticks it, and never offered to or pressed by Claude's tools. It is offered, and a kept one used, **only for a text on
+    the shipped read list** (`data/known_terms.yaml`, decided Jan 2 2027): each entry is a text that was read whole and
+    found to hold nothing but what may be agreed to ahead (past employers and references giving information, an offer
+    depending on a drug screen, background check, medical exam or proof of identity, employment at will, an electronic
+    signature counting as an original one, an applicant privacy notice), with the lines the card shows and the day it was
+    read. Arbitration, waivers, releases from liability, a background check's own separate form, a name typed or drawn to
+    sign, and texts, marketing or sharing the person's details never go on it, and no employer's name does. No words of
+    the terms are judged by the desk: an unlisted text is the person's every time, and a Yes to one is noted in the log
+    ("terms not on the read list: <digest>, <n> characters") for a report to carry.
+    - Three sha256 sums must all match an entry: the label's words (whitespace collapsed); the terms' element, including
+      it (Oracle's `div.app-dialog__content.basic-formatter`, else the window), each tag one space, entities decoded,
+      whitespace runs one space, no invisible character taken out, words CSS hides counted; and every `a[href]` in it as
+      the browser gives it, unique and sorted. A label that is the whole agreement has the last two empty.
+    - Read only in two shapes: the box's label (or the one link or button in it or right beside it) opens one window or
+      fold on the same page (the window its link names, or the one whose title is the link's very words, or holds them and
+      is itself words of the label; a dialog inside an element marked as one that has no other words is one window); or the label is
+      the whole agreement and names no document or place. Left the person's: above, below, following, attached or this
+      page; a window filled only once opened; outside the terms' element any words but a title that is words of the
+      label's and buttons that close, cancel, decline or agree, and any link; in the window or label a frame, object,
+      canvas, video, shadow root (a closed one only where it can be noticed), or a picture bigger than a logo; words
+      drawn by CSS (any two letters together; an icon font's characters are none) there or by an element the box stands
+      in; among the terms any picture, and in the label or among the terms a custom element with nothing in it; a
+      background picture among the terms; a tooltip, a name or a picture's words (`title`, `aria-label`, `alt`) on the box,
+      its label, its link, the window or anything in it, saying what the label and the terms don't (but "Close" or the
+      like, or that a link opens the terms in a window); a box to type or
+      pick in, a comment, script or style among the terms. A small icon outside the terms' element stops nothing. A
+      document the label names that its link and window don't is left the person's too, unless the three sums are an
+      entry's (the label's sum holds every word of it). An entry that lists no lines the card shows is no entry. What is on the page outside the window doesn't stop the offer; words there that
+      say applying or ticking agrees to something more still leave the box or the send to the person.
+    - The card says that the pages the terms link to weren't read and can change. Kept, in `agreements.json`: a
+      fingerprint of the three sums, the employer and site, the day and the label; never the terms. A press keeps only
+      the terms the card showed. Next time, with `accept_notices`, the desk ticks it only at that employer's site and
+      only for the very same sums, still listed, and says the person agreed on that day; else the card says the terms
+      changed since that day. Create Account boxes are left out. Forget, on Your answers, ends it at once: a job the desk
+      ticked from it that hasn't been sent isn't sent by itself. Before any press that may send, and before the person's
+      Submit, the box is looked at again: where they had it forgotten, where its terms read otherwise now, or where the
+      file can't be read just then, it isn't pressed; the box is unticked and asked again where it still stands, and
+      otherwise what may send waits for the person's own Submit. A box the person has pressed themselves since (heard
+      at their Carry on, answer or Submit) or answered on a card is their own tick: left as it is. After a press, "Carry on those
+      too" resumes the employer's other jobs stopped on the same box, by the person's press only. (`agreements.py`,
+      `formjs.BOX_TERMS_JS`, `pipeline.Applier._same_terms`)
   - A name, signature or initials that would sign an agreement giving up a right (arbitration, a jury trial, a waiver),
     and the date beside them, are the person's to type (`review_check.signs_away`): no path of the desk's or Claude's
     tools fills, retypes or clears what the person typed, for the test identity too. A signature, initials or a whole name is held under
@@ -450,7 +493,9 @@ a shorter line elsewhere, or not having been read.
     availability, and asks where one choice is wanted;
   - a job's number and a bare follow-up ("If yes, please explain") are for that application alone, never kept;
   - a Yes to something the desk never agrees to, and an answer that agrees to terms or a notice or certifies the
-    answers (`review_check.agrees_to`), is for that application alone: asked each time, never given from memory. But
+    answers (`review_check.agrees_to`), is for that application alone: asked each time, never given from memory (the
+    one exception is a terms box on the shipped read list that the person asked the desk to agree to again, word for
+    word the same: Notices and attestations, Agree to these same terms next time). But
     the person's name typed under words that only certify the answers are true ("By typing my name, I certify ...") may
     be remembered and given at other employers (the owner's decision, Jan 1 2027); one that signs arbitration, a waiver
     or another right away is theirs to type (`signs_away`);

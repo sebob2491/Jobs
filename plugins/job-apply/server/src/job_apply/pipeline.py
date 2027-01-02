@@ -41,7 +41,7 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator,
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
-from . import (autofill, config, formseen, from_before, history, mailbox, never_reached, page_view, report,
+from . import (agreements, autofill, config, formseen, from_before, history, mailbox, never_reached, page_view, report,
                similar, tally, vault)
 from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
@@ -77,6 +77,7 @@ from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, 
                                SendingMixin, _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit,
                                lines_said, looks_said, step_numbers, own_press, things_said)
 from .review_check import (
+    _ACCOUNT_BOX as ACCOUNT_BOX_SAID,
     ABOUT_WHOLE,
     ACCOUNT_ITSELF,
     A_CLAUSE,
@@ -2191,6 +2192,13 @@ class Run:
     # check's audit, which reads
     # them again (scripts/live_audit.py); never in public(): Claude and the desk's page have the log's line
     agreed: list[dict[str, Any]] = field(default_factory=list)
+    # The terms of each tick box left to the person that the desk could read whole, by the box's id: {"label", "text",
+    # "sha", "place", "employer"}. For the card's page route alone: never saved, never in public(), a log or a report
+    terms: dict[str, dict[str, str]] = field(default_factory=dict)
+    terms_ticked: set[str] = field(default_factory=set)  # boxes ticked from a kept agreement, each tried once
+    # the ticked ones' kept agreement, (place, sha) by the box's id: looked for again before a send (_terms_forgotten)
+    from_terms: dict[str, tuple[str, str]] = field(default_factory=dict)
+    terms_forgotten: bool = False  # one was: only the person's Submit sends this job now
     # Filled at once with other jobs (settings.jobs_at_once): in a step that may email the person now (a sign-in, an
     # account, a password reset, an emailed code), which one job under way at a time is; the site its tab is on (a
     # job system's host, or an employer's own domain) and since when; and its place in the order the jobs began
@@ -2305,7 +2313,8 @@ class Run:
                                 "phone_retried", "phone_recut",
                                 "begun_before",
                                 "cards_open", "cards_by_hand",
-                                "agreed", "draft_pages",
+                                "agreed", "terms", "terms_ticked", "from_terms", "terms_forgotten",
+                                "draft_pages",
                                 "submit_pressed",
                                 "sending", "cut_short", "started", "pass_steps", "rounds", "resumes", "marked",
                                 "maybe_shown", "kept_replaced", "once_left", "opened_tabs", "letter_tried",
@@ -3761,7 +3770,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         try:
             heard = run.status == "needs_you" and run.code in HEARD or run.status == "ready" and bool(run.look_at)
             run.cards_open = heard or run.status in ("needs_you", "ready") and run.seen_form
-            if not heard or run.page is None or self.srv.browser.lost(run.page):
+            # (and where the desk ticked a box from memory: whether the person has pressed it since, hear)
+            ticks = bool(run.from_terms) and run.status in ("needs_you", "ready")
+            if not (heard or ticks) or run.page is None or self.srv.browser.lost(run.page):
                 return
             if not self._corrections_on():  # (nothing kept nor offered: only whether they were at its job cards)
                 await _bounded(self.srv.browser.mark_touches(run.page), CORRECTIONS_WAIT)
@@ -3807,6 +3818,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 or self.srv.browser.lost(run.page):
             return
         try:
+            # (a box the desk ticked from memory that they have pressed since is their own tick: never unticked)
+            if run.from_terms and (run.left_page is None
+                                   or self.srv.browser.acts(run.page) == run.left_page["acts"]):
+                for box in await _bounded(self.srv.browser.pressed_boxes(run.page), CORRECTIONS_WAIT):
+                    run.from_terms.pop(box, None)
             if run.left_page is not None:
                 await _bounded(self._heard(run, run.page, run.left_page), CORRECTIONS_WAIT)
             elif self.srv.browser.marked(run.page):  # (before the listening is let go: _drop_mark)
@@ -6853,6 +6869,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         isn't, and on the step they pressed Submit for."""
         if run.step_theirs and run.step_theirs == _this_step(data):
             return "", ""
+        if run.terms_forgotten:  # (a box the desk ticked may still be ticked on an earlier page)
+            return "what may send this one is yours to press, as the desk stopped over terms it had ticked", ""
         if run.by == "autopilot":
             held = self._left_to_them(run)
         else:
@@ -8726,6 +8744,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if short:  # (first on the card: the rest of what it needs comes after)
             gaps = f"{_short_said(_site(run, lap.data), short)} {gaps}".strip()
         pending = self._boxes_asked(run, lap.data, await self._said_above(pending))
+        pending, agreed_again = await self._same_terms(run, lap.data, pending)
+        if agreed_again:
+            return _Then.AGAIN
         # (as it's left, gone on from or stopped on, where the person may take it on themselves: what on it isn't the
         # profile's or theirs, but the boxes they're asked about now)
         await self._look_over(run, lap.data, asked={str(q.get("id")) for q in pending})
@@ -9350,6 +9371,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 ps.pressed_on.pop()
                 run.pass_presses = len(ps.pressed)
                 return then
+        if run.from_terms and await self._terms_forgotten(run, step=True):
+            return _Then.STOP
         run.did("pressed", lap.action)
         run.went_in.over.going_on(lap.data)
         before = run.maybe
@@ -9677,6 +9700,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 if run.seen_form and ((then := await self._theirs_first(run, data, agree, False)) is not _Then.ON
                                       or (then := await self._at_the_press(run, data, follows)) is not _Then.ON):
                     return then
+                if run.from_terms and await self._terms_forgotten(run, step=True):
+                    return _Then.STOP
                 run.did("pressed", agree)
                 before = run.maybe
                 if run.seen_form:  # (an attestation's page may be the last step)
@@ -9995,6 +10020,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return then
         if (then := await self._at_the_press(run, data, follows)) is not _Then.ON:
             return then if then is _Then.STOP else None  # (theirs to press by now, as above)
+        if run.from_terms and await self._terms_forgotten(run, step=True):
+            return _Then.STOP
         run.went_in.over.keep_asked(data)
         before, been = _step_place(data), {(k[0], k[1], k[4]) for k in ps.pressed if len(k) > 4}
         run.did("pressed", button)
@@ -10926,6 +10953,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 then := await self._theirs_first(run, data, agree, False)) is not _Then.ON:
             return "started" if then is _Then.AGAIN else "paused"
         if allowed and agree is not None and heading not in agreed:
+            if run.from_terms and await self._terms_forgotten(run, step=True):
+                return "paused"
             before = run.maybe
             if sends:
                 if (then := await self._at_the_press(run, data, follows)) is not _Then.ON:
@@ -11166,6 +11195,132 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             out.append(q)
         return out
 
+    async def _same_terms(self, run: Run, data: dict[str, Any],
+                          pending: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+        """"Agree to these same terms next time" (agreements.py; docs/RULES.md, Notices and attestations), for each
+        required tick box left to the person over its terms: ticked where the person asked it for these very words at
+        this employer's site; else its card gets the terms to read and, where they are on the shipped list of texts
+        that were read, that choice, or says they changed since the person agreed. Never an account's box. Returns the
+        questions left and whether one was ticked."""
+        fields = data.get("fields") or []
+        if (not _may_accept_notices() or any(f.get("input_type") == "password" or f.get("kind") == "password"
+                                             for f in fields)):
+            return pending, False
+        url = str(data.get("url") or run.url or "")
+        place = learned_buttons.place_key(url, run.company)
+        out, ticked = [], False
+        for q in pending:
+            label = clean_label(q.get("label") or "")
+            if not (place and q.get("theirs") and q.get("kind") == "checkbox" and q.get("required")
+                    and not agreements_account(label)):
+                out.append(q)
+                continue
+            q = {k: v for k, v in q.items() if k not in ("next_time", "changed", "covers", "linked")}
+            run.terms.pop(str(q["id"]), None)
+            words, boxes, apart = await self._box_page()
+            box = boxes.get(str(q["id"]))
+            got = await self.srv.browser.box_terms(str(q["id"]))
+            if not words or box is None:
+                out.append(q)
+                continue
+            said_label, terms = str(got["label"]), "\n".join(got["windows"])
+            pages = sorted({x for x in got["links"] if not x.lower().startswith(("mailto:", "tel:"))})
+            if pages:
+                terms += "\nIt links to pages the desk didn't read: " + "; ".join(pages)
+            sums = agreements.digests(said_label, got["html"], got["links"])
+            sha = agreements.fingerprint(sums)
+            # (what the desk's own reading held it for must be among these words, or something else stands by it)
+            said = box_agrees(words, list(boxes.values()), box, apart, at_will=True)
+            whole = (not got["missing"]
+                     and (norm(said) in norm(f"{said_label}\n{terms}") or agreements.for_texts(said)))
+            covers = agreements.known(sums) if whole else None
+            # (a label that names more than its link does: only where it's on the read list, which holds its words)
+            whole = whole and (not got.get("part") or covers is not None)
+            kept = agreements.find(place, sha) if covers is not None else None
+            if kept is not None and str(q["id"]) not in run.terms_ticked:
+                run.terms_ticked.add(str(q["id"]))
+                result = await self.srv.fill_form([{"id": q["id"], "value": True}])
+                if any(r.get("ok") for r in result.get("results") or []):
+                    run.from_terms[str(q["id"])] = (place, sha)
+                    run.did("picked", [q])
+                    _put_in(run, (await self._look())[0], [str(q["id"])])  # (the box as the page shows it ticked)
+                    on = datetime.fromisoformat(kept["on"])
+                    day = f"{on:%b} {on.day}, {on.year}"
+                    line = f"ticked \u201c{_short(label)}\u201d: you agreed to these same terms on {day}"
+                    self._log(run, line)
+                    run.went_in.agree(line)
+                    ticked = True
+                    continue
+            if whole:
+                text = " ".join(f"{said_label} {agreements.text_of(got['html'])}".split())
+                run.terms[str(q["id"])] = {"label": label, "text": terms or said_label.strip(), "sha": sha,
+                                           "place": place, "employer": run.company}
+                if covers is None:  # (said in the log if the person agrees, for a report to carry)
+                    run.terms[str(q["id"])]["unread"] = f"{sums['text'][:12]}, {len(text)} characters"
+                else:
+                    q["next_time"] = run.company or "this employer"
+                    q["covers"] = covers
+                    q["linked"] = bool(pages)
+            if (since := agreements.changed_since(place, label)) and kept is None:
+                q["changed"] = since
+            out.append(q)
+        return out, ticked
+
+    @staticmethod
+    def _terms_still_kept(run: Run) -> bool:
+        """At the press itself: is each of the terms the desk ticked from memory still kept (a Forget since the last
+        look)?"""
+        try:
+            return all(agreements.find(place, sha, strict=True) is not None for place, sha in run.from_terms.values())
+        except OSError:
+            return False
+
+    async def _terms_forgotten(self, run: Run, step: bool = False) -> bool:
+        """The recheck before any press that may send, of the terms the desk ticked on this job from memory. It isn't
+        sent where the person had the desk forget them, where the box still stands and its terms read otherwise now,
+        or where what they agreed to can't be read just now: the box is unticked and asked about again where it
+        still stands, and else what may send this job waits for their own Submit. `step`: a step's button was about to
+        be pressed, not the review page's Submit."""
+        gone, why = [], ""
+        for box, (place, sha) in list(run.from_terms.items()):
+            try:
+                if agreements.find(place, sha, strict=True) is None:
+                    gone.append(box)
+                    why = "You had me forget terms I had ticked on this job"
+                    continue
+            except OSError:
+                gone.append(box)
+                why = "I couldn't read the file of terms you agreed to just now"
+                continue
+            if box in await self.srv.browser.still_there([box]):
+                got = await self.srv.browser.box_terms(box)
+                sums = agreements.digests(str(got["label"]), got["html"], got["links"])
+                if got["missing"] or agreements.fingerprint(sums) != sha:
+                    gone.append(box)
+                    why = "The terms changed since the desk ticked them"
+        if not gone:
+            return False
+        unticked = True
+        for box in gone:
+            del run.from_terms[box]
+            run.terms_ticked.discard(box)
+            result = await self.srv.fill_form([{"id": box, "value": False}])
+            unticked = any(r.get("ok") for r in result.get("results") or []) and unticked
+        run.terms_forgotten = True
+        said = f"{why}, so I didn't submit it."
+        self._log(run, said)
+        if unticked:
+            self._pause(run, "stuck", f"{said} The box is unticked again: press Carry on and I'll ask you.",
+                        code="not_submitted")
+        elif step:
+            self._pause(run, "stuck", f"{said} Their box may still be ticked on an earlier page: check it in the "
+                        "desk's browser window, and press Carry on only if you agree. What may send this application "
+                        "is yours to press.", code="not_submitted")
+        else:
+            self._waits_for_submit(run, f"{said} Their box may still be ticked on an earlier page: check the "
+                                   "application, and press Submit only if you agree.")
+        return True
+
     # ----------------------- sign-in: pipeline_accounts.py (AccountsMixin)
 
     # --------------------------------------------------- finish and submit
@@ -11294,7 +11449,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # (settings_read first: it takes up what another desk turned off before auto_submit is asked)
         unread = run.submit and not self.settings_read()
         sends = (not unread and run.submit and self.auto_submit and not self.hold_submits and not run.retry_held
-                 and not run.carried_held and (run.by != "autopilot" or self.taken_sends())
+                 and not run.carried_held and not run.terms_forgotten and (run.by != "autopilot" or self.taken_sends())
                  and run.page not in srv.browser.may_send)  # (a step's button left to them: _waits_first)
         # (jobs or schools left off, and a saved draft whose answers the desk changed to the profile's: the person's to
         # check, and to send: issue #112, note 38's review; and an application the desk opened again by itself after
@@ -11558,6 +11713,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._pause(run, "stuck", "Not submitted: required fields are still empty (" + ", ".join(empty[:5])
                         + "). Fill them in the desk's browser window, then press Carry on.", code="review_errors")
             return False
+        if await self._terms_forgotten(run):
+            return False
         looks = await self._to_look_at(run, data)
         if looks and press.in_their_hands() == "theirs":  # (pressed during the look: it found the page that led to)
             await self._hands_off(run, press, time.monotonic())
@@ -11706,6 +11863,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._log(run, run.reason)
             return
         srv.browser.current_job_id = run.job_id
+        if await self._terms_forgotten(run):
+            return
+        if not by_person and run.terms_forgotten:
+            return self._waits_for_submit(run, "I stopped over terms I ticked here before: it waits for your Submit.")
         # (a step before the application, one that makes a profile on the site or asks the email alone: no application
         # to send there, so never pressed, for the person's own Submit too; the desk's own reads the page for it as it
         # looks it over: _last_looked_over)
@@ -11730,7 +11891,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 except sqlite3.Error:  # (whether they turned it down can't be told: it waits for their Submit)
                     return False
                 return (self.settings_read() and (run.submit, self.auto_submit) == was and not self.hold_submits
-                        and run.status not in ("skipped", "submitted")
+                        and run.status not in ("skipped", "submitted") and self._terms_still_kept(run)
                         and not (run.by == "autopilot" and self._send_stopped()))
             own = OwnPress(run.page, "", (), may, functools.partial(self._last_page_looks, run), hands)
             if data is not None:  # (its button: pressed by them already, say)
@@ -13252,6 +13413,11 @@ def _test_identity() -> bool:
         return config.Profile.load().settings.test_identity
     except ValueError:  # a profile with a typo: never the test identity
         return False
+
+
+def agreements_account(label: str) -> bool:
+    """A Create Account box: left out of "Agree to these same terms next time"."""
+    return bool(ACCOUNT_BOX_SAID.search(label))
 
 
 def _may_accept_notices() -> bool:

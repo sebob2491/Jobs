@@ -47,13 +47,14 @@ from .browser_lock import LockMixin
 from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin, own_click
 from .browser_uploads import AGAIN, NotShown, UploadsMixin
-from .formjs import (ACTED_JS, ALL_WORDS_JS, CAPTCHA_OVER_JS, CARDS_TOUCHED_JS, STILL_THERE_JS, CHALLENGE_JS,
+from .formjs import (ACTED_JS, ALL_WORDS_JS, BOX_TERMS_JS, CAPTCHA_OVER_JS, CARDS_TOUCHED_JS, STILL_THERE_JS,
+                     CHALLENGE_JS,
                      CHOICE_ON_JS, CLICK_AS_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
                      LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, BOX_ORDER_JS, PEEK_JS,
                      PRESS_ONCE_JS, PRESS_ONLY_AS_JS, QUIET_JS,
                      BANNER_WORDS_JS, SITE_WORDS_JS, WORKDAY_PARTS_JS, NEAR_BOX_JS, STEP_READ_JS, STEPS_BAR_JS,
                      STEPS_LEFT_JS, TOUCH_MARK_JS,
-                     TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
+                     TICKED_JS, TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
                      WORKDAY_PROMPT_JS, Unopened)
 from .review_check import _is_own, going_on_agrees, might_sign, sending_takes, signs_away, unfilled_signature
 
@@ -1913,6 +1914,20 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 return True
         return False
 
+    async def pressed_boxes(self, tab: Page) -> set[str]:
+        """The ids of the tick boxes the person pressed (the box or its label, not a link in it) since mark_touches."""
+        async with self._lock:
+            if (mark := self._touch_marks.get(tab)) is None:
+                return set()
+            out: set[str] = set()
+            for context in mark[2].values():
+                with contextlib.suppress(Exception):  # (a frame that doesn't answer adds none)
+                    got = await _bounded(mark[0].send("Runtime.evaluate", {
+                        "expression": TICKED_JS, "contextId": context, "returnByValue": True}), TOUCH_WAIT)
+                    ids = (got.get("result") or {}).get("value")
+                    out |= {i for i in ids if isinstance(i, str) and i} if isinstance(ids, list) else set()
+            return out
+
     async def touched(self, tab: Page) -> set[str] | None:
         """The ids of the boxes the person changed by hand since mark_touches (as peek's fields have them), or None
         where the page's mark is gone (it went on to another page, or was loaded again: its world went with it). A
@@ -3029,6 +3044,16 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             except PlaywrightError:
                 return None
             return str(said) if said else None
+
+    async def box_terms(self, element_id: str) -> dict[str, Any]:
+        """A box's agreement: its label, the window it opens, and whether it's neither shape or can't be read
+        (formjs.BOX_TERMS_JS); a box that is gone or a page that can't be read counts as that."""
+        async with self._lock:
+            page = await self.page()
+            try:
+                return dict(await self._locator(page, element_id).evaluate(BOX_TERMS_JS))
+            except PlaywrightError:
+                return {"label": "", "windows": [], "html": "", "links": [], "missing": True}
 
     async def words_before(self, element_id: str) -> str | None:
         """The words just before a box: the nearest text before it, its own label's aside, within the blocks around

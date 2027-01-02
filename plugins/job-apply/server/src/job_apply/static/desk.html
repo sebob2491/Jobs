@@ -682,6 +682,9 @@ body.aphome:not(.see)[data-page="home"] #home-cols { display: none; }
 .q .ticks { display: grid; gap: 4px; }
 .q .ticks label { display: flex; gap: 6px; align-items: flex-start; font-size: 14px; }
 .q .remember { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+/* a terms box's whole terms, to read before agreeing: scrolling */
+.termstext { max-height: 14rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line, #8884); border-radius: 6px; padding: .5rem .7rem; font-size: .85rem; margin: .3rem 0; }
+.nexttime { display: block; font-size: .85rem; margin: .2rem 0 .5rem; }
 /* a suggested answer, above its question (similar.py): one line, filled by similarSync */
 .similar { margin: 10px 0 -4px; }
 .similar + .q { margin-top: 4px; }
@@ -1287,6 +1290,11 @@ body.stopped > :not(#stopped) { display: none; }
           <p class="notice bad" id="remembered-problem" role="alert" hidden></p>
           <div id="remembered"></div>
           <p class="small" id="remembered-none" hidden>Nothing remembered yet. An answer you give on a job's card is kept here when "remember" is ticked.</p>
+          <div id="agreements-card" hidden>
+            <h3 id="agreements-h">Terms you agreed to for next time</h3>
+            <p class="small">The desk ticks a box again only where every word of its terms is the same, at the same employer.</p>
+            <div id="agreements"></div>
+          </div>
         </section>
       </div>
       <div class="page narrow" data-pages="working" hidden>
@@ -2735,9 +2743,19 @@ function learnedLine(r) {
 // An answer the person changed in the desk's browser, offered to remember (r.remember_offers: Applier.corrections): kept
 // only on their Yes (/api/job/<id>/remember), as an answer given on a card; o.old: the remembered answer it replaces
 function offerLines(r) {
-  return (r.remember_offers || []).map((o) => `<p class="small offer" data-offer="${esc(o.id)}">You changed \u201c${esc(o.label)}\u201d to \u201c${esc(o.value)}\u201d in the desk's browser window. ${o.old ? `Remember this instead of \u201c${esc(o.old)}\u201d?` : "Remember this answer for this question?"} <button class="btn sm" data-act="offer-yes" data-job="${r.job_id}" data-offer="${esc(o.id)}">Yes</button> <button class="btn sm" data-act="offer-no" data-job="${r.job_id}" data-offer="${esc(o.id)}">No</button></p>`).join("");
+  return (r.remember_offers || []).map((o) => `<p class="small offer" data-offer="${esc(o.id)}">You changed \u201c${esc(o.label)}\u201d to \u201c${esc(o.value)}\u201d in the desk's browser window. ${o.old ? `Remember this instead of \u201c${esc(o.old)}\u201d?` : "Remember this answer for this question?"} <button class="btn sm" data-act="offer-yes" data-job="${r.job_id}" data-offer="${esc(o.id)}">Yes</button> <button class="btn sm" data-act="offer-no" data-job="${r.job_id}" data-offer="${esc(o.id)}">No</button></p>`).join("")
+    + (r.same_box ? `<p class="small offer">${r.same_box} other job${r.same_box === 1 ? "" : "s"} at ${esc(r.company)} stopped on the same box. <button class="btn sm" data-act="carry-same" data-job="${r.job_id}">Carry on those too</button></p>` : "");
 }
-const offerKey = (r) => (r.remember_offers || []).map((o) => o.id).join(",");
+const offerKey = (r) => (r.remember_offers || []).map((o) => o.id).join(",") + (r.same_box ? `+${r.same_box}` : "");
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest?.("[data-act='carry-same']");
+  if (!b) return;
+  b.disabled = true;
+  try {
+    await api(`/api/job/${b.dataset.job}/carry_same`, {});
+    b.closest(".offer")?.remove();
+  } catch (err) { b.disabled = false; toast(err.message || "Those weren't carried on."); }
+});
 document.addEventListener("click", async (e) => {
   const b = e.target.closest?.("[data-act='offer-yes'], [data-act='offer-no']");
   if (!b || b.disabled) return;
@@ -3452,8 +3470,15 @@ function question(jobId, q, i, repeated = false, company = "") {
   // (and, for one of several boxes the desk can't tell apart, asked once already: theirs to fill in the browser)
   if (q.in_browser) return `<p class="q"><span>${where}</span><span class="small">Fill this in yourself in the desk's browser window.</span></p>`;
   const slot = repeated || several ? "" : `<div class="similar" data-similar-for="${esc(q.label)}" hidden></div>`;
+  // (a terms box left to them: its terms in full, filled by termsSync, and for those the desk may agree to again, that
+  // choice: its own tick, off until the person ticks it, never Remember's)
+  const terms = (q.changed ? `<p class="small">These terms changed since you agreed to them on ${esc(q.changed)}.</p>` : "")
+    + (q.next_time ? `<div class="terms" data-terms-for="${esc(q.id)}" hidden><div class="termstext" role="region" tabindex="0" aria-label="The terms"></div>`
+      + `${q.covers?.length ? `<p class="small">These terms also say:</p><ul class="small">${q.covers.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}`
+      + `${q.linked ? `<p class="small">The desk didn't read the pages these terms link to, and they can change.</p>` : ""}`
+      + `<label class="nexttime"><input type="checkbox" data-agree-next="${esc(q.label)}"> Agree to these same terms next time at ${esc(q.next_time)}</label></div>` : "");
   const tag = several ? "div" : "label";  // (a label can't hold the ticks' own labels)
-  return `${slot}<${tag} class="q"${q.employer_id ? ` data-optional-id="1"` : ""}><span>${where}${q.error ? ` <span class="small">(${esc(q.error)})</span>` : ""}</span>${about}${input}
+  return `${slot}${terms}<${tag} class="q"${q.employer_id ? ` data-optional-id="1"` : ""}><span>${where}${q.error ? ` <span class="small">(${esc(q.error)})</span>` : ""}</span>${about}${input}
     ${repeated || q.id_unsure || q.unnamed ? "" : noKeep ? `<input type="checkbox" data-remember="${esc(q.label)}" hidden>` : `<span class="remember"${here ? ` title="${esc(here)}"` : ""}><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}${
       here ? ` aria-describedby="${said}"` : ""}> ${keep}</span>`}</${tag}>${here && !repeated && !q.id_unsure ? `<span class="vh" id="${said}">${esc(here)}</span>` : ""}`;
 }
@@ -3542,6 +3567,30 @@ function similarPut(control, answer) {  // (the answer chosen in the card's form
     if (at >= 0) control.selectedIndex = at;
   } else control.value = answer;
 }
+// The whole terms of a card's box (/api/terms: never in the state), drawn as text into its slot; a card drawn anew
+// is asked again
+const termsAsking = new Set();
+async function termsSync() {
+  for (const form of document.querySelectorAll("form[data-answer]")) {
+    const job = form.dataset.answer;
+    if (!form.querySelector("[data-terms-for][hidden]") || termsAsking.has(job)) continue;
+    termsAsking.add(job);
+    let got = [];
+    try { got = (await api(`/api/terms?job_id=${encodeURIComponent(job)}`)).terms || []; } catch (e) { /* (the card as it was) */ }
+    termsAsking.delete(job);
+    const now = document.querySelector(`form[data-answer="${CSS.escape(job)}"]`);
+    for (const t of now ? got : []) {
+      const slot = [...now.querySelectorAll("[data-terms-for]")].find((x) => x.dataset.termsFor === t.id);
+      if (!slot) continue;
+      slot.querySelector(".termstext").textContent = t.text;
+      // (the choice is for the words shown here, and says which)
+      const next = slot.querySelector("[data-agree-next]");
+      if (next) { next.dataset.termsId = t.id; next.dataset.termsSha = t.sha; }
+      slot.hidden = false;
+    }
+  }
+}
+
 async function similarSync() {
   if (!state) return;
   const runs = allRuns(), jobs = new Set();
@@ -4895,6 +4944,7 @@ function renderSide() {
   if (arrived) passArrive(arrived);
   tickClocks();
   similarSync();  // (the suggested answers' lines, filled where the state says there is an offer)
+  termsSync();  // (and the terms of a box left to them)
 }
 
 // Working on (C5): each running job's title, company and how long it has run (from its first log_at, written by
@@ -5262,7 +5312,23 @@ let remembered = null, rememberedAsked = 0, rememberedEdit = null, rememberedBus
 const rememberedShown = new Map(), rememberedErr = new Map();  // (an ID shown: its id, its value)
 const FORGET_ASK = "Forget this answer? The desk asks you again the next time a site asks it.";
 const answerWords = (a) => Array.isArray(a) ? a.join(", ") : a == null ? "" : String(a);
+async function loadAgreements() {
+  let got = [];
+  try { got = (await api("/api/agreements")).agreements || []; } catch (e) { /* (the card stays hidden) */ }
+  patch($("agreements"), got.map((a) => ({key: a.id, html: `<div class="setrow"><div><p class="t">${esc(a.employer)}</p>`
+    + `<p class="s">\u201c${esc(a.about)}\u201d, agreed on ${esc(a.on)}</p></div>`
+    + `<div class="acts"><button class="btn sm danger" data-agreement-forget="${esc(a.id)}">Forget</button></div></div>`})));
+  $("agreements-card").hidden = !got.length;
+}
+$("agreements").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-agreement-forget]");
+  if (!b || b.disabled) return;
+  b.disabled = true;
+  try { await api("/api/agreements/forget", {id: b.dataset.agreementForget}); } catch (err) { alert(err.message); }
+  await loadAgreements();
+});
 async function loadRemembered() {
+  loadAgreements();
   const asked = ++rememberedAsked;
   rememberedShown.clear();  // (an ID's value let go: the new list is drawn with dots)
   let got = null, problem = "";
@@ -9389,6 +9455,9 @@ document.addEventListener("click", (e) => {
     const all = [...(form ? form.querySelectorAll("[data-q]") : [])].map((el) => ({
       label: el.dataset.q, value: answerOf(el), similar: similarUsed.has(simKey(job, el.dataset.q)),
       remember: form.querySelector(`[data-remember="${CSS.escape(el.dataset.q)}"]`)?.checked ?? !el.dataset.q.includes(" | "),
+      // (only where its terms are shown, and only by the person's own tick)
+      ...((next) => next?.checked ? {agree_next: true, terms_id: next.dataset.termsId, terms_sha: next.dataset.termsSha} : {})(
+        form.querySelector(`[data-agree-next="${CSS.escape(el.dataset.q)}"]`)),
       optional: !!el.closest("[data-optional-id]"),
     }));
     // (an optional ID left empty goes too, with its Remember: on a questions card, left empty at this employer from
