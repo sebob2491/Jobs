@@ -31,9 +31,16 @@ def _stopped(srv, monkeypatch, job_apply_home, url):
     return run(go())
 
 
-def test_a_consent_to_the_account_itself_is_ticked(srv, monkeypatch, job_apply_home):
+def test_a_consent_in_its_own_words_is_the_persons(srv, monkeypatch, job_apply_home):
     r = _stopped(srv, monkeypatch, job_apply_home, fixture_url("site/create-account-consent.html"))
-    assert any(line.startswith("created your account on") for line in r.log), (r.reason, r.log)
+    assert r.need == "sign_in" and not any(line.startswith("created your account") for line in r.log), r.log
+
+
+def test_the_card_says_only_what_is_near_a_bare_consent_and_not_unrelated_folded_parts(
+        srv, monkeypatch, job_apply_home):
+    r = _stopped(srv, monkeypatch, job_apply_home, fixture_url("site/create-account-consent.html") + "?cookies")
+    assert r.need == "sign_in" and "words near its box" in r.reason, r.reason
+    assert "covers" not in r.reason and "cookies" not in r.reason, r.reason
 
 
 def test_a_bare_consent_under_a_folded_hiring_statement_is_left_and_the_stop_says_what_it_covers(

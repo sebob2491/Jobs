@@ -95,6 +95,10 @@ def note_account(url: str, how: str) -> None:
         config.ensure_home()
         config.write_text_atomic(config.home() / ACCOUNTS_FILE, json.dumps(known, indent=1))
 
+# A folded part of a page that speaks of agreeing to something, for the card of a box that says only "I agree"
+_SPEAKS_OF_AGREEING = re.compile(r"\bi (?:consent|agree|acknowledge|certify|authori[sz]e)\b|"
+                                 r"\bby (?:checking|ticking|clicking|creating|signing)\b|\b(?:this|the) box\b", re.I)
+
 
 class AccountsMixin:
     """Applier's accounts, password resets and sign-in."""
@@ -663,13 +667,18 @@ class AccountsMixin:
                         continue
                     said = (box_agrees(from_the_box_before(words, box, others), others, box, apart)
                             or waiver_above(words, box, others))
-                    if not said:  # (the words above it, and what is folded away, which the person may not have seen)
-                        said = " ".join([(await self.srv.browser.words_before(f["id"]) or "")[-200:],
-                                         *(" ".join(part.split())[:400] for part in apart)])
-                    said = " ".join(said.split())[:600]
-                    if said:
+                    if said := " ".join(said.split())[:600]:
                         covers.append(f" Its box \u201c{f['label']}\u201d covers \u201c{said}\u201d, which is yours "
                                       "to agree to or not.")
+                        continue
+                    # (what it would agree to isn't known: the words above it, and the folded parts that speak of
+                    # agreeing, which the person may not have seen, said as no more than words near it)
+                    near = " ".join([(await self.srv.browser.words_before(f["id"]) or "")[-200:],
+                                     *(" ".join(part.split())[:400] for part in apart
+                                       if _SPEAKS_OF_AGREEING.search(part))])
+                    if near := " ".join(near.split())[:600]:
+                        covers.append(f" The words near its box \u201c{f['label']}\u201d are \u201c{near}\u201d, and "
+                                      "it is yours to agree to or not.")
         return "".join(covers)
 
     async def _account_theirs(self, run: Run, data: dict[str, Any], why: str, tail: bool = True, *,

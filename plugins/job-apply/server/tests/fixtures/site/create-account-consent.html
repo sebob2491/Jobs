@@ -11,6 +11,8 @@
   <label for="pw2">Verify New Password*</label><input id="pw2" type="password" required>
   <details id="hiring" hidden><summary>Our hiring statement</summary>
     <p>A drug test is required. I consent to drug and alcohol testing as a condition of employment.</p></details>
+  <details id="cookies" hidden><summary>Cookie settings</summary>
+    <p>We use cookies to remember your language. Parking is behind the building.</p></details>
   <p id="done">Your account has now been created when you finish this page.</p>
   <input type="checkbox" id="input-7" data-automation-id="createAccountCheckbox" aria-checked="false">
   <label id="words" for="input-7">I consent to give information and creation of the account with my email and password.</label>
@@ -20,6 +22,11 @@
 <div id="err" role="alert"></div>
 <script>
   window.created = 0;
+  // ?cookies: a bare "I consent" with an unrelated folded part
+  if (new URLSearchParams(location.search).has('cookies')) {
+    document.getElementById('cookies').hidden = false;
+    document.getElementById('words').textContent = 'I consent';
+  }
   // ?hiring: another employer's, a bare "I consent" under a folded hiring statement
   if (new URLSearchParams(location.search).has('hiring')) {
     document.getElementById('hiring').hidden = false;
