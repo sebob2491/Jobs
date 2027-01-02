@@ -106,9 +106,7 @@ def test_a_site_that_keeps_refusing_is_tried_three_times_then_said_plainly(srv, 
         first.start()
         try:
             r = first.enqueue(job["id"])
-            await until(lambda: r.retry_at and r.job_id not in first._slots, about=lambda: (r.status, r.reason, r.log))
-            await until(lambda: r.site_retries == 1 and r.retry_at and r.job_id not in first._slots,
-                        about=lambda: (r.status, r.reason, r.log))
+            # (the waits of 2 and 3 seconds between are read from the log below: a slow machine's look can miss them)
             await until(lambda: r.site_retries == 2 and r.retry_on_start and r.job_id not in first._slots,
                         about=lambda: (r.status, r.reason, r.log))
             return r.reason, r.public()
@@ -116,6 +114,9 @@ def test_a_site_that_keeps_refusing_is_tried_three_times_then_said_plainly(srv, 
             await first.stop()
 
     said, shown = run(before_restart())
+    log = first.runs[job["id"]].log
+    assert log.count(_TRYING) == 2 and sum(x.startswith("the site had an error; I'll try this job again at ")
+                                           for x in log) == 2, log
     assert said.startswith("Example Fab's site had an error again. Nothing to do: the desk tries once more by itself "
                            "tomorrow at ") or said.startswith("Example Fab's site had an error again. Nothing to do: "
                                                               "the desk tries once more by itself at "), said

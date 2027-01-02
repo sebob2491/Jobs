@@ -569,16 +569,16 @@ def test_a_code_card_offers_three_steps_for_the_mail_service_and_saves_the_way_s
         held = await page.is_disabled("#mailset-test")
         await page.fill("#mailset-pw", "made-up-app-password")
         await page.click("#mailset-save")
-        await page.wait_for_function("!document.querySelector('#mailset-test').disabled")
-        left = await page.input_value("#mailset-pw")
-        await page.click("#mailset-test")
+        # (saved, and tried at once with nothing pressed)
         await page.wait_for_function("document.querySelector('#mailset-said').textContent.startsWith('It works')")
+        left = await page.input_value("#mailset-pw")
         await page.wait_for_function(f"!document.querySelector('{OFFER}')")
         open_ = await page.evaluate("document.querySelector('#mailset').open")
         return steps, held, left, open_, await page.evaluate("JSON.stringify(state)")
 
     steps, held, left, open_, state = _on_cards(desk, body)
-    assert len(steps) == 3 and page_said in steps[0] and "Job Desk" in steps[1] and "Test it now" in steps[2], steps
+    assert len(steps) == 3 and page_said in steps[0] and "Job Desk" in steps[1], steps
+    assert "tries it at once" in steps[2], steps
     assert held and left == "" and open_
     assert config.get_secret("email_password") == "made-up-app-password"
     assert tried == [(f"sam@{mail}", "made-up-app-password")] and "made-up-app-password" not in state

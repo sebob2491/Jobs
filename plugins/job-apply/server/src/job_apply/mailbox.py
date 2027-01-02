@@ -233,6 +233,13 @@ def find_link(text: str, links: list[str], allowed_link: Callable[[str], bool],
     return None
 
 
+def as_typed_in(password: str) -> str:
+    """An app password without the spaces its page shows it in ("abcd efgh ijkl mnop", with hard spaces where it is
+    copied from Google's page, which no mail service takes). Any other password as it is, but for spaces round it."""
+    bare = re.sub(r"\s+", "", password)
+    return bare if re.fullmatch(r"[A-Za-z]{16}", bare) else password.strip()
+
+
 def connect(address: str, password: str, timeout: float = 20) -> tuple[imaplib.IMAP4, str]:
     """The address's IMAP server, signed in with the app password, and its host. MailboxError for a
     refused app password, an address the desk can't read mail for, and a network fault. `timeout`: the most each
@@ -252,7 +259,7 @@ def connect(address: str, password: str, timeout: float = 20) -> tuple[imaplib.I
         raise MailboxError(f"couldn't reach {host}: {e}") from e
     try:
         try:
-            box.login(address, password)
+            box.login(address, as_typed_in(password))
         except imaplib.IMAP4.abort as e:  # the connection went: a Wi-Fi blip, not the password
             raise MailboxError(f"lost the connection to {host}") from e
         except imaplib.IMAP4.error as e:
@@ -284,6 +291,18 @@ SIGN_IN_TEST_WAIT = 10.0
 SIGN_IN_SAID = {"refused": "your email provider refused the password",
                 "address": "the desk can't read that kind of address",
                 "unreachable": "your email provider didn't answer"}
+
+
+def refused_because(address: str, password: str) -> str:
+    """What to look at when the mail service refused the saved app password, in a sentence or two: whether it has the
+    form of one (Gmail's is 16 letters: a normal password is refused whatever it is), else the two other usual
+    reasons. Neither the address nor the password, nor how long it is, is in it."""
+    gmail = (imap_host(address) or "").endswith("gmail.com")
+    if gmail and not re.fullmatch(r"[A-Za-z]{16}", as_typed_in(password)):
+        return ("This isn't one of Google's app passwords: those are 16 letters. Your normal password never works "
+                "here, so make one on Google's page and paste it.")
+    return ("Check that you made it while signed in to the same email address as the one in your profile, and that it "
+            "wasn't deleted since (changing the account's password deletes it). If either is so, make a new one.")
 
 
 def try_sign_in(address: str, password: str, wait: float = SIGN_IN_TEST_WAIT) -> str | None:

@@ -24,7 +24,17 @@ const picks = (name, words) => `<table><tr><td>${words}</td><td><div><table>` + 
 const FILE = '<label for="cv">Resume *</label><input type="file" id="cv" required><div id="files"></div>';
 const KEPT = '<p><a href="#cv">Sam Rivera\u2019s Resume (pdf)</a></p><p>Last Updated: 10/12/2026</p>';
 const slot = (inner) => DETAILS[1] + `<div id="slot">${inner}</div>`;
+// (Albertsons' card, Jan 1 2027: its terms and notice taken by a Yes, under a statement that employment is at will; `beside`:
+// what else stands there; `closing`: what the review page says that sending agrees to)
+const said = new URLSearchParams(location.search);
+const AT_WILL = 'I understand that if I am employed by the Company, my employment is at will and for no specific term unless '
+  + 'otherwise provided by an applicable collective bargaining agreement or written employment agreement executed by the CEO '
+  + 'or his/her designee.';
 const PLANS = {
+  atwill: [DETAILS, ['Terms', `<p>${AT_WILL}</p><p>${said.get('beside') || ''}</p>`
+    + `<label for="tc">I agree with the Terms and Conditions and Applicant Privacy Notice *</label><select id="tc" required>`
+    + '<option value="">Select...</option><option>Yes</option><option>No</option></select>'],
+    ['Review', `<p>${said.get('closing') || ''}</p>`]],
   reopened: [['Your details', slot(localStorage.getItem('has') ? KEPT : FILE)], ['Your work', LOCKER]],
   deleted: [['Your details', slot(KEPT + '<button type="button" id="del">Delete</button>') + LOCKER]],
   covers: [['Your details', DETAILS[1] + `<fieldset><legend>Resume and cover letter</legend>${KEPT}`

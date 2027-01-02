@@ -323,7 +323,7 @@ As jobs are queued, the desk makes a strong password for each job system that ha
 Agree to required notices and statements for me
 Only the ones an application can't go on without.
 What this means
-The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment.
+The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment, other than that it is at will.
 Cookie banners
 Declined wherever the site lets you.
 What this means
@@ -419,7 +419,7 @@ An Anthropic API key (make one in the Claude Console, console.anthropic.com, and
 ## panel-email-h
 Your email's app password
 A separate password your email provider gives to one program. With it, the desk reads only mail from the job's own site that arrived after the job began waiting, and marks nothing as read. Works with Gmail, Yahoo, iCloud and AOL addresses.
-How to make one for Gmail
+For Gmail, make one on Google's page, signed in to the email address in your profile. It is 16 letters. Your normal password doesn't work here.
 Not saved
 Save
 Test it

@@ -1433,7 +1433,7 @@ body.stopped > :not(#stopped) { display: none; }
               <div class="setrow">
                 <div><p class="t" id="set-notices-name">Agree to required notices and statements for me</p>
                   <p class="s" id="set-notices-short">Only the ones an application can't go on without.</p>
-                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-notices-said">The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment.</p></details></div>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-notices-said">The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment, other than that it is at will.</p></details></div>
                 <input type="checkbox" class="switch" id="set-notices" data-setting="accept_notices" aria-labelledby="set-notices-name" aria-describedby="set-notices-short">
               </div>
               <div class="setrow">
@@ -1568,7 +1568,7 @@ body.stopped > :not(#stopped) { display: none; }
               <div class="setrow stack">
                 <div><p class="t" id="mail-pw-name">Your email's app password</p>
                   <p class="s" id="mail-pw-said">A separate password your email provider gives to one program. With it, the desk reads only mail from the job's own site that arrived after the job began waiting, and marks nothing as read. Works with Gmail, Yahoo, iCloud and AOL addresses.</p>
-                  <p class="s"><a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">How to make one for Gmail</a></p></div>
+                  <p class="s"><a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">For Gmail, make one on Google's page</a>, signed in to the email address in your profile. It is 16 letters. Your normal password doesn't work here.</p></div>
                 <form id="mail-pw-form" autocomplete="off">
                   <fieldset class="box" id="mail-pw-set">
                     <span class="pill" id="mail-pw-state">Not saved</span>
@@ -3402,8 +3402,10 @@ function question(jobId, q, i, repeated = false, company = "") {
     + "forget it on the Your answers page." : "";
   // (said to the keyboard, touch and screen reader too: the checkbox is described by the same words, unseen)
   const said = `rem-${jobId}-${i}`;
-  const once = q.id_unsure || q.one_entrys || q.unnamed ? " For this application only." : "";
+  const once = q.id_unsure || q.one_entrys || q.unnamed || (q.not_kept && !q.each_time) ? " For this application only." : "";
   const eachTime = q.unnamed ? `<span class="small">${once.trim()}</span>` : q.each_time ? `<span class="small">An answer that agrees to this is asked every time, never remembered.</span>` : "";
+  // (no Remember to tick where the desk says it won't: unseen and off, so the answer is this application's alone)
+  const noKeep = !!(q.each_time || q.not_kept);
   const about = q.about ? `<span class="small">“${esc(q.about)}”</span>${eachTime}`
     : eachTime ? eachTime
     : q.account ? `<span class="small">For this account only: never remembered.</span>`
@@ -3419,7 +3421,7 @@ function question(jobId, q, i, repeated = false, company = "") {
   if (q.in_browser) return `<p class="q"><span>${where}</span><span class="small">Fill this in yourself in the desk's browser window.</span></p>`;
   const slot = repeated ? "" : `<div class="similar" data-similar-for="${esc(q.label)}" hidden></div>`;
   return `${slot}<label class="q"${q.employer_id ? ` data-optional-id="1"` : ""}><span>${where}${q.error ? ` <span class="small">(${esc(q.error)})</span>` : ""}</span>${about}${input}
-    ${repeated || q.id_unsure || q.unnamed ? "" : `<span class="remember"${here ? ` title="${esc(here)}"` : ""}><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}${
+    ${repeated || q.id_unsure || q.unnamed ? "" : noKeep ? `<input type="checkbox" data-remember="${esc(q.label)}" hidden>` : `<span class="remember"${here ? ` title="${esc(here)}"` : ""}><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}${
       here ? ` aria-describedby="${said}"` : ""}> ${keep}</span>`}</label>${here && !repeated && !q.id_unsure ? `<span class="vh" id="${said}">${esc(here)}</span>` : ""}`;
 }
 
@@ -4080,7 +4082,7 @@ function mailOfferOpen(job) {
   if (!url) return;
   $("mailset-steps").innerHTML = `<li>Open <a href="${url}" target="_blank" rel="noopener">${shown}</a>. ${esc(then)}</li>
     <li>${esc(make)}</li>
-    <li>Paste it in the box below, press Save, then Test it now.</li>`;
+    <li>Paste it in the box below and press Save. The desk tries it at once.</li>`;
   mailRound += 1;
   mailJob = job;
   $("mailset-pw").value = "";
@@ -4110,22 +4112,23 @@ $("mailset-form").addEventListener("submit", (e) => {  // (the same call as Sett
     // (the keyboard goes on to Test it now only where the person hasn't taken it elsewhere, or typed on)
     const at = document.activeElement, move = at === document.body || at === save || at === box && box.value === sent;
     if (box.value === sent) box.value = "";
-    said.textContent = "Saved. Press Test it now.";
     $("mailset-test").disabled = false;
     if (move) $("mailset-test").focus();
+    mailOfferTest();  // (tried at once)
     return refresh();
   }).catch((err) => { if (round === mailRound) said.textContent = err.message; })
     .finally(() => { if (round === mailRound) save.disabled = false; });
 });
 function mailOfferTest() {
-  const said = $("mailset-said"), btn = $("mailset-test"), round = mailRound;
-  const say = (words) => { if (round === mailRound) said.textContent = words; };
+  const said = $("mailset-said"), btn = $("mailset-test"), round = mailRound, tried = ++mailTries;
+  // (only the latest try is said: one of the password before may answer after it)
+  const say = (words) => { if (round === mailRound && tried === mailTries) said.textContent = words; };
   btn.disabled = true;
-  said.textContent = "";
+  said.textContent = MAIL_TRYING;
   api("/api/mail/test", {}).then((out) => {
-    say(out.ok ? "It works. The desk signed in to your inbox and read nothing." : `It didn't work: ${out.why}.`);
+    say(mailTried(out));
   }).catch((err) => say(err.message)).finally(() => {
-    if (round !== mailRound) return;
+    if (round !== mailRound || tried !== mailTries) return;
     const move = document.activeElement === document.body || document.activeElement === btn;
     btn.disabled = false;
     if (move) btn.focus();
@@ -6642,7 +6645,7 @@ const SETUP_CONSENTS = [
    "The desk agrees in your name to an employer's AI screening notice, privacy notice and terms of use. It states that your "
    + "information is true and complete, or consents to the background check that comes with applying.",
    "Every answer comes from your profile or from you. Each is noted in the job's log. Never a newsletter, job alerts, a "
-   + "talent community, texts or calls, a legal waiver or the terms of your employment. Off: it stops at each one for you."],
+   + "talent community, texts or calls, a legal waiver or the terms of your employment, other than that it is at will. Off: it stops at each one for you."],
 ];
 // The words of a refusal, under the box they're about (focus there, unless the person has moved on) or above the
 // buttons. The one element moves: redrawing a screen's boxes first puts it home, so it is never thrown away
@@ -9314,22 +9317,33 @@ $("pw-form").addEventListener("submit", (e) => {
 $("mail-pw-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const box = $("mail-pw");
+  let saved = false;
   saveRow($("mail-pw-set"), async () => {
     if (!box.value.trim()) throw new Error("Type the app password first.");
     await api("/api/password", {name: "email_password", value: box.value});
     box.value = "";
-    $("mail-test-said").textContent = "";  // (a test of the password before says nothing of this one)
-  });
+    mailTries += 1;  // (a test of the password before says nothing of this one, even one still running)
+    $("mail-test-said").textContent = "";
+    saved = true;
+  }).then(() => { if (saved) mailTest($("mail-test")); });  // (tried at once: nothing to press)
 });
 // Test it: a sign-in to the inbox with the saved app password and out again (/api/mail/test), and what came of it in
 // the row's sentence; a refusal (none saved) under the row, as any row's
+const mailTried = (out) => out.ok ? "It works. The desk signed in to your inbox and read nothing."
+  : `It didn't work: ${out.why}.${out.look ? ` ${out.look}` : ""}`;
+const MAIL_TRYING = "Trying it\u2026";
+let mailTries = 0;  // each save and each try: only the latest one's answer is shown
 function mailTest(btn) {
-  const said = $("mail-test-said");
-  said.textContent = "";
+  const said = $("mail-test-said"), tried = ++mailTries;
+  said.textContent = MAIL_TRYING;
   saveRow(btn, async () => {
-    const out = await api("/api/mail/test", {});
-    said.textContent = out.ok ? "It works. The desk signed in to your inbox and read nothing."
-      : `It didn't work: ${out.why}.`;
+    let out;
+    try { out = await api("/api/mail/test", {}); } catch (e) {
+      if (tried !== mailTries) return;
+      said.textContent = "";
+      throw e;
+    }
+    if (tried === mailTries) said.textContent = mailTried(out);
   });
 }
 // Resume and documents: a file picked for the resume (/api/profile/resume, as the profile window sends it) or the

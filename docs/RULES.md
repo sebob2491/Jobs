@@ -181,6 +181,25 @@ a shorter line elsewhere, or not having been read.
   trial), and cookie banners keep their own rule. A box is read with the words it answers to, wherever they stand
   (above it, in a frame or a scrolling box, folded shut, or in the window its link opens): where those hold any of
   these, the box is the person's (`review_check.box_agrees`). Any other dialog over the form stops the desk for the person.
+  - Employment at will (the owner's call, Jan 1 2027): with `accept_notices` the desk agrees to a plain statement that
+    employment is at will, and to the site's terms standing with it (`never.without_at_will`, `review_check.at_will_alone`).
+    Never where pay cuts, deductions, confidentiality, inventions, arbitration, a waiver, a sign-up, a term served, a claim
+    about the person or a name that signs one stands with it.
+  - An application's own terms box (the owner's call, Jan 1 2027, shown what Safeway's says): with `accept_notices` the
+    desk ticks it where its terms hold only what an application's own statement does: past employers and references may
+    give information about the person, employment depends on a drug screen and a background check after an offer (some
+    jobs on proof of age or a medical exam, a work permit under 18), false statements can cost the job, identity and
+    work-eligibility papers by the first day, employment at will, hiring practices that may change, how long the
+    application stays active, and that ticking certifies it was read and counts as an electronic signature; and the
+    privacy notice after them. Arbitration, a waiver or a release from liability, pay cuts, sign-ups and a name that
+    signs one stay the person's. It covers a terms box of an application, never a bare "I consent" on a Create Account
+    form. This is what is done with a terms window that holds an at-will line: every sentence and heading of it is read,
+    however long, and of its privacy notice only a sentence that says no more than that the employer keeps the person's
+    information confidential or does not sell or share it, that a consent to texts or calls may be withdrawn, what it
+    collects, or that it will ask where a later change needs consent is passed over. A
+    window without such a line is read as before. A window whose words aren't in the page until it is opened is neither
+    opened nor read: the box is taken by its label and the page's own words, as before; a page that can't be read whole
+    leaves the box to the person.
   - A name, signature or initials that would sign an agreement giving up a right (arbitration, a jury trial, a waiver),
     and the date beside them, are the person's to type (`review_check.signs_away`): no path of the desk's or Claude's
     tools fills, retypes or clears what the person typed, for the test identity too. A signature, initials or a whole name is held under
