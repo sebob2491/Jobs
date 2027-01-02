@@ -409,3 +409,39 @@ def test_a_card_for_a_box_left_empty_carries_the_mark(job_apply_home, srv, tmp_p
     desk = pipeline.Applier(srv)
     asked = desk._boxes_asked(pipeline.Run(job_id=1), data, [{"id": suite["id"], "label": suite["label"]}])
     assert asked[0].get("not_own_unit") is True
+
+
+@pytest.mark.parametrize("between", [
+    [{"kind": "select", "label": "Military Branch", "options": ["Army", "Navy"]}],
+    [{"kind": "radio_group", "label": "Have you worked for us before?", "options": ["Yes", "No"]},
+     {"kind": "select", "label": "Department", "options": ["ICU", "ER"]}],
+    [{"kind": "number", "label": "Desired Pay"}],
+])
+def test_any_box_that_is_no_part_of_an_address_ends_the_pairing(job_apply_home, between):
+    middle = [_box(f"m{i}", b["label"], **{k: v for k, v in b.items() if k != "label"}) for i, b in enumerate(between)]
+    got = _filled([_box("a", "Street Address"), _box("z", "Zip Code"), *middle, _box("u", "Unit", required=True)],
+                  _profile())
+    assert got["a"] == WHOLE and "u" not in got
+
+
+@pytest.mark.parametrize("label", ["Address 2 (County)", "Address Line 2 - County", "Address Line 2: City, State, Zip"])
+def test_a_second_line_that_asks_another_part_of_the_address_is_asked(job_apply_home, label):
+    assert _filled([_box("a", "Street Address"), _box("b", label)], _profile()).get("b") != UNIT
+
+
+def test_a_unit_the_form_shows_in_a_box_of_its_own_makes_no_card(job_apply_home):
+    fields = [_box("a", "Street Address", STREET), _box("c", "Cross Street", "Main"), _box("p", "Phone", "1"),
+              _box("b", "Apartment", UNIT)]
+    assert "a" not in _looks(fields, _profile())
+
+
+def test_a_remembered_street_still_leaves_the_unit_its_box(job_apply_home):
+    data = copy.deepcopy(_profile().data)
+    data["answers"] = [*(data.get("answers") or []), {"match": "street address", "answer": STREET}]
+    fields = [_box("a", "Street Address"), _box("b", "Apt, suite, etc. (optional)")]
+    assert _filled(fields, Profile(data)) == {"a": STREET, "b": UNIT}
+
+
+@pytest.mark.parametrize("label", ["Address Line Two", "Address cont.", "Address (continued)"])
+def test_a_second_line_in_other_words_is_the_units(job_apply_home, label):
+    assert _filled([_box("a", "Street Address"), _box("b", label)], _profile()) == {"a": STREET, "b": UNIT}
