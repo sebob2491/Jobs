@@ -6,10 +6,11 @@
   // ?check: a check that you're a person first, whose button leads to the error page
   const asked = new URLSearchParams(location.search);
   const app = document.getElementById('app');
-  if (asked.has('check')) {
+  // ?once: once passed, the check isn't asked again
+  if (asked.has('check') && !(asked.has('once') && localStorage.getItem('passed'))) {
     document.title = 'Just a moment...';
     app.innerHTML = '<h1>example-fab.com</h1><p>Verify you are human by completing the action below.</p>'
-      + '<button type="button" id="human" onclick="location.search = \'\'">I\'m human</button>';
+      + '<button type="button" id="human" onclick="localStorage.setItem(\'passed\', 1); location.search = \'\'">I\'m human</button>';
   } else {
     localStorage.setItem('loads', Number(localStorage.getItem('loads') || 0) + 1);
     app.innerHTML = '<header><button type="button">Sign In</button><button type="button">Back to Job Posting'

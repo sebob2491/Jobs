@@ -1001,6 +1001,14 @@ def _action_in(action: dict[str, Any]) -> bool:
     """A way into the application by its words (_way_in), or a link the form reader marks as one that goes on to the
     rest of it ("Fill Out Application": Five Guys' Phenom, the live check of Dec 23)."""
     return bool(action.get("way_link")) or _way_in(final_text(action.get("text") or ""))
+def _way_on(data: dict[str, Any]) -> bool:
+    """A button or link on the page that goes on: a way into the application, a "Sign in with ..." or a step's button.
+    A header's bare "Sign In" is none."""
+    return any(not a.get("disabled") and (_action_in(a) or _STEP.match(text := final_text(a.get("text") or ""))
+                                          or re.match(r"^sign in with ", text, re.I))
+               for a in data.get("actions") or [])
+
+
 # The words of a button that sends an application once it's filled in: on a form, never the way in
 _APPLY_SENDS = re.compile(r"^(apply|apply now|apply online|easy apply|quick apply|apply for (?:this|the) (?:job|"
                           r"position|role)(?: online)?|apply to (?:this )?job)$", re.I)
@@ -6535,7 +6543,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.pause_sig = _page_sig(seen) if seen else None
         run.entries_told = {}  # (the card that says a section is short sets it again, after this)
         run.status, run.need, run.reason, run.code = "needs_you", need, reason, code
-        run.met_check = run.met_check or need == "bot_check"
+        if need in CHECK_NEEDS and not run.met_check:  # (kept in the job's folder: a restart of the desk knows it)
+            _restore_asked_once(self.srv, run)
+            run.met_check = True
+            _keep_asked_once(self.srv, run)
         run.wants_resume = ""  # (a stop for a missing resume says so after this)
         run.watch_for, run.looks_sent = None, ""  # (a stop that is watched says so after this: Applier._watch)
         # (the pass a watch carried on by itself, stopped again by the same on the same page: said by _watch, which
@@ -6889,7 +6900,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if not run.went_in.over.steps:
             run.begun_before = run.begun_before or begun_before(srv, run)
         # (and the questions its cards asked that the person left empty: never asked again; and those remembered)
-        if not run.asked_once or not run.remembered:
+        # (and that it has met a check)
+        if not run.asked_once or not run.remembered or not run.met_check:
             _restore_asked_once(srv, run)
         # (carried on by itself after the person's act, B2: its tab looked at once more as the pass takes it)
         if not await self._carried_still(run):
@@ -7203,8 +7215,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         f"didn't load.{gone} Press Carry on to try again, or open the posting in your own browser "
                         "to apply there.", code="site_unreachable")
             return _Then.STOP
-        # (its error page with no form, whatever its header holds: a "Sign In" there isn't a sign-in to hand over)
-        broke = lap.kind != "bot_check" and not _app_fields(lap.data) and _REFRESH_ASKED.search(lap.text)
+        # (its error page with no form and no way on, whatever its header holds: a "Sign In" there isn't a sign-in to
+        # hand over. Beside an Apply, a "Sign in with ..." or a step's button, the words are a side widget's)
+        broke = (lap.kind != "bot_check" and not _app_fields(lap.data) and not _way_on(lap.data)
+                 and _REFRESH_ASKED.search(lap.text))
         if broke and run.met_check:
             # after a check on this job it's the site's refusal: never loaded again by the desk, nor tried again
             await self._bring_forward(run)
@@ -7212,8 +7226,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 self._said_maybe_sent(run)
                 return _Then.STOP
             self._pause(run, "stuck", f"{_cap(_site(run, lap.data))} showed an error after its check that you're a "
-                        "person (\u201cSomething went wrong\u201d). I haven't loaded the page again. Try later: press "
-                        "Carry on then, or open the posting in your own browser to apply there.", code="site_blocks")
+                        "person (\u201cSomething went wrong\u201d). I haven't loaded the page again, and "
+                        "Carry on doesn't. Try later: reload the page in the desk's browser window first, then press "
+                        "Carry on, or open the posting in your own browser to apply there.", code="site_blocks")
             run.no_retry = True
             return _Then.STOP
         if broke and run.refreshed:
@@ -14296,7 +14311,8 @@ def _forget_draft_changes(srv: Any, job_id: int) -> None:
 
 # The optional questions of the person's own a card put to them and they went on from, leaving them empty
 # (Run.asked_once), kept in the job's own folder so a restart of the desk doesn't ask them again, and those whose
-# answers were remembered from its cards (Run.remembered): their keys alone, never an answer
+# answers were remembered from its cards (Run.remembered): their keys alone, never an answer. And that the job has met
+# a check that you're a person (Run.met_check)
 ASKED_FILE = "asked-once.json"
 
 
@@ -14314,7 +14330,8 @@ def _keep_asked_once(srv: Any, run: Run) -> None:
             return
         path.parent.mkdir(parents=True, exist_ok=True)
         config.write_text_atomic(path, json.dumps({
-            "left_empty": run.asked_once, **({"remembered": sorted(run.remembered)} if run.remembered else {})}))
+            "left_empty": run.asked_once, **({"remembered": sorted(run.remembered)} if run.remembered else {}),
+            **({"met_check": True} if run.met_check else {})}))
     except Exception:
         logging.getLogger(__name__).warning("couldn't keep job %s's questions left empty", run.job_id, exc_info=True)
 
@@ -14329,6 +14346,7 @@ def _restore_asked_once(srv: Any, run: Run) -> None:
         saved = json.loads(path.read_text(encoding="utf-8"))
         for key in saved.get("remembered") or []:
             run.remembered.setdefault(str(key), set())
+        run.met_check = run.met_check or saved.get("met_check") is True
         kept = saved.get("left_empty")
         if isinstance(kept, dict):
             run.asked_once.update({k: v for k, v in kept.items() if isinstance(k, str) and isinstance(v, str)})

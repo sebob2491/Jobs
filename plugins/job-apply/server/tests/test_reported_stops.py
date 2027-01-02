@@ -95,7 +95,8 @@ def test_the_sites_error_after_a_check_is_not_loaded_again(srv, monkeypatch, job
 def _filled(srv, monkeypatch, job_apply_home, page, read):
     """The desk's run of a fixture to its stop, and what `read` finds in the page then."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
-    job = srv.add_job(url=fixture_url(page), title="FSE", company="Example Fab")["job"]
+    name, mark, query = page.partition("?")
+    job = srv.add_job(url=fixture_url(name) + mark + query, title="FSE", company="Example Fab")["job"]
     applier = Applier(srv)
 
     async def go():
@@ -171,3 +172,56 @@ def test_a_value_put_in_the_box_while_its_list_loads_is_left(srv, monkeypatch, j
     r, value = _filled(srv, monkeypatch, job_apply_home, "site/sf-cascading-state.html?set=Alaska",
                        "() => document.getElementById('state').value")
     assert value == "Alaska", (value, r.status, r.reason, r.questions, r.log)
+
+
+@pytest.mark.parametrize("page", [
+    '<a href="step1.html">Apply now</a>',
+    '<button type="button">Sign in with email</button>',
+])
+def test_a_failed_widget_on_a_page_with_a_way_on_is_not_the_sites_error(srv, monkeypatch, job_apply_home, page):
+    url = fixture_url("site/went-wrong-widget.html") + ("?signin" if "Sign in" in page else "")
+    r = _stopped(srv, monkeypatch, job_apply_home, url)
+    assert r.code != "site_went_wrong", (r.code, r.reason, r.log)
+    assert not any("asked for the page to be refreshed" in line for line in r.log), r.log
+
+
+def test_after_a_restart_the_error_after_a_check_is_still_not_loaded_again(srv, monkeypatch, job_apply_home):
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    saved_password(monkeypatch)
+    manage_accounts(job_apply_home)
+    job = srv.add_job(url=fixture_url("site/went-wrong-sign-in-header.html") + "?check&once", title="FSE",
+                      company="Example Fab")["job"]
+    first, second = Applier(srv), Applier(srv)
+    loads = "() => Number(localStorage.getItem('loads'))"
+
+    async def go():
+        first.start()
+        try:
+            r = first.enqueue(job["id"])
+            await until(lambda: r.status == "needs_you", about=state(r))
+            await r.page.click("#human")  # the person passes it: the site doesn't ask again
+            await until(lambda: r.status == "needs_you" and r.need != "bot_check", about=state(r))
+            before = await r.page.evaluate(loads)
+        finally:
+            await first.stop()
+        second.start()  # the desk restarted
+        try:
+            r = second.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r, before, await r.page.evaluate(loads)
+        finally:
+            await second.stop()
+
+    r, before, after = run(go())
+    assert after == before + 1, (before, after, r.log)  # (its own opening, and no reload)
+    assert r.code == "site_blocks" and r.no_retry, (r.code, r.reason)
+    assert "reload" in r.reason and "desk's browser window" in r.reason, r.reason
+
+
+def test_a_captchas_stop_is_a_check_met_and_kept(srv):
+    job = srv.add_job(url="https://jobs.example.com/1", title="FSE", company="Example Fab")["job"]
+    r = pipeline.Run(job["id"])
+    Applier(srv)._pause(r, "captcha", "a CAPTCHA", code="captcha")
+    again = pipeline.Run(job["id"])
+    pipeline._restore_asked_once(srv, again)
+    assert again.met_check
