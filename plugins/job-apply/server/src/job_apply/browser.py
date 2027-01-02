@@ -1963,10 +1963,14 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             return False
         return True
 
-    async def in_front(self, tab: Page) -> bool:
+    def found_hung(self, tab: Any) -> bool:
+        """Did the tab's own page answer nothing the last time it was read for a whole READ_TIMEOUT (_bounded)?"""
+        return tab in _HUNG_TABS
+
+    async def in_front(self, tab: Page) -> bool | None:
         """Is this the tab in front of the window the person is in? Playwright tells every tab it has the keyboard; with
         that off for the read, only that one has. A window the person isn't in says no for every tab of it, which of
-        them is in front not known so. True where it can't be asked. Its DevTools session is kept until the tab closes:
+        them is in front not known so. None where it can't be asked. Its DevTools session is kept until the tab closes:
         letting it go would leave the tab without the keyboard the desk's own typing counts on."""
         try:
             session = self._focus_sessions.get(tab)
@@ -1979,7 +1983,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             finally:
                 await _bounded(session.send("Emulation.setFocusEmulationEnabled", {"enabled": True}), TOUCH_WAIT)
         except Exception:
-            return True
+            return None
 
     async def at_job_cards(self, tab: Page) -> bool:
         """May the person have pressed or typed in one of the tab's job cards (job_cards) since mark_touches? True too

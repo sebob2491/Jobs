@@ -1,5 +1,6 @@
 """The tabs of older jobs stopped for the person are put away (Applier._put_away_tabs): the newest eight keep theirs."""
 
+import asyncio
 import dataclasses
 import os
 import time
@@ -10,6 +11,7 @@ from test_desk_buttons import _desk_page, _stopped_desk
 from test_pipeline import state, until
 
 import job_apply.pipeline as pipeline
+from job_apply import browser as browser_module
 from job_apply import config
 from job_apply.desk import Desk
 from job_apply.pipeline import Applier
@@ -88,6 +90,22 @@ KEPT = {
     "a tab opened from it": {"popup": True},
     "a tab another job shares": {"shared": True},
     "stopped just now": {"paused_at": "now"},
+    "the card says to reload it there": {"reason": "It loaded blank. " + pipeline._RELOAD_IT},
+    "the card says fill it in the browser": {"reason": "Fill in Shift in the desk's browser window, then press "
+                                                       "Carry on."},
+    "the card says its tab": {"reason": "Finish it in its tab, then press Carry on."},
+    "a press nobody heard": {"unheard": True},
+    "a verification under way": {"verifying": True},
+    "an account asked for": {"accounts_tried": 1},
+    "a password being reset": {"resetting": True},
+    "terms ticked from memory": {"from_terms": {"1": ("example", "abc")}},
+    "its site said too many requests": {"limited": True},
+    "something may have gone before the limit": {"limit_sent": "sent"},
+    "a page that never came": {"need": "stuck", "code": "page_not_loaded"},
+    "a blank page": {"need": "stuck", "code": "blank_page"},
+    "a hung page": {"need": "stuck", "code": "page_hung"},
+    "too many requests": {"need": "stuck", "code": "server_limit"},
+    "found hung": {"hung": True},
 }
 
 
@@ -98,6 +116,7 @@ def test_a_tab_is_kept_where_it_may_matter(srv, monkeypatch, why):
     applier = Applier(srv)
     typed, popup = marks.pop("typed", False), marks.pop("popup", False)
     shared, shown = marks.pop("shared", False), marks.pop("shown", False)
+    hung = marks.pop("hung", False)
     for name in ("active_at", "paused_at"):
         if marks.get(name) == "now":
             marks[name] = time.time()
@@ -116,6 +135,8 @@ def test_a_tab_is_kept_where_it_may_matter(srv, monkeypatch, why):
             other.opened_tabs = [tab]
         if shown:
             applier._shown.add(keep.job_id)
+        if hung:
+            browser_module._HUNG_TABS.add(tab)
         applier.start()
         try:
             await _gone(applier, control)  # (the pass ran, and closes what it may)
@@ -343,14 +364,12 @@ def test_the_tab_is_read_and_closed_in_one_hold_of_the_browser(srv, monkeypatch)
     assert run(go()) == [(0, True)]
 
 
-def test_the_card_says_carry_on_in_place_of_what_to_do_in_the_tab(srv, monkeypatch):
+def test_carry_on_as_its_tab_closes_finds_no_tab_and_no_hands(srv, monkeypatch):
     _soon(monkeypatch, kept=0)
     applier = Applier(srv)
 
     async def go():
         r = await _stopped(srv, applier, 1)
-        r.reason = ("It asks about shifts. Fix it in the desk's browser window, then press Carry on. "
-                    "Answer here, then press Carry on.")
         tab, closing = r.page, []
         real = tab.close
 
@@ -368,17 +387,79 @@ def test_the_card_says_carry_on_in_place_of_what_to_do_in_the_tab(srv, monkeypat
     assert r.status == "queued" and "put away" not in r.reason and not r.hands_on
 
 
-def test_a_put_away_cards_words(srv, monkeypatch):
+def test_a_put_away_cards_words_keep_what_they_said(srv, monkeypatch):
     _soon(monkeypatch, kept=0)
     applier = Applier(srv)
 
     async def go():
         r = await _stopped(srv, applier, 1)
-        r.reason = "It asks about shifts. Fix it in the desk's browser window, then press Carry on."
+        r.reason = "It asks about shifts. Answer here, then press Carry on."
         await applier._put_away_tabs()
         return r.reason
 
-    assert run(go()) == "It asks about shifts." + pipeline.PUT_AWAY_SAYS
+    assert run(go()) == "It asks about shifts. Answer here, then press Carry on." + pipeline.PUT_AWAY_SAYS
+
+
+def test_a_tab_that_hangs_after_its_stop_stays_and_holds_nothing_up(srv, monkeypatch):
+    _soon(monkeypatch, kept=0)
+    applier = Applier(srv)
+
+    async def go():
+        r = await _stopped(srv, applier, 1)
+        control = await _stopped(srv, applier, 2)
+        tab = r.page
+        await tab.evaluate("() => { setTimeout(() => { for (;;) {} }, 50); }")
+        await asyncio.sleep(0.3)
+        began = time.monotonic()
+        await applier._put_away_tabs()
+        took = time.monotonic() - began
+        kept = r.page is tab and not r.put_away
+        await tab.close()
+        return kept, control.page is None, took
+
+    kept, control, took = run(go())
+    assert kept and control and took < 10, took
+
+
+def test_a_tab_that_cant_be_asked_doesnt_take_the_place_of_the_one_last_in_front(srv, monkeypatch):
+    _soon(monkeypatch)
+    applier = Applier(srv)
+    real = config.Profile.settings.fget
+    monkeypatch.setattr(config.Profile, "settings", property(lambda p: dataclasses.replace(real(p), headless=False)))
+
+    async def go():
+        front, mute = await _stopped(srv, applier, 1), await _stopped(srv, applier, 2)
+
+        async def devtools(tab):
+            if tab is mute.page:
+                raise RuntimeError("no answer")
+            return await tab.context.new_cdp_session(tab)
+
+        async def asked(expression, *a, **k):
+            return False  # (the person is in another window: no tab says it has the keyboard)
+
+        monkeypatch.setattr(srv.browser, "_devtools", devtools)
+        front.page.evaluate = asked
+        applier._front_tabs = [front.page]
+        await applier._see_front([front, mute])
+        return applier._front_tabs == [front.page]
+
+    assert run(go())
+
+
+def test_skip_and_undo_on_a_put_away_job_open_it_again_with_no_hands(srv, monkeypatch):
+    _soon(monkeypatch, kept=0)
+    applier = Applier(srv)
+
+    async def go():
+        r = await _stopped(srv, applier, 1)
+        await applier._put_away_tabs()
+        assert r.page is None and not await applier.focus(r.job_id)
+        await applier.skip(r.job_id)
+        again = await applier.unskip(r.job_id)
+        return again.status, again.in_their_hands, again.hands_on
+
+    assert run(go()) == ("queued", False, False)
 
 
 def test_an_answer_half_typed_stays_as_the_card_is_drawn_again(srv):

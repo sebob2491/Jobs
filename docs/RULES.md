@@ -145,12 +145,14 @@ a shorter line elsewhere, or not having been read.
   slows down, rests that employer for a day, and says so), and stops sending after 3 sends in a day with no
   confirmation. Claude never turns it on: the switch is the person's, on the desk's page.
 - **Tabs put away:** of jobs stopped for the person the newest 8 keep their tabs; an older one's is closed to save memory
-  (`Applier._put_away_tabs`) only where it stopped on questions its card answers or on a page that never came, its
-  stop's page is saved, nothing was done in it for 10 minutes, it is the job's only tab, every frame of it was listened
-  to and heard nothing, and it is as the desk left it; never a page with a Submit, a review or a password, one that may
-  have gone in, one the person touched, brought up or has in front (with their window elsewhere, the one last seen in
-  front), a question to be filled in the tab, a job holding the queue, watched, queued or under way, or a tab another
-  job shares. Where unsure it is kept. The card says so, and Carry on opens the job again.
+  (`Applier._put_away_tabs`) only where it stopped on questions its card answers and the card says nothing to do in the
+  tab (fill it there, reload it), its stop's page is saved, nothing was done in it for 10 minutes, it is the job's only
+  tab, every frame of it was listened to and heard nothing, and it is as the desk left it; never a page with a Submit, a
+  review or a password, or one found hung; never a job that may have gone in, or whose email, account or password reset
+  may have, whose site said it had too many requests, or with terms ticked from memory; never one the person touched,
+  brought up or has in front (with their window elsewhere, the one last seen in front), with a question to be filled in
+  the tab, holding the queue, watched, queued or under way, or whose tab another job shares. Where unsure it is kept. The
+  card says so, and Carry on opens the job again.
 - **Looking on Indeed:** with `settings.indeed_search` (on unless the person turns it off; the page's "Also look on
   Indeed"), when Find jobs runs the desk keeps a request (`indeed.py`: `indeed_requests`, answered with `give_indeed`) of
   the person's job titles (at most 8, none holding an "@", a run of 4 digits or more, or over 60 characters) and their

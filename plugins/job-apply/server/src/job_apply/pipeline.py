@@ -320,22 +320,15 @@ DONE_TABS_KEPT = 3
 STOPPED_TABS_KEPT = 8
 PUT_AWAY_IDLE = 10 * 60
 PUT_AWAY_EVERY = 30  # seconds between looks for tabs to put away
-# The only stops whose tab may go: questions a card answers, and a page that never came, which a fresh fill serves just
-# as well. Never a sign-in, an emailed code, a verification, a bot check, an account form, an assessment, a fix the
-# person makes on the page, or anything at or past the review page and its send
-PUT_AWAY_CODES = frozenset({"questions", "profile_gap", "degree_list", "box_refused_answer", "blank_page",
-                            "page_not_loaded"})
+# The only stops whose tab may go: questions its card answers, where the card says nothing to do in the tab (_TAB_SAID).
+# Never a sign-in, an emailed code, a verification, a bot check, an account form, an assessment, a page that never came,
+# hung or had too many requests, or anything at or past the review page and its send
+PUT_AWAY_CODES = frozenset({"questions", "profile_gap", "degree_list", "box_refused_answer"})
 PUT_AWAY_SAYS = (" Its tab was put away to save memory. Carry on opens it again and fills it in; if it stops there "
                  "again, finish it in its tab.")
-# (a card's words that send the person to a tab that's gone: taken out as it's put away, _put_away_says)
-_IN_ITS_TAB = re.compile(r" \([^()]*finish it in its tab and the desk carries on with it, or press Carry on\)")
-_TAB_SAID = re.compile(r"desk's browser|\bits tab\b|press Carry on|then Carry on", re.I)
-
-
-def _put_away_says(reason: str) -> str:
-    """A stopped job's words once its tab is put away: what they said to do in the tab, replaced."""
-    said = [s for s in re.split(r"(?<=[.!?]) +", _IN_ITS_TAB.sub("", reason)) if not _TAB_SAID.search(s)]
-    return (" ".join(said) + PUT_AWAY_SAYS).strip()
+# (a card's words that send the person to the tab: "fill this in the desk's browser window", "reload it there")
+_TAB_SAID = re.compile(r"desk's browser|browser window|\bin (?:the|your) browser\b|\b(?:its|the|that|this) tab\b|"
+                       r"\breload|\bthere,? (?:and |then )?(?:press )?Carry on", re.I)
 
 
 AGREEMENT_SAID = 300  # characters of an agreement's own words said on the card that leaves it to the person
@@ -4505,7 +4498,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._log(run, run.reason)
             return run
         self._log(run, "Skip undone: back in the queue")
-        run.in_their_hands = run.in_their_hands or run.started  # (its tab was theirs before the Skip)
+        # (its tab was theirs before the Skip; one put away earlier had nothing of theirs, and has none now)
+        run.in_their_hands = run.in_their_hands or run.started and not run.put_away
         run.first_wait = False  # (nor by a first one checked later: it stops at its review page)
         self.enqueue(job_id)  # (submit=False: Undo is no Submit)
         if place is not None:
@@ -6795,7 +6789,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._front_tabs = []
             return
         front = [r.page for r in stopped if r.page is not None and r.job_id not in self._slots
-                 and r.job_id not in self._driving and await self.srv.browser.in_front(r.page)]
+                 and r.job_id not in self._driving and not self.srv.browser.found_hung(r.page)
+                 and await self.srv.browser.in_front(r.page) is True]
         self._front_tabs = front or self._front_tabs
 
     async def _put_away(self, run: Run) -> bool:
@@ -6814,7 +6809,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if not still():
                 return False
             run.page, run.put_away, run.stop_boxes, run.left_page = None, True, None, None
-            run.reason = _put_away_says(run.reason)
+            run.reason += PUT_AWAY_SAYS
             with contextlib.suppress(Exception):
                 await page.close()
         self._log(run, "its tab was put away to save memory")
@@ -6832,7 +6827,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return False
         if page in self._front_tabs:
             return False
-        if not config.Profile.load().settings.headless and await browser.in_front(page):
+        if not config.Profile.load().settings.headless and await browser.in_front(page) is not False:
             return False
         if not await browser.untouched_everywhere(page):
             return False
@@ -6849,7 +6844,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         browser = self.srv.browser
         if (run.status != "needs_you" or run.need not in ("questions", "stuck") or run.code not in PUT_AWAY_CODES
                 or run.page is None or browser.lost(run.page) or not run.stop_saved or not run.left_mark
-                or browser.acts(run.page) != run.left_acts
+                or browser.acts(run.page) != run.left_acts or browser.found_hung(run.page)
+                or _TAB_SAID.search(run.reason)  # (the card sends the person to it)
                 or any(q.get("in_browser") for q in run.questions)  # (theirs to fill in the tab)
                 or time.time() - max(run.paused_at, run.active_at) < PUT_AWAY_IDLE):
             return False
@@ -6862,10 +6858,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if (run.again_at or run.retry_at or run.retry_on_start or run.site_gave_up or run.auto_trying
                 or run.try_later or run.email_step or run.account_page or run.wall or run.captcha):
             return False
-        # it may have gone in
-        if (run.sending or run.submit_pressed or run.submit_unsent or run.pressed_before or run.maybe_sent
-                or run.may_have_sent or run.maybe_in or run.seen_sent or run.looks_sent or run.thanked
-                or run.led_off or run.filled_again == "step" or self._may_be_sent_since(run, run.left_at)):
+        # it may have gone in, or something of it (an email, an account, a password's reset), or its site said it had
+        # too many requests; or terms are ticked there from memory
+        if (_may_have_gone(run) or run.resetting or run.reset_from or run.submit_unsent or run.maybe_in or run.seen_sent
+                or run.looks_sent or run.thanked or run.led_off or run.limited or run.limit_sent or run.from_terms
+                or run.filled_again == "step" or self._may_be_sent_since(run, run.left_at)):
             return False
         # the person's hands on it
         if _persons_hands(run) or run.in_their_hands or run.cards_by_hand:
