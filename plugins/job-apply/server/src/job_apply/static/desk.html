@@ -2289,6 +2289,25 @@ function renderWeek(h) {
     <h3>Latest</h3><ul id="week-recent">${recent}</ul>`;
 }
 
+// The boxes of a card's questions the person changed (an answer half typed, a Remember ticked or unticked), and the
+// same put into the card's new boxes
+function typedIn(el) {
+  return [...el.querySelectorAll("form[data-answer] [data-q], form[data-answer] [data-remember]")]
+    .filter((box) => box.type === "checkbox" ? box.checked !== box.defaultChecked : box.value)
+    .map((box) => ({job: box.closest("form").dataset.answer, name: box.dataset.q === undefined ? "data-remember" : "data-q",
+      said: box.dataset.q ?? box.dataset.remember, value: box.value, checked: box.checked,
+      touched: box.dataset.touched}));
+}
+function typedBack(el, typed) {
+  for (const was of typed) {
+    const box = el.querySelector(`form[data-answer="${CSS.escape(was.job)}"] [${was.name}="${CSS.escape(was.said)}"]`);
+    if (!box) continue;
+    if (box.type === "checkbox") box.checked = was.checked;
+    else if (!box.value) box.value = was.value;
+    if (was.touched) box.dataset.touched = was.touched;
+  }
+}
+
 // Replace only the children whose markup changed, so typing and focus survive the refresh.
 function patch(container, entries) {
   // (what's gone goes first: the entries kept then stay where they are, and a box being typed in keeps the keyboard;
@@ -2304,6 +2323,7 @@ function patch(container, entries) {
     let el = existing.get(key);
     let refocus = "";  // (a control focused in an entry drawn again: the same control in the new one gets the focus)
     let refocusElse = "";  // (or, with none such, this one)
+    let typed = [];  // (what's typed in a card's questions and not sent yet: the card drawn again keeps it)
     if (el && el.dataset.html !== html) {
       const f = document.activeElement;
       const name = f && f !== el && el.contains(f) ? f.getAttributeNames().find((n) => n.startsWith("data-")) : "";
@@ -2316,6 +2336,7 @@ function patch(container, entries) {
         refocus = `${refocus}[data-review="${CSS.escape(f.dataset.review || "")}"]`;
         refocusElse = '[data-act="review-next"]';
       }
+      typed = typedIn(el);
       el.remove();
       el = null;
     }
@@ -2326,6 +2347,7 @@ function patch(container, entries) {
       el.dataset.key = key;
       el.dataset.html = html;
     }
+    typedBack(el, typed);
     existing.delete(key);
     const ref = prev ? prev.nextSibling : container.firstChild;
     if (el !== ref) {

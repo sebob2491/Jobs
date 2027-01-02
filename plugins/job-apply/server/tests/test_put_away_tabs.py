@@ -1,10 +1,12 @@
 """The tabs of older jobs stopped for the person are put away (Applier._put_away_tabs): the newest eight keep theirs."""
 
 import dataclasses
+import os
 import time
 
 import pytest
 from conftest import fixture_url, run
+from test_desk_buttons import _desk_page, _stopped_desk
 from test_pipeline import state, until
 
 import job_apply.pipeline as pipeline
@@ -33,6 +35,7 @@ async def _stopped(srv, applier, n, page=PAGE, need="questions", code="questions
     run_.started, run_.paused_at = True, time.time() - 3600 - n
     await applier._mark_as_left(run_)
     await applier._save_stop(run_)
+    await applier._keep_stop_boxes(run_)
     run_.left_acts = srv.browser.acts(run_.page)
     for name, value in marks.items():
         setattr(run_, name, value)
@@ -84,7 +87,6 @@ KEPT = {
     "typed in": {"typed": True},
     "a tab opened from it": {"popup": True},
     "a tab another job shares": {"shared": True},
-    "shown in front": {"front": True},
     "stopped just now": {"paused_at": "now"},
 }
 
@@ -94,7 +96,6 @@ def test_a_tab_is_kept_where_it_may_matter(srv, monkeypatch, why):
     _soon(monkeypatch, kept=0)
     marks = dict(KEPT[why])
     applier = Applier(srv)
-    front = marks.pop("front", False)
     typed, popup = marks.pop("typed", False), marks.pop("popup", False)
     shared, shown = marks.pop("shared", False), marks.pop("shown", False)
     for name in ("active_at", "paused_at"):
@@ -115,12 +116,6 @@ def test_a_tab_is_kept_where_it_may_matter(srv, monkeypatch, why):
             other.opened_tabs = [tab]
         if shown:
             applier._shown.add(keep.job_id)
-        if front:
-            real = config.Profile.settings.fget  # (a window on the screen, as the desk's own is)
-            monkeypatch.setattr(config.Profile, "settings",
-                                property(lambda p: dataclasses.replace(real(p), headless=False)))
-            await control.page.evaluate(
-                "() => Object.defineProperty(document, 'visibilityState', {get: () => 'hidden'})")
         applier.start()
         try:
             await _gone(applier, control)  # (the pass ran, and closes what it may)
@@ -202,3 +197,208 @@ def test_a_job_autopilot_took_is_still_let_go_after_its_tab_was_put_away(srv, mo
         return await applier._as_left(old)
 
     assert run(go())
+
+
+def test_in_a_headed_window_the_tab_in_front_is_kept_and_the_others_are_put_away(srv, monkeypatch):
+    """Playwright says every tab is visible and has the keyboard: only with that off does one say it is in front."""
+    if not os.environ.get("DISPLAY"):
+        pytest.skip("no screen: run under xvfb-run")
+    _soon(monkeypatch, kept=0)
+    real = config.Profile.settings.fget
+    monkeypatch.setattr(config.Profile, "settings", property(lambda p: dataclasses.replace(real(p), headless=False)))
+    applier = Applier(srv)
+
+    async def go():
+        runs = [await _stopped(srv, applier, n) for n in range(4)]
+        await runs[1].page.bring_to_front()
+        await applier._put_away_tabs()
+        first = [r.page is None for r in runs]
+        await runs[1].page.evaluate("() => 1")  # (kept, and still taking the desk's own typing)
+        await runs[1].page.fill("#shift", "x")
+        return first
+
+    assert run(go()) == [True, False, True, True]
+
+
+SHADOW = ("<div id=e></div><script>e.attachShadow({mode:'closed'}).innerHTML='<input style=width:200px>'</script>")
+FRAME = "<iframe id=e></iframe><script>e.contentDocument.body.contentEditable=true</script>"
+THERE = {"a frame that can't be heard": FRAME, "a closed shadow box": SHADOW,
+         "an editor": "<div id=e contenteditable style='width:200px;height:50px'></div>", "a click": ""}
+
+
+@pytest.mark.parametrize("why", THERE)
+def test_what_was_typed_or_pressed_there_keeps_the_tab(srv, monkeypatch, why):
+    _soon(monkeypatch, kept=0)
+    applier = Applier(srv)
+
+    async def go():
+        r = await _stopped(srv, applier, 1, page=PAGE + THERE[why])
+        tab = r.page
+        if why == "a frame that can't be heard":
+            await tab.frames[1].click("body")
+            await tab.keyboard.type("my words")
+        elif why == "a click":
+            await tab.click("h1")
+        else:
+            await tab.click("#e")
+            await tab.keyboard.type("my words")
+        await applier._put_away_tabs()
+        return tab.is_closed()
+
+    assert not run(go())
+
+
+@pytest.mark.parametrize("focus", ["posting", "popup"])
+def test_a_job_with_a_second_tab_keeps_both(srv, monkeypatch, focus):
+    _soon(monkeypatch, kept=0)
+    applier = Applier(srv)
+
+    async def go():
+        r = await _stopped(srv, applier, 1)
+        async with r.page.expect_popup() as popup:
+            await r.page.evaluate("() => { window.open('about:blank'); }")
+        other, first = await popup.value, r.page
+        await other.set_content(PAGE)
+        if focus == "posting":
+            r.page = other
+        await applier._mark_as_left(r)  # (the pass ends here, the second tab already open)
+        await applier._keep_stop_boxes(r)
+        r.left_acts = srv.browser.acts(r.page)
+        await (other if r.page is first else first).fill("#shift", "my long answer")
+        await applier._put_away_tabs()
+        return first.is_closed(), other.is_closed()
+
+    assert run(go()) == (False, False)
+
+
+@pytest.mark.parametrize("page", [
+    "<h1>Technician</h1><button>Submit application</button>",
+    "<h1>Review your application</h1><form><button disabled>Submit</button></form>",
+    "<h2>Review and submit</h2><p>Check your answers.</p><button>Next</button>",
+])
+def test_a_page_with_a_submit_or_a_review_keeps_its_tab(srv, monkeypatch, page):
+    _soon(monkeypatch, kept=0)
+    applier = Applier(srv)
+
+    async def go():
+        r = await _stopped(srv, applier, 1, page=page)
+        control = await _stopped(srv, applier, 2)
+        await applier._put_away_tabs()
+        return r.page is None, control.page is None
+
+    assert run(go()) == (False, True)
+
+
+@pytest.mark.parametrize("code", ["button_greyed", "application_ended", "posting_closed", "no_way_in",
+                                  "site_unreachable", "step_not_saved", "site_error", "too_long"])
+def test_a_stop_that_may_not_fill_in_again_keeps_its_tab(srv, monkeypatch, code):
+    _soon(monkeypatch, kept=0)
+    applier = Applier(srv)
+
+    async def go():
+        r = await _stopped(srv, applier, 1, need="stuck", code=code)
+        control = await _stopped(srv, applier, 2)
+        await applier._put_away_tabs()
+        return r.page is None, control.page is None
+
+    assert run(go()) == (False, True)
+
+
+def test_a_question_to_be_filled_in_the_tab_keeps_it(srv, monkeypatch):
+    _soon(monkeypatch, kept=0)
+    applier = Applier(srv)
+
+    async def go():
+        r = await _stopped(srv, applier, 1, questions=[{"label": "Shift", "in_browser": True}])
+        control = await _stopped(srv, applier, 2)
+        await applier._put_away_tabs()
+        return r.page is None, control.page is None
+
+    assert run(go()) == (False, True)
+
+
+def test_the_tab_is_read_and_closed_in_one_hold_of_the_browser(srv, monkeypatch):
+    """Nothing (a press, another job's) gets the browser between what is read of the tab and its close."""
+    _soon(monkeypatch, kept=0)
+    applier = Applier(srv)
+
+    async def go():
+        r = await _stopped(srv, applier, 1)
+        lock, tab, let_go, at_close = srv.browser._lock, r.page, [], []
+        release, close = lock.release, tab.close
+
+        def released():
+            let_go.append(1)
+            release()
+
+        async def closed():
+            at_close.append((len(let_go), lock.locked()))
+            await close()
+
+        monkeypatch.setattr(lock, "release", released)
+        tab.close = closed
+        await applier._put_away_tabs()
+        return at_close
+
+    assert run(go()) == [(0, True)]
+
+
+def test_the_card_says_carry_on_in_place_of_what_to_do_in_the_tab(srv, monkeypatch):
+    _soon(monkeypatch, kept=0)
+    applier = Applier(srv)
+
+    async def go():
+        r = await _stopped(srv, applier, 1)
+        r.reason = ("It asks about shifts. Fix it in the desk's browser window, then press Carry on. "
+                    "Answer here, then press Carry on.")
+        tab, closing = r.page, []
+        real = tab.close
+
+        async def close():
+            closing.append((r.page, r.put_away))
+            applier.resume(r.job_id)  # (Carry on as it closes)
+            await real()
+
+        tab.close = close
+        await applier._put_away_tabs()
+        return r, closing
+
+    r, closing = run(go())
+    assert closing == [(None, True)]
+    assert r.status == "queued" and "put away" not in r.reason and not r.hands_on
+
+
+def test_a_put_away_cards_words(srv, monkeypatch):
+    _soon(monkeypatch, kept=0)
+    applier = Applier(srv)
+
+    async def go():
+        r = await _stopped(srv, applier, 1)
+        r.reason = "It asks about shifts. Fix it in the desk's browser window, then press Carry on."
+        await applier._put_away_tabs()
+        return r.reason
+
+    assert run(go()) == "It asks about shifts." + pipeline.PUT_AWAY_SAYS
+
+
+def test_an_answer_half_typed_stays_as_the_card_is_drawn_again(srv):
+    asked = [{"id": "1", "label": "Which shift?", "kind": "text", "required": True}]
+    desk, jobs = _stopped_desk(srv, {"Aa Fab": dict(status="needs_you", need="questions", questions=asked)})
+
+    async def go():
+        async with _desk_page(desk) as (page, _):
+            await page.wait_for_timeout(1000)
+            await page.evaluate("() => document.querySelectorAll('#needs [data-open][aria-expanded=false]')"
+                                ".forEach((b) => b.click())")
+            box = page.locator("#needs input[data-q]").first
+            await box.click(timeout=4000)
+            await page.keyboard.type("Nights if")
+            r = desk.applier.runs[jobs["Aa Fab"]]
+            r.put_away = True
+            r.reason += pipeline.PUT_AWAY_SAYS
+            said = page.locator("#needs").get_by_text("put away to save memory").first
+            await said.wait_for(state="attached", timeout=10000)
+            await page.keyboard.type(" needed")
+            return await box.input_value()
+
+    assert run(go()) == "Nights if needed"

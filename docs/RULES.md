@@ -127,17 +127,19 @@ a shorter line elsewhere, or not having been read.
   press of theirs is let go, as a Skip lets one go (`Applier.let_go_one`): never the person's own job, nor one that may
   have gone in, nor while a round is on, nor one whose tab isn't just as the desk left it (changed in any way, closed,
   gone with a restart, or anything sent from it or from a tab opened beside it: `Applier._as_left`; a bot check still
-  standing is as left; a tab the desk itself put away to save memory, below, was as left). Of jobs stopped for the
-  person the newest 8 keep their tabs; an older one's is closed (`Applier._put_away_tabs`) only once its stop's page is
-  saved and nothing was done in it for 10 minutes, and never one at or past its review page, one that may have gone
-  in, one the person touched, brought up or can see in front, a sign-in, emailed code, account, bot check or
-  assessment, one holding the queue, watched, queued or under way, or a tab another job shares; where unsure it is
-  kept. Home lists it with "Put it back", which fills
+  standing is as left; a tab the desk itself put away to save memory, "Tabs put away" below, was as left). Home lists it with "Put it back", which fills
   nothing until their Carry on, and autopilot never takes it again.
   Turning it off takes what it queued and hasn't begun out of the
   queue. It keeps every other rule here as any pass does, never tries another way past a bot check or a refusal (it
   slows down, rests that employer for a day, and says so), and stops sending after 3 sends in a day with no
   confirmation. Claude never turns it on: the switch is the person's, on the desk's page.
+- **Tabs put away:** of jobs stopped for the person the newest 8 keep their tabs; an older one's is closed to save memory
+  (`Applier._put_away_tabs`) only where it stopped on questions its card answers or on a page that never came, its
+  stop's page is saved, nothing was done in it for 10 minutes, it is the job's only tab, every frame of it was listened
+  to and heard nothing, and it is as the desk left it; never a page with a Submit, a review or a password, one that may
+  have gone in, one the person touched, brought up or has in front (with their window elsewhere, the one last seen in
+  front), a question to be filled in the tab, a job holding the queue, watched, queued or under way, or a tab another
+  job shares. Where unsure it is kept. The card says so, and Carry on opens the job again.
 - **Looking on Indeed:** with `settings.indeed_search` (on unless the person turns it off; the page's "Also look on
   Indeed"), when Find jobs runs the desk keeps a request (`indeed.py`: `indeed_requests`, answered with `give_indeed`) of
   the person's job titles (at most 8, none holding an "@", a run of 4 digits or more, or over 60 characters) and their
