@@ -530,7 +530,8 @@ a shorter line elsewhere, or not having been read.
   - a job's number and a bare follow-up ("If yes, please explain") are for that application alone, never kept;
   - a high school's (or GED's) field of study (a text box named "Major", "Area of study" or "Field of study", under a
     part of the form named for the high school or in the block of a school the profile says is one;
-    `autofill.high_school_study`) is kept as the high school's: given to such a box alone, at any employer, whatever its
+    `autofill.high_school_study`) is kept as the high school's (where a card's one answer is for a college's box of
+    the same words too, it isn't): given to such a box alone, at any employer, whatever its
     section is called, never to a college's; and neither a college's answer nor `education.major` goes in it, nor an
     entry with no section (one written into `answers.yaml` by hand). Two high schools, or a GED beside one, are the
     same person's high schooling: an answer given for one's box goes in the other's too. Which school a numbered block

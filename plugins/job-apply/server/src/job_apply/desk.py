@@ -3794,8 +3794,11 @@ class Desk:
                     config.save_answer(label, kept, run.company, at=run.company if own_id else "",
                                        matched=used.get(question_key(label), {}).get("earlier", ""),
                                        section=section if autofill.anothers_section(section) else "",
-                                       study="high_school" if prof is not None
-                                       and autofill.high_school_study(card_box, prof) else "")
+                                       # (one answer for every box of these words on the card: kept as the
+                                       # high school's only where each of them is one)
+                                       study="high_school" if prof is not None and all(
+                                           autofill.high_school_study(q, prof)
+                                           for q in by_label.get(question_key(label)) or [card_box]) else "")
                     if kept_keys is not None:
                         kept_keys.add(question_key(label))
                     self._remembered_here(run, question_key(label), its)

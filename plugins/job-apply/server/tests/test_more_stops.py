@@ -379,3 +379,18 @@ def test_an_ordinary_page_as_read_tells_the_study_box_its_school(job_apply_home)
     assert told[1].get("school_shown") == "Example High School"
     plain = {"fields": _schools("")}
     assert _rowed(plain) is plain
+
+
+def test_one_answer_for_a_colleges_and_a_high_schools_boxes_is_not_the_high_schools(srv, job_apply_home):
+    from job_apply.pipeline import Run
+
+    (job_apply_home / "profile.yaml").write_text(
+        "education_history:\n- {school: Example State University, degree: Bachelor of Science}\n"
+        "- {school: Example High School, degree: High School Diploma}\n", encoding="utf-8")
+    desk = Desk(srv)
+    job = srv.add_job(url="https://example.com/h", title="Operator", company="Example Market")["job"]
+    desk.applier.runs[job["id"]] = Run(
+        job["id"], "Operator", "Example Market", status="needs_you", need="questions",
+        questions=[{**_box("Area of Study", f"Education {n}"), "id": f"m{n}"} for n in (1, 2)])
+    desk.answer(job["id"], [{"label": "Area of Study", "value": "Physics", "remember": True}])
+    assert [a.get("study") for a in config.saved_answers()] == [None]
