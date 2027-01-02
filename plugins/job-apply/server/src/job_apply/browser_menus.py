@@ -4,15 +4,21 @@ picked (inside a group it opens, too), one ticked in a multiselect, and the menu
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 from typing import TYPE_CHECKING, Any
 
 from playwright.async_api import Error as PlaywrightError, Frame, Locator, Page, TimeoutError as PlaywrightTimeout
 
 from . import tally
-from .autofill import choose_option, is_empty_value, norm
+from .autofill import choose_option, is_empty_value, norm, said_alike, same_words
 from .formjs import (FIELD_OPTIONS_JS, MARK_OPTIONS_JS, OPEN_MENU_JS, OPEN_PICKERS_JS, OUTSIDE_CLICK_JS, SHOWN_VALUE_JS,
                      WORKDAY_CHOSEN_JS)
+
+
+def _group_of(known: dict[str, str], said: str) -> str | None:
+    """The group an entry was seen in, however its spaces and punctuation are written."""
+    return known.get(norm(said)) or next((g for e, g in known.items() if said_alike(e, said)), None)
 
 
 class MenusMixin:
@@ -20,6 +26,7 @@ class MenusMixin:
 
     if TYPE_CHECKING:  # (the session's own)
         _groups: dict[tuple[str, str], dict[str, str]]
+        _groups_read: bool
 
         def _frame_for(self, page: Page, element_id: str) -> Frame: ...
 
@@ -221,16 +228,19 @@ class MenusMixin:
                 await self._close_menus(page)
                 await self._open(page, field["id"], loc)
                 options = await self._field_options(page, field["id"], loc, browser.LIST_REOPEN_WAIT)
-            choice = choose_option(value, options, names=names, major=major)
+            choice = (choose_option(value, options, names=names, major=major)
+                      or browser._own_website(str(value), options, {"company": field.get("employer")})
+                      if field.get("employer") else choose_option(value, options, names=names, major=major))
             if choice is None and not field.get("pick_only"):
                 # Long lists are virtualized; typing jumps to the entry.
                 await page.keyboard.type(str(value), delay=40)
                 await page.wait_for_timeout(400)
                 options = await self._field_options(page, field["id"], loc, browser.LIST_JUMP_WAIT)
-                choice = choose_option(value, options, names=names, major=major)
+                choice = (choose_option(value, options, names=names, major=major)
+                          or browser._heard_choice(field, value, options))
             if choice is None:
                 await page.keyboard.press("Escape")
-                raise ValueError(f"{value!r} doesn't match any option: {options[:30]}")
+                raise browser.NoMatch(str(value), options, "option")
             await self._click_option(page, field["id"], choice)
             try:
                 await self._confirm_choice(page, loc, choice)
@@ -238,7 +248,7 @@ class MenusMixin:
                 # a choice that opened a list of its own (Workday's "How Did You Hear About Us?": "<employer>
                 # website ›" > "<employer> website", live test 2, issue #112, note 15): picked inside it
                 inner = await self._new_options(page, field["id"], loc, options, browser.LIST_NEW_WAIT)
-                entry = (browser._inner_choice(value, choice, inner, names, bool(field.get("group_only")), major)
+                entry = (browser._inner_choice(value, choice, inner, names, bool(field.get("group_only")), major, field)
                          if inner and inner != options else None)
                 if entry is not None:
                     await self._click_option(page, field["id"], entry)
@@ -266,7 +276,7 @@ class MenusMixin:
         options = field.get("options") or []
         choice = choose_option(value, options, names=names, major=major) if options else None
         if options and choice is None:
-            raise ValueError(f"{value!r} doesn't match any option: {options[:30]}")
+            raise browser.NoMatch(str(value), options, "option")
         if choice is not None and browser._among(choice, await loc.evaluate(browser.TWIN_TICKED_JS) or []):
             return f"selected {choice} (ticked already)"
         search = await loc.evaluate("el => el.tagName === 'INPUT'")
@@ -293,7 +303,7 @@ class MenusMixin:
             if pick is None:
                 if search:
                     await self._clear_search(page, loc)  # (its typed words aren't an answer)
-                raise ValueError(f"{value!r} doesn't match any option: {shown[:30]}")
+                raise browser.NoMatch(str(value), shown, "option")
             # (its row's tick alone isn't enough before a click: only where the widget's own list has it too)
             ticked = await loc.evaluate(browser.TWIN_TICKED_JS) or []
             if browser._among(pick, ticked) or (await self._row_ticked(page, field["id"], pick)
@@ -365,6 +375,38 @@ class MenusMixin:
                 and choose_option(choice, [shown]) is None):
             raise ValueError(f"Picked {choice!r} but the field shows {shown[:80]!r}; set it by hand or with click")
 
+    async def _shows_as_chosen(self, loc: Locator, choice: str) -> bool:
+        """Does the box show this very choice as chosen (a Workday prompt's pill, or the value it shows)?"""
+        pills = await loc.evaluate(WORKDAY_CHOSEN_JS)
+        shown = pills if pills is not None else [await loc.evaluate(SHOWN_VALUE_JS) or ""]
+        return any(same_words(p, choice) for p in shown)
+
+    async def _take_back(self, page: Page, loc: Locator, choice: str) -> None:
+        """Take out a choice the desk's own press left selected that isn't the answer, by the site's own delete on
+        its pill. Where it can't be, the box is marked: the form reader reads it as unanswered and wrong while it shows
+        that choice, so it's asked and holds the page."""
+        with contextlib.suppress(PlaywrightError, PlaywrightTimeout):
+            pills = await loc.evaluate(WORKDAY_CHOSEN_JS)
+            if pills is not None:
+                at = next((i for i, p in enumerate(pills) if same_words(p, choice)), None)
+                if at is None:
+                    return
+                pill = loc.locator("xpath=ancestor::*[@data-automation-id='multiSelectContainer' or "
+                                   "@data-automation-id='multiselectInputContainer'][last()]"
+                                   ).locator('[data-automation-id="selectedItem"]').nth(at)
+                charm = pill.locator('[data-automation-id="DELETE_charm"]')
+                if await charm.count():
+                    await charm.first.click(timeout=2500)
+                else:
+                    await pill.press("Delete", timeout=2500)
+                for _ in range(15):  # (a delete can take a moment: up to 3 s)
+                    await page.wait_for_timeout(200)
+                    if not await self._shows_as_chosen(loc, choice):
+                        break
+        if await self._shows_as_chosen(loc, choice):
+            await loc.evaluate("(el, said) => el.setAttribute('data-ja-wrong', said)", choice)
+        await self._close_menus(page)
+
     async def _list_loading(self, loc: Locator) -> bool:
         """Is this box's list open with nothing in it yet (its menu named by aria-owns or aria-controls, shown and
         without a choice; or the box saying it's expanded)?"""
@@ -410,6 +452,14 @@ class MenusMixin:
         # and typed keys can land in another field (Micron's ended up with "ona", the end
         # of "Arizona", in the question below the State).
         pick_only = bool(field.get("pick_only"))
+        # (the choice a press of the desk's left selected and marked, given as the answer now: the mark comes off, and
+        # where the box shows it, it's in, with no press: one would untick it)
+        wrong = await loc.get_attribute("data-ja-wrong")
+        if wrong and choose_option(text, [wrong], exact_only=True):
+            await loc.evaluate("el => el.removeAttribute('data-ja-wrong')")
+            if await self._shows_as_chosen(loc, wrong):
+                await self._close_menus(page)
+                return f"selected {wrong}"
         # (a self-identification list shows every choice on opening, a moment later on some sites)
         options = await self._field_options(page, field["id"], loc,
                                              browser.PICK_OPEN_WAIT if pick_only else browser.COMBO_OPEN_WAIT)
@@ -464,13 +514,21 @@ class MenusMixin:
                 and norm(choice) != norm(text):
             choice = None  # (a citizenship status: never a status its words merely match, "...of the United States")
         groups_key = browser._groups_key(page.url, field)
-        group = self._groups.get(groups_key, {}).get(norm(text)) if choice is None and options and groups_key else None
+        known = self._known_groups(groups_key) if groups_key else {}
+        group = _group_of(known, text) if choice is None and options else None
         top = choose_option(group, options, exact_only=True) if group is not None else None
         general = None
+        site_group = False
         if top is None and group is None and choice is None and options:
             # (setup's general how-heard answer, "Job board", named by no choice: the one choice that says it in other
             # words, "Job Boards ›", whose entries are read for it below; a leaf, opening nothing, is the answer)
-            top = general = browser._general_heard_group(text, options)
+            top = general = browser._general_heard_group(text, options, field)
+            if top is None:  # (or a choice the person picked before, word for word)
+                choice = browser._heard_choice(field, text, options)
+                if choice is None and (top := browser._site_group(text, options)) is not None:
+                    site_group = True
+                elif choice is None:  # (or one picked before inside a group)
+                    group = next((g for w in field.get("wordings") or [] if (g := _group_of(known, w))), None)
         if group is not None and top is None:
             # the group isn't among the entries its list opened on (a Workday list of countries shows its first dozen,
             # U.S. Bank's "Citizenship Status", run of Nov 13): searched for by its name, and picked from what's found
@@ -490,21 +548,55 @@ class MenusMixin:
             # An entry inside a group, the person's pick from the entries the group opened before (Hitachi's
             # "Career Website" > "Hitachi Digital Career Site (…)", run 112: a search for the entry found nothing on
             # the site, and the person's answer never went in): the group picked, then the entry
+            before = await self._shows_as_chosen(loc, top)
+            if before:  # (pressed again, a plain choice is unticked: never pressed)
+                await self._close_menus(page)
+                if choose_option(text, [top], exact_only=True) or general is not None:
+                    return f"selected {top}"
+                raise ValueError(f"{top!r} is already chosen there and {text!r} wasn't picked; check this list")
             await self._click_option(page, field["id"], top)
             inner = await self._new_options(page, field["id"], loc, options, browser.LIST_NEW_WAIT)
+            # (what turns out a plain choice is left selected by the press: told by the box, not by its list)
+            ticked = general is None and await self._shows_as_chosen(loc, top)
+            if general is None and not site_group and not ticked and (not inner or inner == options):
+                # (a group that didn't open: its list closed and opened afresh, and the group picked once more. A
+                # pick in a list alone, nothing that sends or moves the page on)
+                await self._close_menus(page)
+                await self._open(page, field["id"], loc)
+                again = await self._field_options(page, field["id"], loc, browser.LIST_REOPEN_WAIT)
+                if top in again:
+                    options = again
+                    await self._click_option(page, field["id"], top)
+                    inner = await self._new_options(page, field["id"], loc, options, browser.LIST_NEW_WAIT)
+                    ticked = await self._shows_as_chosen(loc, top)
+            if ticked:  # (the box's own pills, read as a list's rows, are no entries of it)
+                pills = {norm(p) for p in await loc.evaluate(WORKDAY_CHOSEN_JS) or []}
+                inner = [i for i in inner if norm(i) not in pills]
+            if ticked and all(norm(i) == norm(top) for i in inner):
+                if choose_option(text, [top], exact_only=True):
+                    await self._close_menus(page)
+                    return f"selected {top}"
+                inner = []  # (a list that only repeats the choice pressed is no group)
             if inner and inner != options:
-                entry = choose_option(text, inner, exact_only=True) or browser._general_heard_entry(text, inner, top)
+                entry = (choose_option(text, inner, exact_only=True)
+                         or browser._general_heard_entry(text, inner, top, field))
                 if entry is not None:
                     await self._click_option(page, field["id"], entry)
                     await self._confirm_choice(page, loc, entry)
                     return f"selected {top} > {entry}"
                 await self._close_menus(page)
+                if ticked:
+                    await self._take_back(page, loc, top)
+                else:  # (no group is learned from a press that selected something)
+                    self._learn_group(groups_key, field, top, inner)
                 raise browser.PickedAGroup(top, inner)  # (its entries now, to ask about)
             if general is not None:  # (a leaf that says the answer: picked, as any choice is)
                 await self._confirm_choice(page, loc, top)
                 return f"selected {top}"
             # (the group no longer opens a list of its own: whatever it did is said, never taken for the answer)
             await self._close_menus(page)
+            if ticked:
+                await self._take_back(page, loc, top)
             raise ValueError(f"{top!r} no longer opens its entries, so {text!r} wasn't picked; check this list")
         query = browser._search_words(text)
         if choice is None and pick_only:
@@ -512,8 +604,9 @@ class MenusMixin:
             # ("Decline to self-identify") find nothing in "Female" / "Male", nor in a list whose
             # decline is worded another way, and the box is left with them or empty
             await self._close_menus(page)
-            raise ValueError(f"{text!r} doesn't match any option: {options[:30]}" if not no_choice(options)
-                             else "its list showed no choices")
+            if no_choice(options):
+                raise ValueError("its list showed no choices")
+            raise browser.NoMatch(text, options, "option")
         if choice is None:
             opened = options
             await leave_set()
@@ -566,14 +659,21 @@ class MenusMixin:
         with contextlib.suppress(PlaywrightError):  # (what its list says after this pick, alone: an empty group)
             await loc.evaluate("el => el.removeAttribute('data-ja-empty')")
         await leave_set()
+        if any(same_words(p, choice) for p in await loc.evaluate(WORKDAY_CHOSEN_JS) or []):
+            await self._close_menus(page)  # (its pill is there already: a press would untick it)
+            return f"selected {choice}"
         await self._click_option(page, field["id"], choice)
         try:
             await self._confirm_choice(page, loc, choice)
         except ValueError as refused:
             inner = await self._new_options(page, field["id"], loc, options, browser.LIST_NEW_WAIT)
+            if inner == options and await loc.evaluate(WORKDAY_CHOSEN_JS) is not None:
+                # (a Workday group's entries can draw late: "didn't take it" alone left no list to pick from)
+                inner = await self._new_options(page, field["id"], loc, options, browser.LIST_SEARCH_WAIT)
             # (a group's own name given, a citizenship's country: never an entry of it taken by those words, which
             # can name a status the person doesn't have, "Permanent Resident of the United States": its entries asked)
-            entry = (browser._inner_choice(text, choice, inner, names, major=str(field.get("major") or ""))
+            entry = (browser._inner_choice(text, choice, inner, names, major=str(field.get("major") or ""),
+                                           field=field)
                      if inner and inner != options and not field.get("group_only") else None)
             if entry is not None:  # the answer is in the group it opened (Onto's "ONTO Website" > "ONTO Website")
                 await self._click_option(page, field["id"], entry)
@@ -581,18 +681,42 @@ class MenusMixin:
                 return f"selected {choice} > {entry}"
             await self._close_menus(page)
             if inner and inner != options:
-                if groups_key and not field.get("unremembered"):
-                    known = self._groups.setdefault(groups_key, {})
-                    if len(known) + len(inner) <= 500:
-                        known.update({norm(e): choice for e in inner})
+                self._learn_group(groups_key, field, choice, inner)
                 raise browser.PickedAGroup(choice, inner) from None
             if not inner and await self._said_empty(loc):
                 # a group with no entries in it (U.S. Bank's "Citizenship Status", run of Nov 13: "Afghanistan ›"
                 # opened "No Items."): said so, not only that the pick didn't take, round after round
                 raise ValueError(f"{refused}: {choice!r} opens a list of its own, and that list is empty; "
                                  "pick another") from None
+            if field.get("employer") and choose_option(text, [choice]) is None:
+                # (a how-heard choice taken in this site's words that didn't take, its list drawn again under it:
+                # the list is handed back, and the choice made again in it)
+                raise browser.NoMatch(text, options) from None
             raise
         return f"selected {choice}"
+
+    def _known_groups(self, key: tuple[str, str]) -> dict[str, str]:
+        """The entries seen inside a list's groups, and each one's group: this run's, and those kept from before (a
+        site's search may find no entry inside a group, and the person's pick would be asked about again)."""
+        if not self._groups_read:
+            self._groups_read = True
+            with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
+                for site, label, entries in json.loads((browser.config.home() / "list_groups.json").read_text("utf-8")):
+                    self._groups.setdefault((str(site), str(label)), {}).update(
+                        {str(e): str(g) for e, g in entries.items()})
+        return self._groups.get(key, {})
+
+    def _learn_group(self, key: tuple[str, str] | None, field: dict, group: str, inner: list[str]) -> None:
+        if not key or field.get("unremembered"):
+            return
+        self._known_groups(key)
+        known = self._groups.setdefault(key, {})
+        if len(known) + len(inner) > 500:
+            return
+        known.update({norm(e): group for e in inner})
+        with contextlib.suppress(OSError):
+            browser.config.write_text_atomic(browser.config.home() / "list_groups.json",
+                                     json.dumps([[*k, v] for k, v in self._groups.items()]))
 
     async def _said_empty(self, loc: Locator) -> bool:
         """Did this box's list say it's empty since it was last cleared of that (FIELD_OPTIONS_JS: Workday's "No

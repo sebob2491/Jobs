@@ -2248,7 +2248,7 @@ def save_answer(label: str, answer: Any, source: str = "", at: str = "", matched
     box was the person's own.
     Everything else in answers.yaml stays; a file that doesn't parse is left untouched
     (ValueError) rather than overwritten."""
-    from .autofill import same_employer_as  # (autofill reads this module)
+    from .autofill import _asks_how_heard, same_employer_as  # (autofill reads this module)
 
     match = question_pattern(label)
     if not match:
@@ -2280,6 +2280,21 @@ def save_answer(label: str, answer: Any, source: str = "", at: str = "", matched
             entry["matched"] = matched.strip()
         # (kept on every save, "" for the person's own: an entry with none was saved before, and its section unknown)
         entry["section"] = section.strip()
+        if not at.strip() and _asks_how_heard(label, listed=True):
+            # (a how-heard pick is its employer's: another employer's pick, and an unmarked one, is kept beside it,
+            # never replaced or dropped)
+            others: list[dict[str, Any]] = []
+            for i in replaced:
+                for p in [listed[i], *_earlier(listed[i])]:
+                    if not isinstance(p.get("answer"), str) or not p["answer"].strip() \
+                            or same_employer_as(p.get("from"), source) \
+                            or not p.get("from") and p["answer"] == answer:
+                        continue
+                    pick = {**({"from": p["from"]} if p.get("from") else {}), "answer": p["answer"]}
+                    if pick not in others:
+                        others.append(pick)
+            if others:
+                entry["earlier"] = others
         _put_answer(data, replaced, entry, [entry, *entries])
     return entry
 
@@ -2354,6 +2369,20 @@ def answer_id(entry: dict[str, Any]) -> str:
     return f"{entry.get('match') or ''}\n{str(entry.get('at') or '').strip()}"
 
 
+# How a "[employer]" in a kept how-heard pick is shown on the Your answers page, and typed back there
+EMPLOYER_SHOWN = "(the employer's name)"
+
+
+def _earlier(entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """The picks kept beside a how-heard answer, each from its employer (save_answer)."""
+    earlier = entry.get("earlier")
+    return [p for p in earlier if isinstance(p, dict)] if isinstance(earlier, list) else []
+
+
+def _pick_id(entry: dict[str, Any], pick: dict[str, Any]) -> str:
+    return f"{answer_id(entry)}\nearlier\n{pick.get('from') or ''}\n{pick.get('answer')}"
+
+
 def _remembered(data: dict[str, Any]) -> tuple[list[Any], list[int]]:
     """answers.yaml's entries as written, and where in them the remembered answers are: each with a pattern, and none
     of the common questions' (their own card has them)."""
@@ -2367,18 +2396,30 @@ def remembered_answers() -> list[dict[str, Any]]:
     for the Your answers page: each with its id, question, answer (None for one left empty), the employer it's kept
     for ("" for every one), and whether it's an ID (autofill.remembered_ids: the page hides it until Show). A file
     that doesn't parse is a ValueError."""
+    from .autofill import _asks_how_heard  # (autofill reads this module)
+
     entries, at = _remembered(_answers_file())
     out = []
     for i in at:
         a = entries[i]
         answer = a.get("answer")
         private = _private(a)
-        out.append({"id": answer_id(a), "question": str(a.get("question") or a.get("match")),
-                    # (an ID's value never in the list: private_answer gives it, when the person presses Show)
-                    "answer": None if private else
-                    answer if answer is None or isinstance(answer, (str, list)) else str(answer),
-                    "empty": _left_empty(answer), "at": str(a.get("at") or "").strip(), "private": private,
-                    **({"matched": str(a["matched"])} if a.get("matched") else {})})
+        if isinstance(answer, str):
+            answer = answer.replace("[employer]", EMPLOYER_SHOWN)
+        row = {"id": answer_id(a), "question": str(a.get("question") or a.get("match")),
+               # (an ID's value never in the list: private_answer gives it, when the person presses Show)
+               "answer": None if private else
+               answer if answer is None or isinstance(answer, (str, list)) else str(answer),
+               "empty": _left_empty(answer), "at": str(a.get("at") or "").strip(), "private": private,
+               **({"matched": str(a["matched"])} if a.get("matched") else {})}
+        picks = _earlier(a)
+        if not row["at"] and _asks_how_heard(str(row["question"]), listed=True):
+            row["picked"] = str(a.get("from") or "")
+        out.append(row)
+        for p in picks:
+            out.append({"id": _pick_id(a, p), "question": row["question"], "at": "", "private": False,
+                        "empty": False, "answer": str(p.get("answer")).replace("[employer]", EMPLOYER_SHOWN),
+                        "picked": str(p.get("from") or "")})
     return out
 
 
@@ -2422,26 +2463,78 @@ def _named_answer(entry_id: Any) -> tuple[dict[str, Any], list[Any], int]:
 def change_answer(entry_id: Any, answer: Any) -> dict[str, Any]:
     """The remembered answer with this id given a new answer, for the same question and the same employer, where it
     is in the file. Only that entry's answer changes: every other line, comments too, stays as written
-    (_edit_answers)."""
+    (_edit_answers). One of the picks kept beside a how-heard answer is changed the same way, that pick alone."""
     if not isinstance(answer, str) or not answer.strip():
         raise ValueError("Type an answer, or press Forget.")
+    said = answer.strip().replace(EMPLOYER_SHOWN, "[employer]")
     with ANSWERS_LOCK:
+        data = _answers_file()
+        if (found := _named_pick(data, entry_id)) is not None:
+            entries, i, n = found
+            picks = _earlier(entries[i])
+            picks[n] = {**picks[n], "answer": said}
+            entry = {**entries[i], "earlier": picks}
+            _edit_answers(data, entries, i, entry, whole=True)
+            return entry
         data, entries, i = _named_answer(entry_id)
-        entry = {**entries[i], "answer": answer.strip()}
+        entry = {**entries[i], "answer": said}
         _edit_answers(data, entries, i, entry)
     return entry
 
 
 def forget_answer(entry_id: Any) -> None:
     """The remembered answer with this id taken out of answers.yaml (the question is asked again the next time a site
-    asks it). Every other line, comments too, stays as written (_edit_answers)."""
+    asks it). Every other line, comments too, stays as written (_edit_answers). Of a how-heard answer with picks
+    kept beside it, only the one pick named goes."""
     with ANSWERS_LOCK:
-        data, entries, i = _named_answer(entry_id)
-        _edit_answers(data, entries, i, None)
+        data = _answers_file()
+        if (found := _named_pick(data, entry_id)) is not None:
+            entries, i, n = found
+            picks = _earlier(entries[i])
+            del picks[n]
+        else:
+            data, entries, i = _named_answer(entry_id)
+            picks = _earlier(entries[i])
+            if not picks:
+                _edit_answers(data, entries, i, None)
+                return
+            first, picks = picks[0], picks[1:]
+            entries = list(entries)
+            kept = {k: v for k, v in entries[i].items() if k != "from"}
+            entries[i] = {**kept, **first}
+        entry = {k: v for k, v in entries[i].items() if k != "earlier"}
+        if picks:
+            entry["earlier"] = picks
+        _edit_answers(data, entries, i, entry, whole=True)
 
 
-def _edit_answers(data: dict[str, Any], entries: list[Any], i: int, entry: dict[str, Any] | None) -> None:
-    """answers.yaml with its i-th entry's answer changed to `entry`'s (or, with None, that entry gone), edited in the
+def forget_group_pick(label: str, group: str, company: str) -> None:
+    """A how-heard or other list answer just kept from this employer that turned out to be a group of entries, not a
+    choice: taken out again. Another employer's picks stay."""
+    from .autofill import said_alike, same_employer_as  # (autofill reads this module)
+
+    with ANSWERS_LOCK:
+        entries, at = _remembered(_answers_file())
+        for i in at:
+            a = entries[i]
+            if a.get("question") == label.strip() and not a.get("at") and same_employer_as(a.get("from"), company) \
+                    and said_alike(str(a.get("answer")), group):
+                forget_answer(answer_id(a))
+                return
+
+
+def _named_pick(data: dict[str, Any], entry_id: Any) -> tuple[list[Any], int, int] | None:
+    """Where the pick kept beside a how-heard answer with this id is: the entries, the entry's place and the pick's
+    among its earlier ones; None where the id names no such pick."""
+    entries, at = _remembered(data)
+    return next(((entries, i, n) for i in at for n, p in enumerate(_earlier(entries[i]))
+                 if _pick_id(entries[i], p) == entry_id), None)
+
+
+def _edit_answers(data: dict[str, Any], entries: list[Any], i: int, entry: dict[str, Any] | None,
+                  whole: bool = False) -> None:
+    """answers.yaml with its i-th entry's answer changed to `entry`'s (`whole`: the entry written as `entry`; with
+    None, that entry gone), edited in the
     file's own text (_answers_text_edit) so the person's comments and layout stay; written only once the new text reads
     as the old one with that change alone. Where it can't be edited so, the file is written anew as before
     (_write_answers: the desk's header, its entries as data)."""
@@ -2449,7 +2542,7 @@ def _edit_answers(data: dict[str, Any], entries: list[Any], i: int, entry: dict[
     path = answers_path()
     try:
         text = path.read_text(encoding="utf-8")
-        edited = _answers_text_edit(text, i, None if entry is None else entry["answer"])
+        edited = _answers_text_edit(text, i, entry if whole or entry is None else entry["answer"])
         reads = (yaml.safe_load(edited) or {}) if edited is not None else None
         if isinstance(reads, dict) and "answers" in reads and reads["answers"] is None:
             reads["answers"] = []  # ("answers:" with nothing under it, its last entry forgotten: the empty list it is)
@@ -2461,7 +2554,7 @@ def _edit_answers(data: dict[str, Any], entries: list[Any], i: int, entry: dict[
     _write_answers(data, want)
 
 
-def _answers_text_edit(text: str, i: int, answer: str | None) -> str | None:
+def _answers_text_edit(text: str, i: int, answer: str | dict[str, Any] | None) -> str | None:
     """`text` (answers.yaml) with the i-th entry of its answers: list cut out (answer None: from the line its "- "
     begins to its last value's line, those alone) or its answer's value replaced (written as a quoted string), found
     by the nodes' marks; None where the file isn't laid out so (a flow list, an entry sharing a line, no answer key)."""
@@ -2474,7 +2567,7 @@ def _answers_text_edit(text: str, i: int, answer: str | None) -> str | None:
     item = seq.value[i]
     if not isinstance(item, yaml.MappingNode) or item.flow_style or not item.value:
         return None
-    if answer is not None:
+    if isinstance(answer, str):
         value = next((v for k, v in item.value if isinstance(k, yaml.ScalarNode) and k.value == "answer"), None)
         if not isinstance(value, yaml.ScalarNode):
             return None
@@ -2500,4 +2593,5 @@ def _answers_text_edit(text: str, i: int, answer: str | None) -> str | None:
         last -= 1
     if last < first:
         return None  # (the next entry begins on this one's line)
-    return "".join(lines[:first] + lines[last + 1:])
+    new = [_entry_text(answer, lines[first].find("-"))] if answer is not None else []  # (the entry written anew)
+    return "".join(lines[:first] + new + lines[last + 1:])

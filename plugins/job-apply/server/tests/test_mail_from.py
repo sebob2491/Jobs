@@ -8,11 +8,11 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from test_inbox_turn import ORACLE, _message, _own_senders, _waits, desk  # noqa: F401 (desk: a fixture)
+from test_inbox_turn import ORACLE, WORKDAY, _message, _own_senders, _waits, desk  # noqa: F401 (desk: a fixture)
 from conftest import browser_available, open_desk, person_browser
 from test_pipeline import run
 
-from job_apply import mailbox, pipeline
+from job_apply import mailbox, pipeline, pipeline_mail
 from job_apply.desk import Desk
 
 EMPLOYER = "Example Fab"
@@ -198,3 +198,152 @@ def test_the_inbox_looks_in_spam_for_the_systems_before_taking_the_employers(mon
     got = mailbox.search("someone@example.com", "pw", 0, {"oracle.com", "examplefab.com"}, "code",
                          own={"examplefab.com"})
     assert got.value == ("482913" if found_in_spam else "771204")
+
+
+def test_after_a_domain_is_named_another_employers_code_is_still_passed_over(desk, job_apply_home):
+    _own_senders(job_apply_home, onsemi="onsemi.com")
+    a, r = desk.applier, desk.job(ORACLE, EMPLOYER)
+    _waits(a, r)
+    a.name_mail_domain(r.job_id, "examplefab.com")
+    desk.mail.append(_message("oracle.com", "Your code is 482913", subject="onsemi Confirm Your Identity"))
+    run(a._check_mail(r))
+    assert desk.used == []
+
+
+@pytest.mark.parametrize("theirs", [False, True])
+def test_a_system_code_already_put_in_gives_way_to_the_jobs_own(desk, job_apply_home, monkeypatch, theirs):
+    a, r = desk.applier, _two(desk, job_apply_home, "Your verification code for your application is 771204")
+    old = next(m for m in desk.mail if "482913" in m.texts[0])
+    monkeypatch.setattr(pipeline, "_MAIL_TAKEN", {("oracle.com", "482913", old.received): 999 if theirs else r.job_id})
+    run(a._check_mail(r))
+    assert desk.used == [(EMPLOYER, "771204")]
+
+
+def test_a_workday_tenants_own_mail_domain_is_the_job_systems_not_the_employers(desk, job_apply_home):
+    _own_senders(job_apply_home, Example_Fab="examplefab.com")
+    a, r = desk.applier, desk.job(WORKDAY.format("examplefab"), EMPLOYER)
+    _waits(a, r)
+    desk.mail.append(_message("workday.examplefab.com", "Your verification code is 482913. Use it to sign in to your "
+                              "Example Fab account.", subject="Verify your account"))
+    run(a._check_mail(r))
+    assert desk.used == [(EMPLOYER, "482913")]
+
+
+@pytest.mark.parametrize("subject,words", [
+    ("Your code", "Your one-time code is 771204 to sign in to your online banking. Privacy | Careers | Contact"),
+    ("Your code", "Guest rewards: your one-time code is 771204. Terms and conditions apply."),
+    ("Confirm your identity", "Use code 771204 to sign in to online banking."),
+    ("Your code", "Your code is 771204 for your credit card application."),
+    ("Your code", "Your code is 771204 for your application for a personal loan. It is your loan application."),
+    ("Su c\u00f3digo", "Cuenta de cliente: your code 771204 para iniciar sesi\u00f3n en su cuenta."),
+    ("Your code", "Rewards members: your code is 771204. Enjoy your stay. See you soon. Now hiring: careers here."),
+])
+def test_a_job_word_elsewhere_doesnt_make_another_accounts_code_a_jobs(subject, words):
+    assert mailbox.other_account(subject, [words], "771204", "Example Fab")
+
+
+@pytest.mark.parametrize("subject,words", [
+    ("Your verification code", "Your verification code is 771204. Example Bank Talent Acquisition"),
+    ("Verify your email", "Your verification code is 771204. Thank you, Example Bank"),
+    ("Verify your email", "Your verification code is 771204 for your profile. Customer service 555."),
+    ("Talent Community", "Your verification code is 771204 to sign in to your talent profile account"),
+    ("Verify", "Your verification code is 771204 to continue with employment at Example Bank"),
+])
+def test_an_employer_named_like_an_account_still_gets_its_code_in(desk, job_apply_home, subject, words):
+    _own_senders(job_apply_home, Example_Bank="examplebank.com")
+    a, r = desk.applier, desk.job(ORACLE, "Example Bank")
+    _waits(a, r)
+    desk.mail.append(_message("examplebank.com", words, subject=subject))
+    run(a._check_mail(r))
+    assert desk.used == [("Example Bank", "771204")]
+
+
+@pytest.mark.parametrize("sender, other", [("no-reply@careers.examplefab.com", False), ("jobs.examplefab.com", False),
+                                           ("no-reply@examplefab.com", True), ("no-reply@myjobshop.com", True)])
+def test_an_employers_careers_address_sends_a_jobs_code(sender, other):
+    words = "Use the passcode below to sign in to your account.\n\n771204"
+    assert mailbox.other_account("Your code", [words], "771204", "Example Fab", sender) is other
+
+
+def test_a_code_found_as_its_sender_was_removed_isnt_typed(desk, job_apply_home, monkeypatch):
+    a, r = desk.applier, _job(desk, job_apply_home)
+    a.name_mail_domain(r.job_id, "examplefab.com")
+    desk.mail.append(_message("examplefab.com", "Your verification code is 771204 for your application."))
+    search = mailbox.search
+
+    def removed_meanwhile(*args, **kwargs):
+        found = search(*args, **kwargs)
+        a.forget_mail_domain(r.job_id, "examplefab.com")
+        return found
+    monkeypatch.setattr(mailbox, "search", removed_meanwhile)
+    run(a._check_mail(r))
+    assert desk.used == [] and "removed" in r.mail_last, (desk.used, r.mail_last)
+
+
+@pytest.mark.parametrize("said", [
+    "yahoo.co.uk", "hotmail.co.uk", "live.co.uk", "outlook.fr", "gmx.de", "ymail.com", "comcast.net", "att.net",
+    "cox.net", "verizon.net", "web.de", "mail.ru", "qq.com", "hey.com", "duck.com", "tutanota.com", "or.jp", "ne.jp",
+    "go.jp", "edu.au", "gob.mx", "uk.com", "co.com", "k12.az.us", "github.io", "x.myshopify.com", "herokuapp.com",
+    "sendgrid.com", "mailgun.net", "postmarkapp.com", "exacttarget.com", "constantcontact.com", "xn--gmal-nza.com",
+    "mail.xn--e1afmkfd.com",
+])
+def test_more_of_what_anyone_can_send_from_is_never_taken(said):
+    with pytest.raises(ValueError):
+        pipeline_mail.named_domain(said, "corp.example")
+
+
+def test_a_named_domain_can_be_removed_by_the_pages_own_key(desk, job_apply_home):
+    a, r = desk.applier, _job(desk, job_apply_home)
+    page = Desk(desk.srv)
+    page.applier = a
+    a.name_mail_domain(r.job_id, "examplefab.com")
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=page.app()), base_url="http://127.0.0.1") as c:
+            async def card():
+                state = (await c.get("/api/state", headers={"x-desk-token": page.token})).json()
+                return next(x["run"] for x in state["listings"] + state["others"] if x.get("job_id") == r.job_id)
+            before = await card()
+            url, body = f"/api/job/{r.job_id}/mail_forget", {"domain": "examplefab.com"}
+            link = await c.post(url, headers={"x-desk-token": page.link_key}, json=body)
+            good = await c.post(url, headers={"x-desk-token": page.token}, json=body)
+            return before, link, good, await card()
+
+    before, link, good, after = run(go())
+    assert (link.status_code, good.status_code) == (403, 200), good.text
+    assert before["mail_named"] == ["examplefab.com"] and after["mail_named"] == []
+    assert "examplefab.com" not in after["mail_from"] and pipeline_mail.given_domains() == {}
+
+
+@pytest.mark.parametrize("name", ["Confidential", "Undisclosed", "Confidential Company"])
+def test_nothing_is_kept_under_a_placeholder_employer_name(desk, job_apply_home, name):
+    _own_senders(job_apply_home)
+    a, r = desk.applier, desk.job(ORACLE, name)
+    _waits(a, r)
+    a.name_mail_domain(r.job_id, "examplefab.com")
+    assert "examplefab.com" in a._mail_senders(r) and not (job_apply_home / "mail_from.json").exists()
+    assert "examplefab.com" not in a._mail_senders(desk.job(ORACLE, name))
+
+
+@pytest.mark.skipif(not browser_available(), reason="no browser")
+def test_the_cards_remove_button_takes_a_named_domain_away(desk, job_apply_home):
+    _own_senders(job_apply_home)
+    a, r = desk.applier, desk.job(ORACLE, EMPLOYER)
+    _waits(a, r)
+    a.name_mail_domain(r.job_id, "examplefab.com")
+    d = Desk(desk.srv)
+    d.applier = a
+
+    async def go():
+        await d.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as b:
+                p = await b.new_page()
+                await open_desk(p, d)
+                await p.click("[data-mail-forget]")
+                await p.wait_for_selector("[data-mail-forget]", state="detached")
+        finally:
+            await d.stop()
+
+    run(go())
+    assert pipeline_mail.given_domains() == {}

@@ -111,7 +111,21 @@ PASSED_SAYS = {"unread": "no code could be read in it", "spent": "its code was a
                "unsigned": "it was in Spam, and couldn't be shown to really be from that sender"}
 # Services that send mail for anyone: never one employer's own, beside pipeline._PUBLIC_MAIL
 _BULK_MAIL = {"sendgrid.net", "amazonses.com", "mailgun.org", "mandrillapp.com", "sparkpostmail.com", "mailchimp.com",
-              "googlemail.com", "yahoo.com", "aol.com", "icloud.com"}
+              "googlemail.com", "yahoo.com", "aol.com", "icloud.com",
+              # more mail services
+              "ymail.com", "rocketmail.com", "comcast.net", "att.net", "sbcglobal.net", "bellsouth.net", "cox.net",
+              "verizon.net", "charter.net", "earthlink.net", "juno.com", "web.de", "mail.ru", "qq.com", "163.com",
+              "126.com", "naver.com", "hey.com", "duck.com", "tutanota.com", "tutanota.de", "tutamail.com", "tuta.com",
+              "tuta.io",
+              # hosts anyone can have a name under
+              "github.io", "gitlab.io", "myshopify.com", "herokuapp.com", "azurewebsites.net", "cloudfront.net",
+              "appspot.com", "web.app", "netlify.app", "vercel.app", "wixsite.com", "wordpress.com", "blogspot.com"}
+# Names that are a mail service's, or a bulk sender's, whatever country or ending they have
+_BULK_NAMES = {"yahoo", "hotmail", "live", "outlook", "gmx", "sendgrid", "mailgun", "postmarkapp", "exacttarget",
+               "constantcontact"}
+# Endings many organisations share: "co.uk", "or.jp", "uk.com", "az.us", "k12.az.us"
+_SHARED_ENDING = re.compile(r"(?:co|com|org|net|ac|gov|gob|edu|or|ne|go|ltd|plc|nhs|sch|gen|mil)\.[a-z]{2}|"
+                            r"(?:uk|us|eu)\.com|co\.com|(?:k12\.)?[a-z]{2}\.us")
 
 
 def _under(domain: str, others: set[str]) -> bool:
@@ -124,15 +138,34 @@ def named_domain(said: str, own: str) -> str:
     domain = said.strip().lower().rstrip(".")
     labels = domain.split(".")
     plain = (len(domain) <= 100 and re.fullmatch(
-        r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,24}|xn--[a-z0-9-]{2,30})", domain) is not None
-        and not (len(labels) == 2 and len(labels[-1]) == 2 and labels[0] in ("co", "com", "org", "net", "ac", "gov")))
+        r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}", domain) is not None
+        and not any(label.startswith("xn--") for label in labels)  # (may look like another's name)
+        and not _SHARED_ENDING.fullmatch(domain))
     if not plain:
         raise ValueError("Write only the part after the @ of the sender's address, such as example.com.")
-    if _under(domain, pipeline._PUBLIC_MAIL | _BULK_MAIL):
+    if _under(domain, pipeline._PUBLIC_MAIL | _BULK_MAIL) or mailbox.site_domain(domain).split(".")[0] in _BULK_NAMES:
         raise ValueError(f"{domain} is a mail service anyone can send from, so the desk doesn't take codes from it.")
     if own and (_under(domain, {own}) or _under(own, {domain})):
         raise ValueError("That's your own address's domain, so the desk doesn't take codes from it.")
     return domain
+
+
+# What a posting gives as its employer's name when it doesn't name one: several employers would share what is kept
+_NO_EMPLOYER = re.compile(r"(?:confidential|undisclosed|not disclosed|unknown|private)"
+                          r"(?: (?:company|employer|client))?|"
+                          r"(?:company|employer|client) (?:confidential|undisclosed)")
+
+
+def _kept_as(company: str) -> str:
+    """The name an employer's domains are kept under: "" for none, or a placeholder."""
+    key = pipeline._without_legal_ending(company)
+    return "" if _NO_EMPLOYER.fullmatch(key) else key
+
+
+def _keep_domains(kept: dict[str, list[str]]) -> None:
+    config.ensure_home()
+    config.write_text_atomic(config.home() / "mail_from.json",
+                             json.dumps({k: v for k, v in kept.items() if v}, indent=1))
 
 
 def _own_domain() -> str:
@@ -247,7 +280,7 @@ class MailMixin:
         if run.employer_mail is None:
             own, company = _own_domain(), str(run.company or job.get("company") or "")
             found = pipeline._employer_mail_domains(company, {host_of(u) for u in urls}, own)
-            for said in given_domains().get(pipeline._without_legal_ending(company), []):
+            for said in [*given_domains().get(_kept_as(company), []), *run.mail_named]:
                 try:
                     found.add(named_domain(said, own))
                 except ValueError:  # (the person's address has changed since, say)
@@ -283,9 +316,8 @@ class MailMixin:
             return _under(domain, theirs) and not any(f" {m} " in said for m in mine)
         return not_this_ones
 
-    def _own_mail(self, run: Run, senders: set[str]) -> frozenset[str]:
-        """Which of a job's senders are the employer's own or one the person gave, not the job system's: the system's
-        mail wins over theirs, and theirs about another kind of account isn't used (mailbox.search's `own`)."""
+    def _system_mail(self, run: Run) -> frozenset[str]:
+        """The domains a job's job system mails from, and its own site's where that is on the system's shared domain."""
         job = self.srv.tracker().get(run.job_id, with_description=False) or {}
         system: set[str] = set()
         for u in (run.url, job.get("url"), job.get("apply_url")):
@@ -296,7 +328,7 @@ class MailMixin:
                 system.add(f"workday.{tenant.group(1)}.com")
             if shared_system(u) is not None:
                 system.add(mailbox.site_domain(urlparse(u).hostname or ""))
-        return frozenset(d for d in senders if not _under(d, system))
+        return frozenset(system)
 
     def mail_from_shown(self, run: Run) -> tuple[list[str], str]:
         """For the card of a job waiting for an emailed code the desk looks for: the domains it looks for mail from, and
@@ -316,20 +348,44 @@ class MailMixin:
             raise ValueError("That job isn't waiting for an emailed code.")
         domain = named_domain(said, _own_domain())
         if not _under(domain, self._mail_senders(run)):
-            kept = given_domains()
-            key = pipeline._without_legal_ending(run.company)
-            kept[key] = sorted({*kept.get(key, []), domain})
-            config.ensure_home()
-            (config.home() / "mail_from.json").write_text(json.dumps(kept, indent=1), encoding="utf-8")
-        for r in self.runs.values():
-            if r is run or self._same_employer(r, run):
-                r.employer_mail, r.others_mail, r.mail_checked, r.mail_passed = None, None, 0.0, set()
+            if key := _kept_as(run.company):
+                kept = given_domains()
+                kept[key] = sorted({*kept.get(key, []), domain})
+                _keep_domains(kept)
+            else:  # (no employer is named: taken for this job alone, and not kept)
+                run.mail_named = run.mail_named | {domain}
+        self._senders_changed(run)
         if pipeline._mail_waited(run) > pipeline.MAIL_WINDOW:  # (its looks had ended: they go on from now)
             run.mail_held, run.mail_held_at = time.time() - run.paused_at, 0.0
-        self._drop_ask(job_id, "the senders changed")
         self._log(run, f"you said its code's email comes from {domain}")
         self._wake.set()
         return f"The desk looks for mail from {domain} too now."
+
+    def _senders_changed(self, run: Run) -> None:
+        """A job's employer's senders worked out anew, for its jobs; Claude's request for the old ones dropped."""
+        for r in self.runs.values():
+            if r is run or self._same_employer(r, run):
+                r.employer_mail, r.others_mail, r.mail_checked, r.mail_passed = None, False, 0.0, set()
+                self._drop_ask(r.job_id, "the senders changed")
+
+    def mail_named_shown(self, run: Run) -> list[str]:
+        """The domains the person named for a job's employer, for its card to offer removing."""
+        return sorted({*given_domains().get(_kept_as(run.company or ""), []), *run.mail_named})
+
+    def forget_mail_domain(self, job_id: int, said: str) -> str:
+        """The card's "Remove" beside a domain the person named (that route alone, with the page's key)."""
+        run = self.runs.get(job_id)
+        if run is None or said not in self.mail_named_shown(run):
+            raise ValueError("That isn't a domain you named for this job.")
+        run.mail_named = run.mail_named - {said}
+        if key := _kept_as(run.company or ""):
+            kept = given_domains()
+            kept[key] = [d for d in kept.get(key, []) if d != said]
+            _keep_domains(kept)
+        self._senders_changed(run)
+        self._log(run, f"you removed {said} from where its code's email comes")
+        self._wake.set()
+        return f"The desk no longer looks for mail from {said}."
 
     async def _check_mail_safely(self, run: Run) -> None:
         """_check_mail, with any surprise in it (a profile.yaml typo, say) kept from stalling the
@@ -485,14 +541,16 @@ class MailMixin:
         asked = run.reset_at if want == "reset" and run.reset_at else run.paused_at
         more: dict[str, Any] = {"passed": run.mail_passed}
         if want == "code":
-            if own_mail := self._own_mail(run, senders):
-                more["own"] = own_mail
+            # (the employer's own domains and ones the person gave: the job system's mail wins over theirs, and theirs
+            # about another kind of account isn't used)
+            system = self._system_mail(run)
+            if own_mail := frozenset(d for d in senders if not _under(d, set(system))):
+                more["own"], more["system"], more["employer"] = own_mail, system, run.company or ""
             if floor > asked - look_back:
                 asked, look_back = floor, 0
             if following:
                 more["split"] = min(following)
-            if mates or pipeline._CODES_REFUSED:
-                more["spent"] = functools.partial(pipeline._code_spent, run.job_id)
+            more["spent"] = functools.partial(pipeline._code_spent, run.job_id)
         try:
             if run.others_mail is False:  # (the lists read once a job, off the event loop)
                 job = self.srv.tracker().get(run.job_id, with_description=False) or {}
@@ -563,6 +621,10 @@ class MailMixin:
                          + ": " + ("none" if found is None else f"found one from {found.sender}")
                          + f" ({len(boxes)} code box(es) on the page)")
         if found is None or run.status != "needs_you" or run.need != "email_code":
+            return
+        if (mailbox.sender_allowed(found.sender, senders)  # (Remove, pressed during the look)
+                and not mailbox.sender_allowed(found.sender, self._mail_senders(run))):
+            run.mail_last = "not used: its sender was removed while the email was read"
             return
         if found.kind == "code":
             run.code_said = frozenset(pipeline._sentences(text))

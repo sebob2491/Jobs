@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Apply - Example Market</title></head>
+<body>
+<!-- A Workday button listbox for "How Did You Hear About Us?"; ?o=one|two|... are its choices. -->
+<h2>My Information</h2>
+<div data-automation-id="formField-source">
+  <label for="source"><span>How Did You Hear About Us?<abbr aria-hidden="true">*</abbr></span></label>
+  <button type="button" id="source" aria-haspopup="listbox" aria-expanded="false">Select One</button>
+</div>
+<ul role="listbox" id="popup" hidden></ul>
+<script>
+  const button = document.getElementById('source');
+  const popup = document.getElementById('popup');
+  const choices = (new URLSearchParams(location.search).get('o') || '').split('|');
+  const close = () => { popup.hidden = true; popup.innerHTML = ''; button.setAttribute('aria-expanded', 'false'); };
+  button.addEventListener('click', () => {
+    popup.innerHTML = '';
+    for (const it of choices) {
+      const opt = document.createElement('li');
+      opt.setAttribute('role', 'option');
+      opt.textContent = it;
+      opt.addEventListener('click', () => { button.textContent = it; close(); });
+      popup.appendChild(opt);
+    }
+    popup.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    button.setAttribute('aria-controls', 'popup');
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+</script>
+</body>
+</html>

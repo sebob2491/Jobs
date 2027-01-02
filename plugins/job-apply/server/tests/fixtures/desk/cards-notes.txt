@@ -8,6 +8,7 @@ Needs you
 Technician · Example Stuck Stuck
 Show in browser
 I couldn't find the button that moves this application on. Press the page's Next or Continue button in the desk's browser window, then press Carry on here.
+The page it stopped on
 Carry on
 More
 Technician · Example Failed Didn't finish

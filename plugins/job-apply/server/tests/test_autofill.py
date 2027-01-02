@@ -1318,8 +1318,9 @@ def test_what_names_the_employer_isnt_remembered_as_it_was_said():
     assert (answer_to_remember("Have you applied before?", "No, never applied", "Applied Materials")
             == "No, never applied")
     assert answer_to_remember(how, "Applied Materials website", "Applied Materials") == "Company Website"
-    # remembered so, it's the employer's own website wherever it's asked: the list's "<employer> website"
-    p = _person(preferences={"how_did_you_hear": "LinkedIn"})
+    # remembered so, it's the employer's own website wherever it's asked: the list's "<employer> website", for one
+    # whose general answer is the company's site too
+    p = _person(preferences={"how_did_you_hear": "Company website"})
     p.data["answers"] = [{"match": "how did you hear about us", "answer": "Company Website", "question": how,
                           "from": "Acme"}]
     lists = ["Advertisement", "Example Fab website", "Job Board"]
@@ -1333,6 +1334,9 @@ def test_what_names_the_employer_isnt_remembered_as_it_was_said():
                        options=["Advertisement", other]) is None, other
     assert _answer("How Did You Hear About Us?*", p, "combobox", {"company": "Example Fab"},
                    options=["Advertisement", "Careers Site"]) == "Careers Site"
+    # (another employer's pick never stands against a general answer of another kind)
+    p.data["preferences"]["how_did_you_hear"] = "LinkedIn"
+    assert _answer("How Did You Hear About Us?*", p, "combobox", {"company": "Example Fab"}, options=lists) is None
 
 
 def test_travel_willingness_answers_only_how_much_travel():
@@ -9331,3 +9335,57 @@ def test_a_star_before_and_a_colon_after_dont_hide_a_common_question():
                   "* Are you able to lift up to 35 pounds? Please explain:",
                   "* Is your spouse able to lift up to 35 pounds?:"):
         assert _lift(label) is None, label
+
+
+_SHIFTS_ASKED = "Which shifts are you able to work? (select all that apply)"
+
+
+def _any_shift(options, grid=None, weekends=None):
+    from job_apply.autofill import _every_shift
+
+    answers = [] if weekends is None else [{"bank": "weekends", "match": "weekends", "answer": weekends}]
+    prof = config.Profile({"answers": answers, "preferences": {"availability": grid} if grid else {}})
+    return _every_shift({"label": _SHIFTS_ASKED, "kind": "checkbox_group", "options": options}, prof)
+
+
+@pytest.mark.parametrize("weekend", ["Day (Sat - Sun)", "Night (Fri, Sat, Sun)", "Night (Sunday - Thursday)",
+                                     "Day (Wed to Sat)", "Day (Fri through Mon)"])
+def test_any_shift_counts_a_weekend_said_in_a_shifts_days(weekend):
+    options = ["Day (Mon - Fri)", weekend]
+    assert _any_shift(options) is None
+    assert _any_shift(options, weekends="Yes") == options
+
+
+@pytest.mark.parametrize("options, grid_times, want", [
+    (["Day", "Overnight"], ["morning", "afternoon", "evening"], False),
+    (["Day", "Overnight"], ["morning", "afternoon", "evening", "overnight"], True),
+    (["Day", "Evening"], ["morning", "afternoon"], False),
+    (["Day", "Evening"], ["morning", "afternoon", "evening"], True),
+])
+def test_any_shift_asks_where_the_availability_grid_leaves_a_choice_out(options, grid_times, want):
+    grid = {d: grid_times for d in ("monday", "tuesday", "wednesday", "thursday", "friday")}
+    assert (_any_shift(options, grid) == options) is want
+
+
+def test_any_shift_with_no_grid_keeps_overnight():
+    assert _any_shift(["Day", "Overnight"]) == ["Day", "Overnight"]
+
+
+@pytest.mark.parametrize("value, options", [("C#", ["C", "C#", "C++"]), ("C", ["C#", "C"]),
+                                            ("\u65e5\u672c\u8a9e", ["\u4e2d\u6587", "\u65e5\u672c\u8a9e"])])
+def test_the_choice_spelled_the_very_same_comes_first(value, options):
+    assert choose_option(value, options) == value
+
+
+def test_a_refused_phone_box_is_typed_again_only_as_the_same_number_and_never_over_the_persons():
+    from job_apply.pipeline import _phone_retries
+    prof = Profile({"personal": {"phone": "480-555-0123", "phone_country_code": "+1"}})
+    box = {"id": "p", "kind": "text", "label": "Phone Number*", "value": "(480) 555-0123", "invalid": True}
+    assert _phone_retries({"fields": [box]}, prof) == {"p": "4805550123"}
+    assert _phone_retries({"fields": [box]}, prof, {"p"}) == {}  # (they were in it)
+    assert _phone_retries({"fields": [{**box, "intl": True}]}, prof) == {"p": "+14805550123"}
+    code = {"id": "c", "kind": "select", "label": "Phone Number Country Code*", "value": "United States (+1)"}
+    assert _phone_retries({"fields": [{**box, "intl": True}, code]}, prof) == {"p": "4805550123"}
+    for other in ({"value": "602-555-0188"}, {"value": "4805550123"}, {"invalid": False},
+                  {"label": "Phone Extension"}, {"label": "Fax"}):
+        assert _phone_retries({"fields": [{**box, **other}]}, prof) == {}, other

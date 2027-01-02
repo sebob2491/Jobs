@@ -420,7 +420,9 @@ def search(address: str, password: str, since: float, allowed: set[str], want: s
            allowed_link: Callable[[str], bool] = lambda url: False, before: float | None = None,
            look_back: float = LOOK_BACK, others: Callable[[str, str], bool] | None = None,
            split: float | None = None, spent: Callable[[str, str, float], bool] | None = None,
-           passed: set[str] | None = None, own: set[str] | frozenset[str] = frozenset()) -> Found | None:
+           passed: set[str] | None = None, own: set[str] | frozenset[str] = frozenset(),
+           system: set[str] | frozenset[str] = frozenset(),
+           employer: str = "") -> Found | None:
     """The newest code (want="code"), confirmation link (want="link") or password reset link
     (want="reset") from an allowed
     sender that arrived after `since` (a time.time()) less `look_back`, and before `before`
@@ -433,15 +435,17 @@ def search(address: str, password: str, since: float, allowed: set[str], want: s
     box, host = connect(address, password)
     try:
         args = (since, allowed, want, allowed_link, before, look_back)
-        found = _scan(box, "INBOX", *args, others=others, split=split, spent=spent, passed=passed, own=own)
-        if found is None or _theirs(found.sender, own):
+        found = _scan(box, "INBOX", *args, others=others, split=split, spent=spent, passed=passed, own=own,
+                      system=system, employer=employer)
+        if found is None or _theirs(found.sender, own, system):
             try:
                 junk = junk_folder(box)
                 spam = _scan(box, quoted(junk), *args, signed_only=True, others=others,
-                             split=split, spent=spent, passed=passed, own=own) if junk else None
+                             split=split, spent=spent, passed=passed, own=own, system=system,
+                             employer=employer) if junk else None
             except imaplib.IMAP4.error:  # a Spam folder that won't open: the inbox's answer stands
                 spam = None
-            if spam is not None and (found is None or not _theirs(spam.sender, own)
+            if spam is not None and (found is None or not _theirs(spam.sender, own, system)
                                      and (split is None or spam.received < split or found.received >= split)):
                 found, spam.spam = spam, True
         return found
@@ -468,7 +472,9 @@ def _scan(box: imaplib.IMAP4, folder: str, since: float, allowed: set[str], want
           allowed_link: Callable[[str], bool], before: float | None, look_back: float,
           signed_only: bool = False, others: Callable[[str, str], bool] | None = None,
           split: float | None = None, spent: Callable[[str, str, float], bool] | None = None,
-          passed: set[str] | None = None, own: set[str] | frozenset[str] = frozenset()) -> Found | None:
+          passed: set[str] | None = None, own: set[str] | frozenset[str] = frozenset(),
+           system: set[str] | frozenset[str] = frozenset(),
+           employer: str = "") -> Found | None:
     """search's answer from one folder. `signed_only` (the Spam folder, where mail that only claims a
     sender ends up): only mail the mail service found really sent from its sender's domain (DMARC, or
     DKIM signed by that domain, in its Authentication-Results)."""
@@ -493,7 +499,7 @@ def _scan(box: imaplib.IMAP4, folder: str, since: float, allowed: set[str], want
         else:
             note_passed(passed, sender, str(head.get("Subject") or ""), received, since, allowed, before, look_back,
                         others)
-    for received, mid, sender in sorted(wanted, key=lambda w: _order(w[2], w[0], split, own)):
+    for received, mid, sender in sorted(wanted, key=lambda w: _order(w[2], w[0], split, own, system)):
         _, parts = box.fetch(mid, "(BODY.PEEK[])")  # type: ignore[arg-type]  # imaplib takes bytes too
         raw = next((p for p in parts if isinstance(p, tuple)), None)
         if raw is None:
@@ -502,7 +508,9 @@ def _scan(box: imaplib.IMAP4, folder: str, since: float, allowed: set[str], want
             msg = email.message_from_bytes(raw[1], policy=email.policy.default)
             texts, links = _parts(msg)
             value = found_in(want, str(msg.get("Subject") or ""), texts, links, allowed_link)
-            another = want == "code" and _theirs(sender, own) and other_account(str(msg.get("Subject") or ""), texts)
+            subject = str(msg.get("Subject") or "")
+            another = (want == "code" and bool(value) and _theirs(sender, own, system)
+                       and other_account(subject, texts, value or "", employer, sender))
         except Exception:  # a malformed message: the next one
             continue
         if value and another:
@@ -557,29 +565,61 @@ def note_passed(passed: set[str] | None, sender: str, subject: str, received: fl
 
 
 # An employer's own domain may mail its customers their sign-in codes too (a bank's, a hotel's): by its words, a mail
-# about another kind of account. Never one with anything of a job in it
-_OTHER_ACCOUNT = re.compile(r"\b(?:customers?|bank(?:ing)?|guests?|rewards?|billing|loyalty|membership|"
-                            r"(?:credit|debit) card)\b|"
+# about another kind of account. Not one with anything of a job in its subject, or in or beside the code's own sentence
+# (a footer's "Careers" says nothing of whose code it is)
+_OTHER_ACCOUNT = re.compile(r"\b(?:customers?(?!\s+(?:service|support|care)\b)|bank(?:ing)?|guests?|rewards?|billing|"
+                            r"loyalty|membership|(?:credit|debit) card|(?:card|loan) application|"
+                            r"cuenta\s+(?:de\s+cliente|bancaria))\b|"
                             r"\b(?:sign|log)[\s-]*(?:in|on)\s+(?:in)?to\s+your\s+(?:[\w'.&-]+\s+){0,5}account\b", re.I)
-_OF_A_JOB = re.compile(r"\b(?:jobs?|appl(?:y|ied|ying|icant|ication)\w*|candidates?|careers?|recruit\w*|hiring)\b|"
-                       r"confirm\s+your\s+identity", re.I)
+# (no bare "apply": "terms apply". An "application" for a card or a loan isn't a job's)
+_OF_A_JOB = re.compile(r"\b(?:jobs?|appli(?:ed|cants?)|applying|candidates?|careers?|recruit\w*|hiring|talent|"
+                       r"employment|(?<!card )(?<!loan )applications?"
+                       r"(?!\s+for\s+(?:(?:a|an|your)\s+)?(?:\w+\s+){0,2}(?:card|loan)))\b", re.I)
+_CONFIRM_IDENTITY = re.compile(r"confirm\s+your\s+identity", re.I)  # (a job system's words, and a bank's)
+_NOT_A_JOBS_IDENTITY = re.compile(r"\b(?:online\s+banking|guests?|rewards?)\b", re.I)
+_SENTENCES = re.compile(r"(?<=[.!?])\s+|\n\s*\n|[|\u2022]")
+_LEGAL_ENDING = re.compile(r"[,\s]+(?:incorporated|inc|llc|ltd|corporation|corp|company|co|plc|n\.?a)\.?$", re.I)
 
 
-def other_account(subject: str, texts: list[str]) -> bool:
-    words = " ".join([subject, *texts])
-    return bool(_OTHER_ACCOUNT.search(words)) and not _OF_A_JOB.search(words)
+# An employer's own address for its jobs' mail (careers.acme.com): what it sends is a job's
+_JOBS_SENDER = re.compile(r"(?:^|\.)(?:careers?|jobs?|recruit\w*|talent|hiring)\.")
 
 
-def _theirs(sender: str, own: set[str] | frozenset[str]) -> bool:
-    """From the employer's own domain, or one the person gave (`own`), not the job system's?"""
-    return bool(own) and sender_allowed(sender, set(own))
+def other_account(subject: str, texts: list[str], code: str, employer: str = "", sender: str = "") -> bool:
+    """Is a mail's `code` for another kind of account than a job application's? The employer's own name is no such
+    word (an employer may be "Example Bank"), and its careers subdomain sends no other's."""
+    if _JOBS_SENDER.search(_domain(sender)):
+        return False
+    name = _LEGAL_ENDING.sub("", employer.strip()).split()
+    named = re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, name)) + r"(?!\w)", re.I) if name else None
+
+    def unnamed(text: str) -> str:
+        return named.sub(" ", text) if named else text
+
+    if not _OTHER_ACCOUNT.search(unnamed(" ".join([subject, *texts]))):
+        return False
+    near = [subject]
+    for text in texts:
+        parts = [p for p in _SENTENCES.split(text) if p.strip()]
+        for i, part in enumerate(parts):
+            if code in part:
+                near += parts[max(0, i - 1): i + 2]
+    words = unnamed("\n".join(near))
+    return not (_OF_A_JOB.search(words)
+                or _CONFIRM_IDENTITY.search(words) and not _NOT_A_JOBS_IDENTITY.search(words))
+
+
+def _theirs(sender: str, own: set[str] | frozenset[str], system: set[str] | frozenset[str]) -> bool:
+    """From the employer's own domain, or one the person gave (`own`), not the job system's? A sender under one of the
+    system's domains (`system`) is the system's, though it is under the employer's too (workday.acme.com)."""
+    return sender_allowed(sender, set(own)) and not sender_allowed(sender, set(system))
 
 
 def _order(sender: str, received: float, split: float | None,
-           own: set[str] | frozenset[str]) -> tuple[int, bool, float]:
+           own: set[str] | frozenset[str], system: set[str] | frozenset[str]) -> tuple[int, bool, float]:
     """by_turn, with the job system's mail before the employer's own: the system's wins, even when older."""
     turn, when = by_turn(received, split)
-    return turn, _theirs(sender, own), when
+    return turn, _theirs(sender, own, system), when
 
 
 def found_in(want: str, subject: str, texts: list[str], links: list[str],
@@ -607,7 +647,9 @@ def pick(mails: list[Mail], since: float, allowed: set[str], want: str,
          allowed_link: Callable[[str], bool] = lambda url: False, before: float | None = None,
          look_back: float = LOOK_BACK, others: Callable[[str, str], bool] | None = None,
          split: float | None = None, spent: Callable[[str, str, float], bool] | None = None,
-         passed: set[str] | None = None, own: set[str] | frozenset[str] = frozenset()) -> Found | None:
+         passed: set[str] | None = None, own: set[str] | frozenset[str] = frozenset(),
+           system: set[str] | frozenset[str] = frozenset(),
+           employer: str = "") -> Found | None:
     """search's answer from messages read elsewhere (the Gmail connector's, handed to the desk by Claude): the newest
     code, link or reset that passes the very checks search makes (in_window, then found_in), or None."""
     wanted = []
@@ -616,12 +658,13 @@ def pick(mails: list[Mail], since: float, allowed: set[str], want: str,
             wanted.append(m)
         else:
             note_passed(passed, m.sender, m.subject, m.received, since, allowed, before, look_back, others)
-    for m in sorted(wanted, key=lambda m: _order(m.sender, m.received, split, own)):
+    for m in sorted(wanted, key=lambda m: _order(m.sender, m.received, split, own, system)):
         try:
             value = found_in(want, m.subject, m.texts, m.links, allowed_link)
         except Exception:  # an odd message: the next one
             continue
-        if value and want == "code" and _theirs(m.sender, own) and other_account(m.subject, m.texts):
+        if (value and want == "code" and _theirs(m.sender, own, system)
+                and other_account(m.subject, m.texts, value, employer, m.sender)):
             if passed is not None:
                 passed.add("account")
             continue

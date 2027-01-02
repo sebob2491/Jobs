@@ -1457,9 +1457,17 @@ EXTRACT_JS = r"""
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') f.disabled = true;
     if (el.readOnly) f.readonly = true;
     if (el.getAttribute('aria-invalid') === 'true') f.invalid = true;
+    // a phone box of the international kind, by its own marks (phone widgets' wrappers, a "+1 ..." example in it)
+    if (kind === 'text' && (/^\s*\+/.test(el.getAttribute('placeholder') || '') || el.closest('.iti, .intl-tel-input, .react-tel-input'))) f.intl = true;
     // the browser's own reading of a required box, read silently (its validity: never checkValidity() or
     // reportValidity(), which tell the page): still empty ("missing"), or holding what its own rules refuse, in a form
     // whose sending the browser checks ("bad": not one that turns the checks off, nor a box in no form)
+    // (a choice the desk's press left selected and couldn't take out: not an answer, and the box is wrong)
+    const wrong = el.getAttribute('data-ja-wrong');
+    if (wrong && typeof f.value === 'string' && (f.value === wrong || f.value.split(', ').includes(wrong))) {
+      f.value = '';
+      f.invalid = true;
+    } else if (wrong) el.removeAttribute('data-ja-wrong');  // (the box shows something else now: no mark)
     const validity = (native || standIn || el).validity;
     if (f.required && validity && !f.disabled && !f.readonly) {
       // (only where the value read here agrees: an upload widget empties its box once the file is sent, its name shown
@@ -1467,6 +1475,14 @@ EXTRACT_JS = r"""
       // ("bad" only for a box that isn't empty but holds what its rules refuse: an emptied upload box is neither)
       if (validity.valueMissing) { if (!f.value) f.missing = true; }
       else if (!validity.valid && el.form instanceof HTMLFormElement && !el.form.noValidate) f.bad = true;
+    }
+    // what the page says by a box it marks wrong, in the element the box names for it (the card's "The page it stopped
+    // on": page_view)
+    if (f.invalid || f.bad) {
+      const names = (el.getAttribute('aria-errormessage') || el.getAttribute('aria-describedby') || '').split(/\s+/);
+      const said = names.map((i) => i && document.getElementById(i)).filter((n) => n && visible(n)).map(txt)
+        .filter((t) => t && t.length < 300).join(' ');
+      if (said) f.site_says = said;
     }
     // a file box in a part of the page not drawn, one that holds its words too (a section folded shut or hidden, a step
     // not on show): not one the page asks for now. Not one an upload widget hides alone, beside its own button
@@ -2621,6 +2637,55 @@ VISIBLE_TEXT_JS = r"""
 
 # Every word the page shows, for a look that mustn't miss any (Browser.all_words): the drawn words, those of open shadow
 # roots (innerText leaves them out), and what a box that can't be typed in says (a site's terms in a read-only box)
+# What of a page's header or foot may be left out of a consent's reading: Workday's marked header and foot (`parts`; the
+# others are SITE_WORDS_JS's), the job's title heading, and the words of each link and button, whole
+WORKDAY_PARTS_JS = r"""
+() => {
+  const said = (sel) => [...document.querySelectorAll(sel)]
+    .map((el) => (el.innerText || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()).filter(Boolean);
+  return { parts: said('[data-automation-id=header], [data-automation-id=footerContainer]'),
+    title: said('[data-automation-id=jobTitleHeading]'), links: said('a, button, [role=link], [role=button]') };
+}
+"""
+# What a box's form, and the page near the box, hold beside their words: null where the box's label holds a link, or
+# there's a link or a closed fold but the page's known ones; else what's said in names, tooltips, pictures' words and
+# read-only boxes, and what isn't drawn in the form (a hover tip's words)
+NEAR_BOX_JS = r"""
+(box) => {
+  const drawn = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const links = 'a, area, [role=link]';
+  if ([...(box.labels || [])].some((l) => l.querySelector(links))) return null;
+  const aside = 'header, nav, footer, [role=contentinfo], [role=navigation], [data-automation-id=header], ' +
+    '[data-automation-id=footerContainer]';
+  const form = box.closest('form');
+  let near = box;
+  while (near.parentElement && near !== document.body && (near.parentElement.innerText || '').length <= 1500)
+    near = near.parentElement;
+  const all = new Set([near, form].filter(Boolean).flatMap((root) => [root, ...root.querySelectorAll('*')]));
+  const known = /^\W*(?:(?:already have an account\W*)?sign in|forgot(?: your)? password|back to job posting|skip to main content)\W*$/i;
+  const said = [];
+  for (const el of all) {
+    const shut = el.matches('[aria-expanded=false], details:not([open])');
+    if (!drawn(el) || !(form && form.contains(el)) && el.closest(aside)) continue;
+    const names = [el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('alt')];
+    if (el.readOnly && typeof el.value === 'string') names.push(el.value);
+    if (shut || el.matches(links)) {
+      const all_of = [...names, el.innerText, ...[...el.querySelectorAll('[alt], [title], [aria-label]')]
+        .flatMap((c) => [c.getAttribute('aria-label'), c.getAttribute('title'), c.getAttribute('alt')])]
+        .map((s) => (s || '').trim()).filter(Boolean);
+      if (!all_of.length || !all_of.every((s) => known.test(s))) return null;
+    }
+    said.push(...names.filter((s) => s && s.trim()));
+  }
+  const unseen = [];
+  const texts = document.createTreeWalker(form || near, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) {
+    const el = texts.currentNode.parentElement;
+    if (el && !el.closest('script, style, noscript, template') && !drawn(el)) unseen.push(texts.currentNode.data);
+  }
+  return { said, unseen: unseen.join(' ').replace(/\s+/g, ' ').trim() };
+}
+"""
 ALL_WORDS_JS = r"""
 (apart) => {
   // `apart`: only the words that aren't the page's own text, so that what's drawn elsewhere can be told apart (true), or
@@ -4005,6 +4070,29 @@ DATE_WORDS_JS = r"""
 
 # A tab looked in on (BrowserSession.peek, every few seconds while a job waits on the person): a frame's form (not a
 # CAPTCHA's own frame's), its words and any CAPTCHA in it, in one call, not three (the review of Oct 15)
+# The form reader's ids on a page's boxes and groups of ticks, in the order they stand (browser.box_order), and each
+# frame's `lang` (after \x03)
+BOX_ORDER_JS = """() => {
+  const ids = [], lang = document.documentElement.getAttribute('lang');
+  if (lang) ids.push('\\u0003' + lang);
+  const walk = (root) => {
+    for (const el of root.querySelectorAll('*')) {
+      for (const one of [el.getAttribute('data-ja-id'), el.getAttribute('data-ja-gid-member')].filter(Boolean))
+        ids.push(one);
+      // (editable text the reader gave no id: its name and whether it holds words, never the words)
+      if (!el.getAttribute('data-ja-id') && el.isContentEditable && !el.parentElement?.isContentEditable
+          && el.getClientRects().length) {
+        const by = document.getElementById(el.getAttribute('aria-labelledby') || '');
+        const name = (el.getAttribute('aria-label') || by?.textContent || '').trim().slice(0, 200);
+        if (name) ids.push('\\u0001' + JSON.stringify([name, !!el.textContent.trim()]));
+      }
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(document);
+  return ids;
+}"""
+
 PEEK_JS = ("([form, prefix]) => ({found: form ? (" + EXTRACT_JS.strip() + ")(prefix) : {}, text: ("
            + VISIBLE_TEXT_JS.strip() + ")(), challenge: !!(" + CHALLENGE_JS.strip() + ")()})")
 
