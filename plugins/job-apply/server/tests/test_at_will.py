@@ -2,14 +2,18 @@
 settings.accept_notices the desk takes a plain one as it does the terms it stands with. Every other agreement beside it,
 and the statement with the setting off, stays the person's."""
 
+import html
 import json
+import re
 import time
 import urllib.parse
+from pathlib import Path
 
 import pytest
 
 from job_apply import config, never, pipeline, review_check
 from job_apply.desk import Desk
+from job_apply.formjs import Unopened
 from job_apply.pipeline import Applier
 
 from conftest import fixture_url, person_browser
@@ -173,6 +177,10 @@ def test_the_application_with_arbitration_beside_it_is_asked_and_not_sent(srv):
         ("my employment is", "I agree that the handbook is a contract."),
         ("my employment is", "I shall submit to the Company's legal procedures."))),
     "I certify that I have not been terminated by any employer, and understand that employment is at will.",
+    *(f"I understand that my employment is at will and {more}" for more in (
+        "I agree to the Employee Agreement.", "I agree to enter into the Company's Mutual Agreement.",
+        "I agree to sign a contract with the Company.", "I agree to all agreements in the employee handbook.",
+        "I will not sign with any other employer during my employment.")),
 ])
 def test_the_same_words_turned_round_are_no_plain_statement(said):
     assert not never.says_at_will(said) and never.without_at_will(said) == said
@@ -344,3 +352,52 @@ def test_one_such_line_in_the_terms_window_leaves_it_and_the_card_quotes_it(srv,
     assert sent is None and (r.status, r.need) == ("needs_you", "questions"), (r.status, r.reason, r.log)
     assert quoted in r.questions[0]["about"] and r.agreed == [], r.questions
     assert "yours to agree to" in r.reason and "profile" not in r.reason, r.reason
+
+
+# The window's words as the page gives them (words_apart), with a line put in the middle or at the end of its notice:
+# far past what is read round the statement on a page (NEAR_AT_WILL)
+def window(line="", where="middle"):
+    src = (Path(__file__).parent / "fixtures/site/oracle-terms-box.html").read_text(encoding="utf-8")
+    inside = src[src.index("<h2>Terms and Cond"):src.index('<button type="button">Agree')]
+    lines = [x for x in (html.unescape(re.sub("<[^>]+>", "", one)).strip() for one in inside.splitlines()) if x]
+    at = lines.index("Applicant Privacy Notice") + 14 if where == "middle" else len(lines)
+    lines[at:at] = [line]
+    assert len("\n".join(lines[:at])) > review_check.NEAR_AT_WILL * 3
+    box = {"id": "t", "kind": "checkbox", "label": TERMS, "required": True}
+    page = f"Job application form\nEmail Address *\n{TERMS}\nNEXT\n"
+    words = "\n".join(lines)  # (the page's words have the window's after its own, as all_words does)
+    return review_check.box_agrees(page + words, [box], {**box, "value": True}, [Unopened(words)], at_will=True)
+
+
+def test_the_window_as_it_is_holds_nothing():
+    assert window() == ""
+
+
+@pytest.mark.parametrize("where", ["middle", "end"])
+@pytest.mark.parametrize("line", [
+    THEIRS["sign-up"], THEIRS["job alerts"], THEIRS["calls"], THEIRS["talent"], THEIRS["texts"],
+    "My former employers shall not be liable for any information they give.",
+    "I agree to the Employee Solutions Program.",
+    "I agree that typing my name below is my signature to the Mutual Agreement.",
+    "I authorize the Company to recover overpayments from my final check.",
+    "I authorize the Company to obtain a consumer credit report about me.",
+    "Mandatory Arbitration of Disputes", "You agree to receive text messages",
+    "The Company is not liable for any injury during the application process.",
+    "We keep your information confidential and may reduce your pay.",
+    "We collect hours worked and may change your position.",
+])
+def test_the_whole_window_of_an_at_will_line_is_read(where, line):
+    assert line.rstrip(".") in window(line, where), window(line, where)
+
+
+@pytest.mark.parametrize("where", ["middle", "end"])
+@pytest.mark.parametrize("line", [
+    "We keep your information confidential.", "You may withdraw your consent to text messages at any time.",
+    "We collect job-related data, pay history, hours worked and changes to your position."])
+def test_a_harmless_line_of_its_privacy_notice_holds_nothing(where, line):
+    assert window(line, where) == ""
+
+
+def test_harmless_lines_in_the_window_still_let_the_run_go_on(srv):
+    r, sent = applies(srv, extra="You may withdraw your consent to text messages at any time.")
+    assert r.status == "submitted" and sent["agreed"] is True, (r.status, r.reason, r.look_at, r.questions)

@@ -1556,6 +1556,33 @@ _REFERENCES_SAY = re.compile(
     r"concerning) me(?: to the (?:company|employer))?\W*$", re.I)
 
 
+# (nobody liable to the person, said beside it in the employer's voice)
+_NOT_LIABLE = re.compile(
+    r"\b(?:not|never|no)\b[^.;!?\n]{0,30}\b(?:liable|liability)\b|\bnot (?:be )?held responsible\b", re.I)
+# Lines of a terms window's privacy notice that hold no box, each a whole sentence of its own and no more: what the
+# employer keeps confidential, how a consent is taken back, what it collects (with no verb that changes anything)
+_HARMLESS = re.compile(
+    r"(?:^|(?<=[.!?]\s)|(?<=\n))[ \t]*(?:"
+    r"(?:we|the company) (?:will )?(?:keep|hold|maintain|treat)s? your (?:personal )?(?:information|data|details) "
+    r"(?:strictly )?confidential|"
+    r"you (?:may|can) (?:withdraw|revoke) your consent to (?:receive )?(?:text messages|texts|calls|emails?)"
+    r"(?: at any time)?|"
+    r"we (?:may )?(?:collect|process)(?:(?!\b(?:we|you|i|may|will|shall|can|must|agree\w*|reserve\w*|deduct\w*|"
+    r"withh\w*|reduc\w*|cut|lower\w*|forfeit\w*|repay\w*|recoup\w*|without|any time)\b)[^.;!?\n])*"
+    r")(?=[.!?](?:\s|$)|\n|$)", re.I)
+
+
+def _less_harmless(text: str, apart: Collection[str]) -> tuple[str, list[str]]:
+    """The page's words and the parts apart, less the harmless lines (_HARMLESS) of each window not opened yet that
+    holds an at-will statement: in its part, and where the page's words have it too."""
+    parts = list(apart)
+    for i, part in enumerate(parts):
+        if isinstance(part, Unopened) and says_at_will(part):
+            parts[i] = Unopened(_HARMLESS.sub(" ", part))
+            text = text.replace(part, parts[i])
+    return text, parts
+
+
 def at_will_alone(text: str, own: Collection[str] = (), apart: Collection[str] = ()) -> bool:
     """Is a plain at-will statement here with nothing of the person's beside it (beside_at_will)?"""
     return beside_at_will(text, own, apart) == ""
@@ -1569,6 +1596,7 @@ def beside_at_will(text: str, own: Collection[str] = (), apart: Collection[str] 
     does (_binds_to_more).
     `own`: other questions' words, which their answers give; `apart`: the words that can't be placed on the page. What
     stands there is the person's with the statement, as it was before the desk took one."""
+    text, apart = _less_harmless(text, apart)
     whole = "\n".join([text, *apart])
     if found := OTHER_JOB_TERMS.search(whole):
         return next((x for x in _sentences(whole) if OTHER_JOB_TERMS.search(x)), found.group())
@@ -1580,11 +1608,15 @@ def beside_at_will(text: str, own: Collection[str] = (), apart: Collection[str] 
                           bisect.bisect_right(starts, starts[i] + len(said[i]) + NEAR_AT_WILL)))
     if not here:
         return None
+    # (a window the statement stands in is one document, ticked whole: every sentence of it is beside the statement,
+    # however far, its headings too)
+    windows = [x for part in apart if isinstance(part, Unopened) and says_at_will(part) for x in _sentences(part)]
     return next((
-        said[n] for n in sorted(near)
-        if not _asked(said[n]) and not _is_a_questions(said[n], own)
-        and (rest := _NOT_AGREEING.sub(" ", without_at_will(said[n]))).strip()
-        and (_CLAIMS_BESIDE.search(said[n]) or _never_for_them(rest, only=_BESIDE_AT_WILL | {"at-will"})
+        one for one in [*(said[n] for n in sorted(near)), *windows]
+        if not _asked(one) and not _is_a_questions(one, own)
+        and (rest := _NOT_AGREEING.sub(" ", without_at_will(one))).strip()
+        and (_CLAIMS_BESIDE.search(one) or _NOT_LIABLE.search(one)
+             or _never_for_them(rest, only=_BESIDE_AT_WILL | {"at-will"})
              or not _REFERENCES_SAY.match(rest) and _binds_to_more(_SITE_TERMS.sub("terms of use ", rest)))), "")
 
 
@@ -1757,6 +1789,8 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
     where it says so or they come right after, and in the frames, shadow roots, read-only boxes, folded sections and
     unopened windows (`apart`), which can't be placed on the page. A right given up counts past the boxes between.
     `at_will`: as applying_agrees's."""
+    if at_will:
+        text, apart = _less_harmless(text, apart)
     at = _box_at(text, box)
     if _ACCOUNT_BOX.search(clean_label(box.get("label") or "")) and (said := _making_it_signs_up(text[:at])):
         return said[:ABOUT_WHOLE]

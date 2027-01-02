@@ -391,6 +391,10 @@ _TAKEN_ON = re.compile(r"\b(?:bound|abide|comply|compliance|accordance|agree\w*|
                        r"(?:the\s+)?$", re.I)
 _A_THING = re.compile(r"(?:program|plan|agreement|procedure|process|polic(?:y|ie)|check|screen|test|rule|handbook|"
                       r"arrangement|term)s?", re.I)
+# (an agreement or a contract taken on beside it, in plain words: "I agree to the Employee Agreement"; one the sentence
+# says there is none of is _NO_CONTRACT's)
+_TAKES_ON = re.compile(r"\b(?:agree(?:s|ing)? to|accept\w*|enter\w* into|sign(?:s|ing)?)\b(?:[^\w.;!?\n]+[\w'-]+){0,5}?"
+                       r"[^\w.;!?\n]+(?:agreements?|contracts?)\b|\b(?:will|shall|must|agree) not (?:to )?sign\b", re.I)
 _IS_THE_EMPLOYER = re.compile(r"\s+is an at[-\s\u2010-\u2015]will employer\b", re.I)
 
 
@@ -419,6 +423,7 @@ def _plain_at_will(said: str) -> bool:
             or _never_for_them(said, but={"at-will", BOX_WORDS}):  # (a right given up by a name: "Arbitration")
         return False
     if _OWN_CLAIM.search(_NOT_A_CLAIM.sub(" ", said)) or _STAYS_ON.search(said) or _SUBMITS_TO.search(said) \
+            or _TAKES_ON.search(_NO_CONTRACT.sub(" ", said)) \
             or any(not _NEGATED.search(said, 0, m.start()) for m in _A_BINDING.finditer(said)):
         return False
     said = _SITE_DOCUMENT.sub("terms", _TERMINATED_TOO.sub(" ", said))

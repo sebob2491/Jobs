@@ -193,7 +193,12 @@ a shorter line elsewhere, or not having been read.
     application stays active, and that ticking certifies it was read and counts as an electronic signature; and the
     privacy notice after them. Arbitration, a waiver or a release from liability, pay cuts, sign-ups and a name that
     signs one stay the person's. It covers a terms box of an application, never a bare "I consent" on a Create Account
-    form.
+    form. This is what is done with a terms window that holds an at-will line: every sentence and heading of it is read,
+    however long, and of its privacy notice only a sentence that says no more than that the employer keeps the person's
+    information confidential, that a consent to texts or calls may be withdrawn, or what it collects is passed over. A
+    window without such a line is read as before. A window whose words aren't in the page until it is opened is neither
+    opened nor read: the box is taken by its label and the page's own words, as before; a page that can't be read whole
+    leaves the box to the person.
   - A name, signature or initials that would sign an agreement giving up a right (arbitration, a jury trial, a waiver),
     and the date beside them, are the person's to type (`review_check.signs_away`): no path of the desk's or Claude's
     tools fills, retypes or clears what the person typed, for the test identity too. A signature, initials or a whole name is held under
