@@ -1809,7 +1809,7 @@ _AGREES_OR_SHARES = re.compile(
 # The robots' box's two sentences, and a foot's copyright line: short, and said to nobody
 _FOR_ROBOTS = re.compile(r"(?:enter website\.|this input is for robots only, do not enter if you're human\.|\s)+", re.I)
 _COPYRIGHT = re.compile(r"(?:(?:copyright\s*)?\u00a9|copyright)?\s*(?:\d{4}(?:\s*[-\u2013]\s*\d{4})?)?[,\s]*"
-                        r"(?:[^\s.]+[\s,]*){0,6}(?:(?:inc|ltd|llc|corp|co)\b)?[.,|\s]*(?:all rights reserved)?\W*", re.I)
+                        r"(?:[^\s.,]+(?:[\s,]+|(?=\.)|$)){0,7}[.|\s]*(?:all rights reserved)?\W*", re.I)
 
 # A careers site's own name, as its header says it ("Example Fab Careers")
 _SITE_NAME = re.compile(r"(?:[A-Z0-9][\w&.'-]*\s+){1,4}(?:Careers?|Jobs)")
