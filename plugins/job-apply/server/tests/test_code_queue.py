@@ -1,13 +1,15 @@
 """A job waiting for an emailed code holds only what it must: never another employer's jobs (the owner's first
-priority: 51 waited behind one), but where their codes come from one address, and then for a late code's sake alone."""
+priority: 51 waited behind one), but where their codes come from one address."""
 from __future__ import annotations
 
 import time
 
 import pytest
+from test_inbox_turn import ORACLE, _message, desk  # noqa: F401
 from test_pipeline import _SIGN_IN, _serve_slowly, fixture_url, run, until
 
-from job_apply import pipeline
+from job_apply import config, pipeline
+from job_apply.desk import Desk
 from job_apply.pipeline import Applier, Run
 
 
@@ -84,52 +86,196 @@ def test_a_code_that_never_comes_holds_no_other_employers_job_even_where_the_des
 
 
 @pytest.mark.parametrize("dont_wait", [False, True])
-def test_a_late_code_from_a_shared_address_never_goes_into_the_next_employers_job(srv, monkeypatch, dont_wait):
-    """The next one takes only mail that names its employer: the first's, come after the next began and naming nobody,
-    is never put in."""
-
-    def on_pause(r, inbox):
-        if r.company == "Example Litho":
-            inbox.append((_found("222222", "shared.example", 1.5), "Example Litho: Confirm Your Identity"))
-            inbox.append((_found("111111", "shared.example"), "Confirm Your Identity"))  # (the first's, late)
-
-    inbox, paused, typed = _desk(monkeypatch, lambda r: "shared.example", on_pause)
-    fab, litho = _jobs(srv, "Example Fab", "Example Litho")
+def test_a_job_whose_code_comes_from_the_same_address_opens_no_tab_and_other_employers_go_on(srv, monkeypatch,
+                                                                                         dont_wait):
+    inbox, paused, typed = _desk(monkeypatch, lambda r: "fab.example" if r.company == "Example Litho"
+                                 else "shared.example", lambda r, inbox: None)
+    fab, maker, other, litho = _jobs(srv, "Example Fab", "Example Maker", "Example Works", "Example Litho")
     applier = Applier(srv)
     applier.jobs_at_once, applier.dont_wait = 1, dont_wait
-    _go(applier, [fab, litho], lambda: typed, lambda: (typed, paused))
-    assert typed == [(litho, "222222")]
+    _go(applier, [fab, maker, other, litho], lambda: litho in paused, lambda: paused)
+    assert set(paused) == {fab, litho}, paused
+    for job_id in (maker, other):
+        r = applier.runs[job_id]
+        assert r.status == "queued" and r.page is None and r.began == 0
+        assert r.reason == ("Waiting: Example Fab's emailed code comes from the address this one's would. This one "
+                            "goes once that one is in, or press Carry on.")
 
 
-def test_a_code_sending_step_waits_for_another_employers_code_from_the_same_address_until_it_is_late(srv, monkeypatch):
-    monkeypatch.setattr(pipeline, "CODE_LATE", 5.0)
+@pytest.mark.parametrize("named", [False, True])
+def test_a_job_pressed_past_the_wait_takes_only_mail_that_names_it_and_says_so(srv, monkeypatch, named):
+    """The first's code, late and naming nobody, is never typed into the one the person pressed on."""
     inbox, paused, typed = _desk(monkeypatch, lambda r: "shared.example", lambda r, inbox: None)
-    url = "https://careers.other-litho.example/apply/2"
-    (fab,) = _jobs(srv, "Example Fab")
-    litho = srv.add_job(url=url, title="Litho Technician", company="Other Litho")["job"]["id"]
-    signed = {}
-    real_pause = Applier._pause
-
-    def pause(self, r, need, reason, questions=None, seen=None, *, code):
-        signed.setdefault((r.job_id, need), time.time())
-        return real_pause(self, r, need, reason, questions, seen, code=code)
-
-    monkeypatch.setattr(Applier, "_pause", pause)
+    fab, litho = _jobs(srv, "Example Fab", "Example Litho")
     applier = Applier(srv)
     applier.jobs_at_once, applier.dont_wait = 1, False
 
     async def go():
-        await _serve_slowly(srv, {url: _SIGN_IN.format("Other Litho")}, [], 0.2, {})
         applier.start()
         try:
             applier.enqueue(fab)
             applier.enqueue(litho)
-            await until(lambda: (litho, "sign_in") in signed, timeout=40, about=lambda: signed)
+            await until(lambda: fab in paused, timeout=40, about=lambda: paused)
+            applier.resume(litho)
+            await until(lambda: litho in paused, timeout=40, about=lambda: paused)
+            r = applier.runs[litho]
+            subject = "Example Litho: Confirm Your Identity" if named else "Confirm Your Identity"
+            inbox.append((_found("111111", "shared.example"), subject))
+            if named:
+                await until(lambda: typed, timeout=40, about=lambda: r.log)
+            else:
+                await until(lambda: r.mail_doubt, timeout=40, about=lambda: r.mail_last)
+                assert applier.mail_wait(r) == ("late", "A code came that may be for your Example Fab application "
+                                                "instead, so the desk typed nothing. Enter this one's code in the "
+                                                "desk's browser window.")
         finally:
             await applier.stop()
 
     run(go())
-    assert signed[litho, "sign_in"] - signed[fab, "email_code"] >= 5.0, signed
+    assert typed == ([(litho, "111111")] if named else [])
+
+
+def _two_waiting(desk, first="Alpha Fab", second="Beta Litho", ago=(200, 15)):
+    """Two jobs on Oracle's shared address, each paused on its code that long ago."""
+    jobs = []
+    for n, (company, since) in enumerate(zip((first, second), ago), 1):
+        r = desk.job(ORACLE.replace("job/1", f"job/{n}"), company)
+        r.need = ""
+        desk.applier._slots.pop(r.job_id, None)
+        r.paused_at = time.time() - since
+        real, pipeline.time.time = pipeline.time.time, lambda at=r.paused_at: at
+        try:
+            desk.applier._pause(r, "email_code", "Type the code.", code="email_code")
+        finally:
+            pipeline.time.time = real
+        r.active_at = r.paused_at
+        jobs.append(r)
+    return jobs
+
+
+def _mail(desk, r, code, subject="Confirm Your Identity", ago=5):
+    sender = sorted(desk.applier._mail_senders(r))[0]
+    desk.mail.append(_message(sender, f"Your code is {code}.", at=time.time() - ago, subject=subject))
+
+
+@pytest.mark.parametrize("then", ["skipped", "went on"])
+def test_an_earlier_jobs_look_never_takes_a_later_ones_code_after_it_has_left(desk, job_apply_home, then):
+    first, second = _two_waiting(desk)
+    _mail(desk, first, "222222", "Beta Litho: Confirm Your Identity")
+    _mail(desk, first, "333333")
+    second.status, second.need = ("skipped", "") if then == "skipped" else ("running", "")
+    run(desk.applier._check_mail(first))
+    assert desk.used == []
+
+
+@pytest.mark.parametrize("then", ["went on", "the desk restarted"])
+def test_an_earlier_jobs_late_code_never_goes_into_a_later_one_once_it_has_left(desk, srv, job_apply_home, then):
+    first, second = _two_waiting(desk)
+    _mail(desk, second, "111111")
+    first.status, first.need = ("queued", "") if then == "went on" else ("needs_you", "restarted")
+    if then == "the desk restarted":
+        desk.applier._holds_read = None  # (read again from the file)
+    run(desk.applier._check_mail(second))
+    assert desk.used == [] and second.mail_doubt == "Alpha Fab", second.mail_last
+
+
+def test_the_longest_employer_name_in_a_subject_says_whose_the_code_is(desk, job_apply_home):
+    first, second = _two_waiting(desk, "Samsung Austin Semiconductor", "Samsung")
+    desk.applier._code_holds()["owed"].clear()
+    _mail(desk, second, "111111", "Samsung Austin Semiconductor: Confirm Your Identity")
+    run(desk.applier._check_mail(second))
+    assert desk.used == []
+
+
+@pytest.mark.parametrize("at_once", [1, 2])
+def test_a_waiting_jobs_code_is_typed_while_another_job_fills(srv, monkeypatch, at_once):
+    def on_pause(r, inbox):
+        if r.company == "Example Fab":
+            inbox.append((_found("111111", "fab.example", 0.6), "Your code"))
+
+    inbox, paused, typed = _desk(monkeypatch, lambda r: r.company.split()[-1].lower() + ".example", on_pause)
+    url = "https://careers.maker.example/apply/1"
+    (fab,) = _jobs(srv, "Example Fab")
+    maker = srv.add_job(url=url, title="Tech", company="Example Maker")["job"]["id"]
+    applier = Applier(srv)
+    applier.jobs_at_once, applier.dont_wait = at_once, False
+
+    async def go():
+        await _serve_slowly(srv, {url: _SIGN_IN.format("Maker")}, [], 25, {})
+        applier.start()
+        try:
+            applier.enqueue(fab)
+            applier.enqueue(maker)
+            await until(lambda: typed, timeout=15, about=lambda: applier.runs[fab].log)
+        finally:
+            await applier.stop()
+
+    run(go())
+    assert typed == [(fab, "111111")]
+
+
+def test_a_code_is_looked_for_once_more_when_its_window_has_ended(desk, job_apply_home):
+    first, _ = _two_waiting(desk, ago=(pipeline.MAIL_WINDOW + 60, 5))
+    desk.applier._code_holds()["owed"].clear()
+    _.status = "submitted"
+    _mail(desk, first, "111111", "Alpha Fab: Confirm Your Identity", ago=pipeline.MAIL_WINDOW + 20)
+    desk.applier._note_lost_codes()
+    assert not desk.applier._code_holds()["unfound"]  # (not looked for yet: not lost)
+    run(desk.applier._check_mail(first))
+    assert desk.used == [("Alpha Fab", "111111")] and not desk.applier._code_holds()["unfound"]
+
+
+def test_a_single_apply_goes_past_no_hold_that_comes_after_it(srv, monkeypatch, job_apply_home):
+    monkeypatch.setattr(Applier, "mail_login", lambda self: ("someone@example.com", "an-app-password"))
+    ids = [srv.add_job(url=f"https://careers.fab.example/jobs/{n}", title=f"Technician {n}",
+                       company="Example Fab")["job"]["id"] for n in range(3)]
+    desk = Desk(srv)
+    for job_id in ids:
+        desk.apply([], [job_id], False)
+    a = desk.applier
+    first = a.runs[ids[0]]
+    a._cancel(ids[0])
+    first.status = "running"
+    a._pause(first, "stuck", "Example Fab's site says \u201cToo Many Attempts. Try Again Later.\u201d",
+             code="try_later")
+    first.paused_at -= 3600
+    assert not a._site_free(ids[1]) and not a._site_free(ids[2])
+    desk.apply([], [ids[1]], False)  # (their press on one that is held: it goes)
+    assert a._site_free(ids[1]) and not a._site_free(ids[2])
+
+
+def test_an_employer_that_isnt_named_holds_nobody(srv, monkeypatch, job_apply_home):
+    monkeypatch.setattr(Applier, "mail_login", lambda self: ("someone@example.com", "an-app-password"))
+    a = Applier(srv)
+    first = _waiting(a, srv, 1, "Confidential", "running")
+    second = _waiting(a, srv, 2, "Confidential")
+    a._pause(first, "email_code", "The site emailed you a code.", code="email_code")
+    first.paused_at -= pipeline.MAIL_WINDOW + 1
+    a._note_lost_codes()
+    assert not a._code_holds()["unfound"] and a._code_hold(second) == ""
+
+
+@pytest.mark.parametrize("how", ["let go", "applied", "skipped in the list", "gone"])
+def test_a_lost_codes_hold_ends_with_its_job(srv, monkeypatch, job_apply_home, how):
+    a = Applier(srv)
+    first, two, three, _ = _late(a, srv, monkeypatch)
+    assert not a._site_free(two.job_id)
+    if how == "let go":
+        run(a.skip(first.job_id, let_go=True))
+    elif how == "applied":
+        srv.update_job(first.job_id, status="applied")
+    elif how == "skipped in the list":
+        srv.update_job(first.job_id, status="skipped")
+    else:
+        a._code_holds()["unfound"]["example fab"] = 999999
+    first.status = "skipped"
+    assert a._site_free(two.job_id), two.reason
+
+
+def test_too_many_attempts_never_holds_longer_than_four_hours_whatever_the_file_says(srv, job_apply_home):
+    (config.home() / "code_holds.json").write_text('{"limited": {"example fab": 99999999999}}', encoding="utf-8")
+    until_ = Applier(srv)._code_holds()["limited"]["example fab"]
+    assert until_ <= time.time() + pipeline.LIMITED_HOLD
 
 
 def test_a_code_sent_by_text_holds_the_queue_where_the_desk_is_to_wait_for_you(srv, monkeypatch):

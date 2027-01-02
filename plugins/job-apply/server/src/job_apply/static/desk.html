@@ -4831,8 +4831,13 @@ function renderSide() {
   const workEntries = working.map(workCard);
   if (state.paused) workEntries.push({key: "p", html: `<div class="task small">Paused: ${queued} waiting. Press Carry on with the queue.</div>`});
   // (the jobs waiting their turn, each by its title and company, in a <details> kept open or closed as the person left it)
-  else if (queued) workEntries.push({key: "q" + waiting.map((r) => r.job_id).join(","), html: `<details id="queue-list">
-    <summary>${queued} more waiting their turn</summary><ul>${waiting.map((r) => `<li>${esc(r.title)} · ${esc(r.company)}</li>`).join("")}</ul></details>`});
+  // (one the desk holds back says why, with its own Carry on)
+  else if (queued) {
+    const why = (r) => (r.reason || "").startsWith("Waiting: ") ? r.reason : "", held = waiting.filter(why).length;
+    workEntries.push({key: "q" + waiting.map((r) => r.job_id).join(","), html: `<details id="queue-list">
+    <summary>${queued} more waiting their turn${held ? `, ${held} held (open to see why)` : ""}</summary><ul>${waiting.map((r) => `<li>${esc(r.title)} · ${esc(r.company)}${why(r)
+      ? `<br><span class="small">${esc(why(r))}</span> <button class="link" data-job="${r.job_id}" data-job-act="resume">Carry on</button>` : ""}</li>`).join("")}</ul></details>`});
+  }
   if (!workEntries.length) workEntries.push({key: "idle", html: `<div class="empty"><p>Nothing is being filled. Tick openings and press Apply.</p><a href="#openings">Go to Openings</a></div>`});
   patch($("work"), workEntries);
   const queueList = $("queue-list");

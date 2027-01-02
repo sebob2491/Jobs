@@ -162,6 +162,11 @@ def _kept_as(company: str) -> str:
     return "" if _NO_EMPLOYER.fullmatch(key) else key
 
 
+def _same_name(one: str, other: str) -> bool:
+    key = pipeline._without_legal_ending(one)
+    return bool(key) and key == pipeline._without_legal_ending(other)
+
+
 def _keep_domains(kept: dict[str, list[str]]) -> None:
     config.ensure_home()
     config.write_text_atomic(config.home() / "mail_from.json",
@@ -202,7 +207,10 @@ class MailMixin:
         updating: bool
         _wake: asyncio.Event
 
-        _codes_owed: dict[int, tuple[Run, float]]
+        def _owed(self) -> list[dict[str, Any]]: ...
+        def _codes_meet(self, one: set[str], other: set[str]) -> bool: ...
+        def _senders_likely(self, run: Run) -> set[str]: ...
+        def _looked_out(self, run: Run) -> bool: ...
         def _code_came(self, run: Run) -> None: ...
         def _inbox_holder(self, run: Run) -> Run | None: ...
         def _mail_first(self, run: Run) -> Run | None: ...
@@ -288,32 +296,40 @@ class MailMixin:
             run.employer_mail = frozenset(found)
         return {d for d in allowed | run.employer_mail if d}
 
-    def _named_only(self, run: Run, senders: set[str],
-                    others: Callable[[str, str], bool] | None) -> Callable[[str, str], bool] | None:
-        """`others` (is a mail another job's?), and with it, while another employer's job that asked before this one may
-        still have its code on the way from a shared sender: any mail of that sender's whose subject doesn't name this
-        job's employer. An earlier job's late code never goes into a later one."""
-        since = pipeline._mail_from(run)
-        theirs: set[str] = set()
-        for job_id, (r, at) in list(self._codes_owed.items()):
-            if time.time() - at > pipeline.CODE_HOLD_MOST:
-                del self._codes_owed[job_id]
-            elif (job_id != run.job_id and not self._same_employer(r, run) and pipeline._mail_from(r) < since
-                    and self._wants_code(r)):
-                their = self._mail_senders(r)
-                if mailbox.senders_meet(their, senders):
-                    theirs |= their
-        if not theirs:
-            return others
+    def _others_code(self, run: Run, senders: set[str], others: Callable[[str, str], bool] | None,
+                     doubts: list[str]) -> Callable[[str, str], bool]:
+        """`others` (is a mail another job's?), and with it: a subject that names the employer of another job waiting
+        for a code, or lately asking for one, is that one's (the longest name wins: "Samsung Austin Semiconductor" is
+        not "Samsung"). And where another employer's code from a shared sender was asked for before this one's and may
+        still be coming (the person's press took this one past its wait, that job went on or was skipped, the desk was
+        restarted), a mail that doesn't name this job's employer could be either's: not used, and said (`doubts`)."""
         job = self.srv.tracker().get(run.job_id, with_description=False) or {}
         company = str(run.company or job.get("company") or "")
-        mine = pipeline._employer_names(company) | pipeline._employer_names(pipeline._without_legal_ending(company))
+
+        def names(name: str) -> set[str]:
+            return pipeline._employer_names(name) | pipeline._employer_names(pipeline._without_legal_ending(name))
+
+        mine, since = names(company), pipeline._mail_from(run)
+        owed = [e for e in self._owed() if e["job"] != run.job_id]
+        theirs = {n for c in [e["company"] for e in owed] + [
+            r.company or "" for r in self.runs.values()
+            if r is not run and r.status == "needs_you" and r.need == "email_code"] for n in names(c)} - mine
+        before = [e for e in owed if 0 < since - e["since"] < pipeline.MAIL_WINDOW
+                  and not _same_name(e["company"], company)
+                  and self._codes_meet(set(e["senders"]), senders)]
 
         def not_this_ones(domain: str, subject: str) -> bool:
             if others is not None and others(domain, subject):
                 return True
             said = f" {pipeline.norm(subject)} "
-            return _under(domain, theirs) and not any(f" {m} " in said for m in mine)
+            named = max((n for n in mine | theirs if f" {n} " in said), key=len, default="")
+            if named:
+                return named not in mine
+            for e in before:
+                if not e["senders"] or _under(domain, set(e["senders"])):
+                    doubts.append(e["company"] or "other")
+                    return True
+            return False
         return not_this_ones
 
     def _system_mail(self, run: Run) -> frozenset[str]:
@@ -422,11 +438,11 @@ class MailMixin:
         """_check_mail's look. `handed`: the job's request, with the messages Claude handed back for it."""
         now = time.time()
         if (now - run.mail_checked < pipeline.MAIL_POLL_SECONDS and handed is None
-                or pipeline._mail_waited(run) > pipeline.MAIL_WINDOW):
+                or self._looked_out(run)):  # (a last look is made once the window has ended)
             return
         if run.mail_done and not await self._refused_since(run):
             return
-        if self._inbox_holder(run) is not None:
+        if self._held_by_step(run):
             # another job under way may be bringing on an email of its own this moment, before its pause says from when
             # its email is its own (_check_mail's partition): looked at once that job is past it. Its waits (a reset's,
             # the inbox's own window) don't run on meanwhile: nothing was looked at
@@ -452,6 +468,7 @@ class MailMixin:
                 handed.mails = None
             return
         run.mail_checked = now
+        started = time.time()
         gen = self._inbox_gen  # (a job taking the inbox while this look is under way: what it finds isn't used)
         logged = run.logged
         try:
@@ -512,6 +529,11 @@ class MailMixin:
                      if not r.cut_in and (r.paused_at, r.job_id) > (run.paused_at, run.job_id)]
         floor = 0.0  # (nothing from before this is used)
         if want == "code":
+            # a code another employer's job asked for after this one, from a shared sender, and not typed: what comes
+            # from then on may be that one's, though it was skipped or has gone on since
+            later += [e["since"] for e in self._owed() if e["job"] != run.job_id and e["since"] > since
+                      and not _same_name(e["company"], run.company or "")
+                      and self._codes_meet(set(e["senders"]), senders)]
             # one that waited before it and had its code turned down has what comes from that refusal on
             later += [r.code_refused_at for r in mates if self._turned_down_code(r) and r.code_refused_at > since
                       and (r.paused_at, r.job_id) < (run.paused_at, run.job_id)]
@@ -562,7 +584,9 @@ class MailMixin:
                                                                     if not _under(d, set().union(
                                                                         *mailbox.ATS_MAIL_DOMAINS.values()))))
             before = min(later) if later else None
-            others_mail = self._named_only(run, senders, run.others_mail or None) if want == "code" else None
+            doubts: list[str] = []
+            others_mail = (self._others_code(run, senders, run.others_mail or None, doubts) if want == "code"
+                           else None)
             bound = None
             if login is None:
                 # Gmail's: only what came before another job on the same senders began a step that may email the
@@ -609,7 +633,7 @@ class MailMixin:
         # (Gmail's look worked: an earlier look's trouble is past. Not a saved app password's, which is still said)
         if login is not None or not pipeline._secret("email_password"):
             self.mail_problem = None
-        if (gen != self._inbox_gen and handed is None) or self._inbox_holder(run) is not None:
+        if (gen != self._inbox_gen and handed is None and self._took_since(run, started)) or self._held_by_step(run):
             # (the peek, the lists and the login take seconds: a job that took the inbox meanwhile may have had a code
             # sent that this look found as this one's. Looked at again once that job is past it)
             run.mail_last = "not used: another job began signing in or making an account while the inbox was read"
@@ -620,6 +644,9 @@ class MailMixin:
         run.mail_last = (f"looked for a {want}" + (" in your Gmail, through Claude" if handed is not None else "")
                          + ": " + ("none" if found is None else f"found one from {found.sender}")
                          + f" ({len(boxes)} code box(es) on the page)")
+        if found is None and doubts and not run.mail_doubt:
+            run.mail_doubt = doubts[0]
+            self._log(run, "a code came that may be for another of your applications, so the desk typed nothing")
         if found is None or run.status != "needs_you" or run.need != "email_code":
             return
         if (mailbox.sender_allowed(found.sender, senders)  # (Remove, pressed during the look)
@@ -634,6 +661,17 @@ class MailMixin:
             if handed is not None:  # (what it came to, in the log's own words: never the code)
                 lines = run.log[-(run.logged - logged):] if run.logged > logged else []
                 handed.said = (run.mail_done, "; ".join(lines) if run.mail_done and lines else run.mail_last)
+
+    def _held_by_step(self, run: Run) -> bool:
+        """Is another job under way in a step that may email a code this one's look could take?"""
+        holder = self._inbox_holder(run)
+        return holder is not None and self._codes_meet(self._senders_likely(holder), self._senders_likely(run))
+
+    def _took_since(self, run: Run, at: float) -> bool:
+        """The inbox was taken during a look: by a job whose mail this one could read? (Where it isn't known, yes.)"""
+        took = [self.runs.get(j) for t, j in list(self._inbox_takes) if t >= at and j != run.job_id]
+        return not took or any(r is None or self._codes_meet(self._senders_likely(r), self._senders_likely(run))
+                               for r in took)
 
     async def _refused_since(self, run: Run) -> bool:
         """Did the site turn down the code the desk typed for this job (read from its tab, once it has had a moment to

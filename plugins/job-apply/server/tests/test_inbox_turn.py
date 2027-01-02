@@ -242,6 +242,7 @@ def test_while_a_code_is_on_its_way_no_other_job_of_that_employer_starts_until_i
         first.page.is_closed = lambda: True
     else:  # (never found: the employer isn't asked for another by itself, until the person presses)
         first.paused_at = time.time() - pipeline.MAIL_WINDOW - 5
+        first.mail_looked = time.time()  # (looked for once more as its window ended)
         assert not a._site_free(mate.job_id) and a._site_free(elsewhere.job_id) and mate.reason
         a.by_hand(mate.job_id)
     assert a._site_free(mate.job_id) and (mate.reason == "" or end == "window over")
