@@ -747,7 +747,6 @@ def test_a_resume_named_and_gone_is_theirs_and_a_failure_says_none_of_its_words(
 
 @needs_browser
 def test_setup_shows_it_before_keeping_it(srv, job_apply_home):
-    (job_apply_home / "resume.pdf").unlink()  # (the template names its own folder's resume: none there yet)
     config.profile_path().write_text(config.TEMPLATE_PROFILE.read_text(encoding="utf-8"), encoding="utf-8")
     (job_apply_home / "resume.pdf").unlink()
 
