@@ -107,6 +107,40 @@ def test_a_name_that_may_be_the_placement_is_asked():
     assert answer("Have you ever worked at Example Market?", profile(placed=("Example Market Bakery",))) is None
 
 
+@pytest.mark.parametrize("placed", ["EMK Technology Center", "EMK"])
+def test_a_placement_under_its_short_name_is_never_a_no(placed, monkeypatch):
+    monkeypatch.setattr(a, "employer_aliases", lambda c: ["emk"] if "Example Market" in c else [])
+    assert answer("Have you ever worked for Example Market?", profile(placed=(placed,)),
+                  company="Example Market (EMK)") is None
+    field = {"label": "Internal candidates only: are you staff?", "options": ["I am an external candidate", "Staff"]}
+    assert a._not_staff_choice(field, profile(placed=(placed,)), {"company": "Example Market (EMK)"}) is None
+
+
+def test_a_yes_waits_for_choices_that_couldnt_be_read_and_for_one_of_several():
+    asks = "Have you ever worked at Example Market?"
+    field = {"id": "1", "label": asks, "kind": "combobox", "required": True, "options": []}
+    assert a.resolve_field(field, profile(), {"company": PLACED}, 0) is None
+    assert answer(asks, profile(), options=("Yes", "Yes, as a contractor", "No")) is None
+
+
+@pytest.mark.parametrize("kind", ["a volunteer", "a per diem worker", "an extern", "an independent contractor"])
+@pytest.mark.parametrize("agency", [True, False])
+def test_kinds_of_work_the_lists_never_asked_about_are_asked(kind, agency):
+    asks = f"Have you ever worked for Example Market as {kind}?"
+    assert answer(asks, profile(placed=("Sample Foods",), agency=agency)) is None
+
+
+def test_a_damaged_list_is_no_no():
+    assert answer("Have you ever worked at Example Market?", profile(placed=(PLACED, 7), agency=False)) is None
+
+
+def test_the_placements_are_taken_out_of_reports_as_employers_are(job_apply_home):
+    from job_apply import pipeline, report
+
+    assert "Zyxtech Foods" in report.report_strings(profile(placed=("Zyxtech Foods",)))
+    assert "history.agency_placements" in pipeline._OWN_KEYS
+
+
 def test_the_not_staff_box_and_a_list_of_companies_see_the_placements():
     field = {"label": "Internal candidates only: are you staff?", "options": ["I am an external candidate", "Staff"]}
     assert a._not_staff_choice(field, profile(placed=("Sample Foods",)), {"company": PLACED}) is not None

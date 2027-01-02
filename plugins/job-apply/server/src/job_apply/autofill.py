@@ -1526,7 +1526,10 @@ def _named_here(name: str, company: str) -> bool:
 
 def _may_be_placed(prof: Profile, company: str) -> bool:
     """Whether one of the companies the person was placed at is, or may be, this one."""
-    return any(_named_here(c, company) or _may_be_employer(c, company) for c in _placements(prof) or [])
+    # (and one whose name holds this one's, or a short name of it: "TEL Technology Center" at Tokyo Electron (TEL))
+    own = {norm(re.sub(r"\([^)]*\)", " ", company)), *employer_aliases(company)} - {""}
+    return any(_named_here(c, company) or _may_be_employer(c, company)
+               or any(re.search(rf"(^| ){re.escape(n)}( |$)", norm(c)) for n in own) for c in _placements(prof) or [])
 
 
 def _placed_yes(prof: Profile, job: dict, label: str) -> bool:
@@ -1573,6 +1576,10 @@ _PLACEMENT_WORDS = re.compile(r"sub ?contract\w*|contract\w*|temp|temps|temporar
                               r"placed|placement|assigned|assignments?|intern|interns|interned|internships?")
 
 
+# Kinds of work neither the employers' question nor the placements' asks about: theirs to say either way
+_NEVER_LISTED = re.compile(r"\b(volunteer\w*|externs?|externed|externships?|per diem|independent contractors?)\b")
+
+
 def _no_is_unsaid(prof: Profile, job: dict, label: str, asked: str) -> bool:
     """Is a No to "Have you worked for <this employer> before?" more than the profile says, though no employer of the
     person's is this one? A No is a claim about every job the person ever had, so the desk gives it only where it
@@ -1593,6 +1600,8 @@ def _no_is_unsaid(prof: Profile, job: dict, label: str, asked: str) -> bool:
         return True  # (a list that's whole but names nobody: a profile not filled in yet)
     agency = _fact(prof, "history.agency_or_contract_work")
     placed = _placements(prof)
+    if _NEVER_LISTED.search(asked) or placed is None and prof.get("history.agency_placements") not in (None, "", []):
+        return True  # (and a list of placements with something in it that is no name)
     if agency is True:
         if placed is None or _fact(prof, "history.all_agency_placements_listed") is not True:
             return True  # (a placement through an agency is listed under the agency)
@@ -2542,7 +2551,7 @@ def _not_staff_choice(field: dict, prof: Profile, job: dict) -> str | None:
              + [norm(c) for c in _listed(prof.get("history.previous_employers"))])
     known.append(norm(prof.get("experience.current_company")))
     known += [norm(c) for c in _placements(prof) or []]
-    if any(_may_be_employer(c, company) for c in known if c):
+    if any(_may_be_employer(c, company) for c in known if c) or _may_be_placed(prof, str(job.get("company") or "")):
         return None  # (one that may be this employer: "not staff" is the person's to say)
     fits = []
     for o in field.get("options") or []:
@@ -7020,6 +7029,9 @@ def _choose_from_options(field: dict, prof: Profile, job: dict, ans: Answer, kin
         if plain is None or "equivalen" in section:
             return None
         return Answer(plain, ans.rule)
+    if ans.rule == "previous_employee" and ans.value == "Yes" and not options \
+            and kind in {"select", "radio_group", "listbox", "checkbox_group", "combobox"}:
+        return None  # (a placement's Yes, and its choices not read yet: the menu's may say more, as below)
     if kind in {"select", "radio_group", "listbox", "checkbox_group", "combobox"} and options:
         # a place lookup's entries: the one in the rest of the profile's address ("Chandler,
         # Maricopa, AZ", not "Chandler, Henderson, TX" listed before it)
@@ -7036,8 +7048,10 @@ def _choose_from_options(field: dict, prof: Profile, job: dict, ans: Answer, kin
             chosen = _own_website(ans.value, options, job) \
                 or picked_before(heard_wordings(prof, str(field.get("label") or ""), job), options, job,
                                  _general_heard(prof))
-        if ans.rule == "previous_employee" and ans.value == "Yes" and norm(chosen or "") != "yes":
-            return None  # (a placement's Yes: never a choice that says more, "Yes, as a former employee")
+        if ans.rule == "previous_employee" and ans.value == "Yes" and (
+                norm(chosen or "") != "yes" or sum(norm(o).split()[:1] == ["yes"] for o in options) > 1):
+            return None  # (a placement's Yes: never a choice that says more, "Yes, as a former employee", nor the
+            # plain one beside "Yes, as a contractor")
         if chosen is None and ans.rule == "previous_employee" and ans.value == "No":
             chosen = _neither(options)
         if ans.rule == "us_service" and chosen is not None and _fact(prof, "background.military") is True \

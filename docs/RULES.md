@@ -472,7 +472,8 @@ a shorter line elsewhere, or not having been read.
     having worked at a company before is asked. A listed company is a Yes only where the question's words plainly take
     a placement in ("worked at", "in any capacity, including through an agency"): "employed by", "a former employee",
     one kind of work alone and anything else are asked (`autofill._placed_yes`). Another company is a No only as
-    before (`autofill._no_is_unsaid`), and never for a consultant's, a vendor's or other work the list didn't ask of.
+    before (`autofill._no_is_unsaid`), and never for a consultant's, a vendor's, a volunteer's or other work the list didn't ask of.
+    What it can't tell: a note the site keeps apart from the question ("Direct employees only").
   - A yes or no of the profile's answers only a question put to the person: one about someone else ("Is your spouse a
     U.S. citizen?"), turned round ("Are you not a U.S. citizen?", "Would you have any objection to relocating?") or
     about their authorization's end is asked (`autofill._not_theirs_to_say`).
