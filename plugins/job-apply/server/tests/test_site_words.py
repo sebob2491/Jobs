@@ -529,7 +529,7 @@ def _to_next(srv, tmp_path, site, home, query, steps):  # noqa: F811
     page = page.replace('data-automation-id="pageFooterNextButton">',
                         'data-automation-id="pageFooterNextButton" onclick="location.href=\'review.html\'">')
     (tmp_path / "job.html").write_text(page.replace('<input id="phone" type="text"',
-                                                    '<input id="phone" value="555-0100" type="text"'), "utf-8")
+                                                    '<input id="phone" value="555-0100" type="text"'), encoding="utf-8")
     review_page(tmp_path)
     job = srv.add_job(url=site + "job.html?" + query, title="Clerk", company="Example Market")["job"]
     desk = Desk(srv)

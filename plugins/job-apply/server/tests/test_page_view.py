@@ -133,7 +133,7 @@ def _view_of(srv, path, need="questions", once=None):
 def _look(srv, tmp_path, body, need="questions", once=None):
     """The view of a page holding `body`."""
     path = tmp_path / "look.html"
-    path.write_text(f'<!doctype html><html><body>{body}</body></html>')
+    path.write_text(f'<!doctype html><html><body>{body}</body></html>', encoding="utf-8")
     return _view_of(srv, path, need, once)
 
 
@@ -244,7 +244,8 @@ def test_a_page_that_is_not_in_english_shows_only_its_boxes(srv, tmp_path, lang,
     path.write_text(f'<!doctype html><html lang="{lang}"><body><h2>{title}</h2><form>'
                     '<p role="alert" class="error">Clave Azul-Casa7 no vale</p>'
                     '<p><label for="h">Ciudad</label><input id="h" required aria-invalid="true" '
-                    'aria-describedby="e"><span id="e" role="alert">Azul-Casa7 no vale</span></p></form></body></html>')
+                    'aria-describedby="e"><span id="e" role="alert">Azul-Casa7 no vale</span></p></form></body></html>',
+                    encoding="utf-8")
     got = _view_of(srv, path)
     assert got["headings"] == [] and got["errors"] == [], got
     assert got["note"] == page_view.NOT_ENGLISH and "Azul" not in json.dumps(got), got
@@ -254,6 +255,6 @@ def test_a_page_that_is_not_in_english_shows_only_its_boxes(srv, tmp_path, lang,
 def test_an_english_page_that_says_its_language_shows_its_headings(srv, tmp_path):
     path = tmp_path / "en.html"
     path.write_text(f'<!doctype html><html lang="en-US"><body><h2>Tell us about your work</h2>'
-                    f'<form>{_field("Hobby", "h")}</form></body></html>')
+                    f'<form>{_field("Hobby", "h")}</form></body></html>', encoding="utf-8")
     got = _view_of(srv, path)
     assert got["headings"] == ["Tell us about your work"] and "note" not in got, got

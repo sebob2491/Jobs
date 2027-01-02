@@ -12242,6 +12242,9 @@ def test_undo_of_a_skip_from_before_a_restart_gives_a_begun_job_its_card_back(sr
     assert r is not None and r.need == "check_submit" and r.pressed_before and not applier.tasks
     assert run(applier.unskip(saved)) is None and saved not in applier.runs
     assert srv.get_job(saved)["job"]["status"] == "saved"
+    never = srv.add_job(url="https://example.com/jobs/d", title="Job d", company="Example Co")["job"]["id"]
+    srv.update_job(never, status="in_progress")  # (an Undo from a stale page, on one that isn't skipped)
+    assert run(applier.unskip(never)) is None and never not in applier.runs
     applier.resume(begun)
     assert [j for _, j in applier.tasks] == [begun] and not applier.runs[begun].submit
 

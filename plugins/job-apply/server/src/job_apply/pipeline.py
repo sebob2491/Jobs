@@ -1932,6 +1932,7 @@ class Run:
     # the delete of (never offered again), and every skill row asked about (kept out of reports: the card's alone)
     take_out: dict[str, str] = field(default_factory=dict)
     phone_retried: dict[tuple[Any, ...], set[str]] = field(default_factory=dict)  # refused phones typed again, by page
+    phone_recut: set[tuple[Any, ...]] = field(default_factory=set)  # pages where one cut short was typed once more
     took_out: set[str] = field(default_factory=set)
     # the row whose delete the desk pressed and couldn't tell what came of it, until the page shows it gone: no other
     # row's delete is pressed before that; and whether other rows chosen to go were left for it (said on the next card)
@@ -2290,6 +2291,7 @@ class Run:
                                 "skill_words",
                                 "account_answers", "past_places", "ends_looked", "form_at", "left_wrong",
                                 "employer_mail", "mail_named", "mail_passed", "others_mail", "went_in", "left_page",
+                                "phone_retried", "phone_recut",
                                 "begun_before",
                                 "cards_open", "cards_by_hand",
                                 "agreed", "draft_pages",
@@ -4289,8 +4291,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         review page for the person's Submit), and one sent or marked applied isn't queued again. A
         job that isn't skipped is left as it is."""
         tracker = self.srv.tracker()
-        if tracker.get(job_id, with_description=False) is None:
+        if (job := tracker.get(job_id, with_description=False)) is None:
             raise KeyError(f"No job with id {job_id}")
+        was_skipped = job.get("status") == "skipped"
         run = self.runs.get(job_id)
         # Skipped while the worker was still on it (saving the page it paused on, or mid-step): its
         # step ends first, or it would carry on in the tab Skip closed
@@ -4307,7 +4310,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return self._put_back_let_go(job_id, run)
         before, place = self._before_skip.pop(job_id, (None, None))
         try:
-            return self._put_back(job_id, run, before, place) if run else self._put_back_since(job_id)
+            if run is None and was_skipped:
+                return self._put_back_since(job_id)
+            return self._put_back(job_id, run, before, place)
         finally:
             self._save_queue()
 
@@ -4338,9 +4343,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if not sent and job.get("status") not in ("in_progress", "ready_to_submit") or job.get("status") in FINISHED:
             return None
         need = "check_submit" if sent else "restarted"
-        run = Run(job_id, job.get("title") or "", job.get("company") or "", status="needs_you", need=need, code=need,
-                  reason=RESTART_CHECK if sent else PUT_BACK_SINCE, pressed_before=sent, started=True,
-                  left_at_restart=True, filled_again="step", paused_at=time.time(), idle_since=self.clock())
+        run = Run(job_id, job.get("title") or "", job.get("company") or "", status="needs_you", need=need,
+                  code="check_submit" if sent else "restarted", reason=RESTART_CHECK if sent else PUT_BACK_SINCE,
+                  pressed_before=sent, started=True, left_at_restart=True, filled_again="step",
+                  paused_at=time.time(), idle_since=self.clock())
         self.runs[job_id] = run
         self._note_letter(run)
         self._log(run, "put back: it was skipped before the desk restarted")
@@ -5745,7 +5751,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                       e.said if isinstance(e, browser_module.BrowserHeld) else
                                       f"The desk ran into an error on {where}, so this application stopped. Press Try "
                                       "again. If it stops again, press Report a problem.")
-                        self._log(run, f"stopped on an error: {_error_said(e)}")
+                        self._log(run, f"stopped on an error: {_error_said(e, kind=True)}")
                         broke = isinstance(e, (PlaywrightTimeout, asyncio.TimeoutError))
                         lost = self.srv.browser.lost(run.page) if run.page is not None else ""
                         if lost == "crashed":  # (Playwright: "Page crashed")
@@ -6511,17 +6517,24 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """Type a refused phone number once more in the other plain format (_phone_retries), once a page; never in a
         box the person was in. True where it went in."""
         page = _step_page(data)
-        if page in run.phone_retried:
+        prof = config.Profile.load()
+        again = page in run.phone_retried  # (filled anew since, and the mask cut it anew: once more, no more)
+        cut_ids = {str(f.get("id")) for f in data.get("fields") or [] if autofill.phone_cut(f.get("value"), prof)}
+        if again and (page in run.phone_recut or not cut_ids):
             return False
         hands = self._hears.get(run.job_id)
         places = _places_of(run, data)
         theirs = set(hands.wrote) if hands is not None else set[str]()
         theirs |= {fid for fid, place in places.items() if place in run.went_in.over.hand}
         named: set[str] = set()
-        values = _phone_retries(data, config.Profile.load(), theirs, as_written=as_written, said_invalid=named)
+        values = _phone_retries(data, prof, theirs, as_written=as_written, said_invalid=named)
+        if again:
+            values = {fid: value for fid, value in values.items() if fid in cut_ids}
         if not values:
             return False
-        run.phone_retried[page] = set(values)
+        if again:
+            run.phone_recut.add(page)
+        run.phone_retried[page] = run.phone_retried.get(page, set()) | set(values)
         boxes = [f for f in data.get("fields") or [] if str(f.get("id")) in values]
         run.did("typed", boxes)
         out = await self.srv.fill_form([{"id": fid, "value": value, "again": True} for fid, value in values.items()])
@@ -6532,7 +6545,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                        if fid in typed], data)
         names = ", ".join(clean_label(f.get("label") or "") for f in boxes if str(f["id"]) in typed)
         how = "with its country code" if any(v.startswith("+") for v in values.values()) else "in its digits alone"
-        cut = any(autofill.phone_cut(f.get("value"), config.Profile.load()) for f in boxes)
+        cut = any(str(f.get("id")) in cut_ids for f in boxes)
         why = "cut its end off" if cut else "said it was invalid" if typed <= named else "marked it wrong"
         self._log(run, f"typed your phone number again {how}, as the page {why}: {names}")
         return True
@@ -13917,11 +13930,12 @@ def _code_only_submit(data: dict[str, Any]) -> dict[str, Any] | None:
                  and not a.get("aside") and _CODE_SENDS.match(final_text(a.get("text") or "").strip())), None)
 
 
-def _error_said(e: BaseException) -> str:
-    """An error, as the job's log says it: its kind and its first line (a browser's has a call log after)."""
+def _error_said(e: BaseException, kind: bool = False) -> str:
+    """An error, as the job's log says it: its kind (always, with `kind`: one that stopped a job) and its first line (a
+    browser's has a call log after)."""
     said = f"{type(e).__name__}: " + (str(e).strip().splitlines() or [""])[0][:200]
     # (a list's refusal, in words: never an error's name or a list in code on the page)
-    return plain_error(said) if type(e) in (ValueError, NoMatch, PickedAGroup) else said
+    return plain_error(said) if not kind and type(e) in (ValueError, NoMatch, PickedAGroup) else said
 
 
 def _stop_mark(data: dict[str, Any], text: str) -> tuple:
