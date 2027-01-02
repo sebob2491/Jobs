@@ -590,7 +590,8 @@ class MailMixin:
                          + f" ({len(boxes)} code box(es) on the page)")
         if found is None or run.status != "needs_you" or run.need != "email_code":
             return
-        if not mailbox.sender_allowed(found.sender, self._mail_senders(run)):  # (Remove, pressed during the look)
+        if (mailbox.sender_allowed(found.sender, senders)  # (Remove, pressed during the look)
+                and not mailbox.sender_allowed(found.sender, self._mail_senders(run))):
             run.mail_last = "not used: its sender was removed while the email was read"
             return
         if found.kind == "code":
