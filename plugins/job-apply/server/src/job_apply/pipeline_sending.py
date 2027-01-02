@@ -23,9 +23,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import config, never_reached, pipeline, render
-from .browser import EVERY_WORD
+from .autofill import profile_entries
+from .browser import EVERY_WORD, SAVED_DRAW_WAIT
 from .browser_hands import Hands
 from .never import _never_for_them
+from .pipeline_entries import entry_key
 from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, folded_from_resume, its_file,
                            kept_resume, named, other_files, own_files, page_findings, profile_values, resume_asked,
                            sending_certifies, stand_in, _shows)
@@ -221,6 +223,9 @@ class LookedOver:
     named: bool = False  # the person's name was on it
     asked_who: bool = False  # and a page of it asked for their name, or how to reach them
     they_went_on: bool = False  # their own press took it on from a page before it was looked over (_took_it_on)
+    # The jobs and schools of the profile that a step gone past offered to add, and showed none of: how many of each
+    # kind ("work", "education"), that step's name for them, and how many the profile has (_entries_left)
+    left_out: dict[str, tuple[int, str, int]] = field(default_factory=dict)
     resume_asked: bool = False
     resume_in: bool = False
     by_heading: str = ""  # a resume box one of its pages had only as a heading, by its label (_by_its_heading)
@@ -474,6 +479,46 @@ class SendingMixin:
             over.by_heading, over.noted = label, True
             note_found(self.srv, run.job_id, label)
 
+    async def _entries_left(self, run: Run) -> None:
+        """A step of the application about to be gone past, or the page that sends it: does it offer to add jobs or
+        schools by a button (Oracle's "Add Experience", "Add Education", on a step with no box at all), and show none,
+        where the profile has some? That's remembered for the card (_left_out_look), and holds what the desk would send
+        by itself: an application never goes without the person's work and schooling unsaid. Forgotten once such a
+        section shows an entry: the person's, or one the site read from the resume. Of those the desk began to add
+        itself (pipeline_entries.py), each one not in the list counts, whatever else is there."""
+        prof, over = config.Profile.load(), run.went_in.over
+        part: dict[str, int] = {}
+        has = {"work": profile_entries(prof, "work_history"), "education": profile_entries(prof, "education_history")}
+        wanted = {"work": len(has["work"]), "education": len(has["education"]) - len(run.schools_dropped)}
+        waited, step = 0, 500
+        while True:
+            empty: dict[str, str] = {}
+            there: set[str] = set()
+            for s in await self.srv.browser.entry_sections():
+                lost = [e for e in has[s["kind"]] if (key := entry_key(s["kind"], e)) in run.entries_tried
+                        and key not in run.entries_in and not _names_one([e], s["words"])]
+                if lost:
+                    empty[s["kind"]], part[s["kind"]] = s["heading"], len(lost)
+                    continue
+                if s["filled"] or _AN_ENTRYS_DATES.search(s["words"]) or _names_one(has[s["kind"]], s["words"]):
+                    there.add(s["kind"])
+                else:
+                    empty.setdefault(s["kind"], s["heading"] or ("Experience" if s["kind"] == "work" else "Education"))
+            empty = {kind: where for kind, where in empty.items() if kind not in there and wanted[kind] > 0}
+            if not empty or waited >= SAVED_DRAW_WAIT:
+                break
+            await asyncio.sleep(step / 1000)  # (entries the site kept are drawn a moment after the step)
+            waited += step
+        for kind in there:
+            over.left_out.pop(kind, None)
+        for kind, where in empty.items():
+            some = len([e for e in has[kind] if entry_key(kind, e) in run.entries_in])
+            n = part[kind] if kind in part and some else wanted[kind]
+            over.left_out[kind] = (n, where, wanted[kind])
+        if empty and not over.noted:
+            over.noted = True
+            note_found(self.srv, run.job_id)
+
     async def _past_loading(self, over: LookedOver, data: dict[str, Any]) -> dict[str, Any]:
         """The page once a window over it that says only that the site is loading has gone (the site may still be
         writing over its boxes: SCREEN's reading of a resume, live), or as it is after pipeline.LOADING_WAIT
@@ -680,6 +725,12 @@ class SendingMixin:
             # (once, where a name box shows another's: that box is said already)
             said = any(look.code in ("other_answer", "changed", "profile") and "name" in look.label.lower()
                        for look in boxes_looks)
+            await self._entries_left(run)
+            # (nor those its last page names all of: added since, by the person)
+            left = {kind: n for kind, n in over.left_out.items() if not _names_all(profile_entries(
+                prof, "work_history" if kind == "work" else "education_history"), shown)}
+            if left:
+                looks.append(Look("entries_left_out", why=_left_out_said(left)))
             if not over.named and not said:
                 looks.append(Look("no_name"))
             if way := pipeline._way_in_left(data):
@@ -722,6 +773,41 @@ class SendingMixin:
             self._log(run, f"to look at before it's sent: {looks_said(looks)}")
             run.look_at = lines_said(looks, pipeline._page_name(data))
         return len(run.look_at) if looks else 0
+
+
+# Words only an entry shown has: its dates ("Mar 2019 - Jun 2021", "2019 to present")
+_AN_ENTRYS_DATES = re.compile(r"\b(?:19|20)\d\d\s*(?:[-\u2013\u2014]|to\b)\s*(?:\w+\.?\s+|\d{1,2}/)?(?:(?:19|20)\d\d|"
+                              r"present|current|now)\b", re.I)
+
+
+def _named_by(entry: dict[str, Any], words: str) -> bool:
+    """Do these words name this job, by its title and its employer, or this school?"""
+    names = [entry.get("school")] if entry.get("school") else [entry.get("title"), entry.get("company")]
+    given = [pipeline.norm(n) for n in names if pipeline.norm(n)]
+    return bool(given) and all(f" {n} " in words for n in given)
+
+
+def _names_one(entries: list[dict[str, Any]], words: str) -> bool:
+    said = f" {pipeline.norm(words)} "
+    return any(_named_by(e, said) for e in entries)
+
+
+def _names_all(entries: list[dict[str, Any]], words: str) -> bool:
+    said = f" {pipeline.norm(words)} "
+    return bool(entries) and all(_named_by(e, said) for e in entries)
+
+
+def _left_out_said(left: Mapping[str, tuple[int, str, int]]) -> str:
+    """The profile's jobs and schools a step was gone past without, for the card."""
+    what = {"work": "job", "education": "school"}
+    kinds = [kind for kind in what if kind in left]
+    names = " and ".join(f"{left[k][0]} of your {left[k][2]} {what[k]}s" if left[k][0] < left[k][2] else
+                         f"your {what[k]}" if left[k][0] == 1 else f"your {left[k][0]} {what[k]}s" for k in kinds)
+    one = len(kinds) == 1 and left[kinds[0]][0] == 1
+    where = " and ".join(dict.fromkeys(" ".join(left[k][1].split())[:60].title() if left[k][1].isupper()
+                                       else " ".join(left[k][1].split())[:60] for k in kinds))
+    return (f"{names} {'is' if one else 'are'}n't on this form: add {'it' if one else 'them'} on its step with "
+            f"{where}, or send it without {'it' if one else 'them'}")
 
 
 # (an application the person began earlier, which the site went on with by itself where they were signed in)

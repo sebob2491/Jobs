@@ -3022,6 +3022,115 @@ ENTRIES_JS = r"""
 }
 """.replace("/*PHENOM*/", PHENOM_JS).replace("/*ROW_WORDS*/", ROW_WORDS_JS).replace("/*BOX_NAME*/", BOX_NAME_JS)
 
+# The sections of a step that offer to add a job or a school by a button ("Add Experience" under "Experience"), each: its
+# kind ("work", "education"), the button's words, its heading, the words the section shows between that heading and the
+# next, and whether a box, or an entry's own Edit or Delete, stands there (Browser.entry_sections). A plain "Add" is the
+# kind's only under a heading that says the kind and nothing else
+ENTRY_SECTIONS_JS = r"""
+() => {
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const said = (el) => clean(el.innerText || el.textContent);
+  const follows = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const ADD = /^\W*add\b/i;
+  const OTHER = /\b(?:volunteer\w*|military|references?|skills?|licen[cs]es?|certificat\w*|languages?|gaps?|alerts?|documents?|files?|favou?rites?|cart|list)\b/i;
+  const KINDS = {
+    work: [/\b(?:experience|employment|employer|jobs?|work history|position)\b/i,
+           /^(?:my |your )?(?:(?:work|professional|employment|job) )?(?:experience|history|employment)$/i],
+    education: [/\b(?:education|schools?|degrees?|college)\b/i, /^(?:my |your )?education(?:al)?(?: history| background)?$/i],
+  };
+  const heads = [...document.querySelectorAll('h1, h2, h3, h4, h5, h6, legend, [role="heading"]')].filter((h) => shown(h) && said(h));
+  const level = (h) => Number(h.getAttribute('aria-level') || (/^H(\d)$/.exec(h.tagName) || [])[1] || 3);
+  const buttons = [...document.querySelectorAll('button, [role="button"], a')].filter(shown);
+  const name = (b) => said(b) || clean(b.getAttribute('aria-label'));
+  const adds = buttons.filter((b) => ADD.test(name(b)));
+  const out = [];
+  for (const b of adds) {
+    for (const [kind, [names, section]] of Object.entries(KINDS)) {
+      const words = name(b), before = heads.filter((h) => follows(h, b) && !h.contains(b));
+      const heading = before.filter((h) => section.test(said(h).replace(/[\s*:]+$/, ''))).pop();
+      const own = names.test(words) && !OTHER.test(words);
+      const plain = /^\W*add(?: another| new| more)?\W*$/i.test(words) && heading && heading === before[before.length - 1];
+      if (!own && !plain) continue;
+      if (own && before.length && OTHER.test(said(before[before.length - 1])) && !section.test(said(before[before.length - 1]))) continue;
+      // (from its heading, or the last mark above it, to the next section's)
+      const top = heading || before.filter((h) => level(h) <= 3).pop() || null;
+      const end = heads.find((h) => follows(b, h) && (!top || level(h) <= level(top))) || null;
+      const others = adds.filter((a) => a !== b && name(a) !== words && (!top || follows(top, a)));
+      const start = others.filter((a) => follows(a, b)).pop() || top;
+      const stop = others.find((a) => follows(b, a) && (!end || follows(a, end))) || end;
+      const inside = (el) => (!start || follows(start, el) && !start.contains(el))
+        && (!stop || follows(el, stop) && !el.contains(stop));
+      const lines = [], walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const at = n.parentElement;
+        if (clean(n.textContent) && at && !at.closest('script, style, template, option') && shown(at) && inside(n)
+            && !b.contains(n)) lines.push(clean(n.textContent));
+      }
+      const boxes = [...document.querySelectorAll('input, select, textarea, [role="combobox"], [role="textbox"]')].some((x) => shown(x)
+        && inside(x) && !/^(?:hidden|checkbox|radio|file|button|submit)$/.test(x.type || ''));
+      const edits = buttons.some((x) => x !== b && inside(x)
+        && [name(x), x.getAttribute('aria-label'), x.title].some((t) => /^\W*(?:edit|delete|remove)\b/i.test(clean(t))));
+      out.push({ kind, button: words, heading: heading ? said(heading) : '', words: lines.join('\n'), filled: boxes || edits });
+    }
+  }
+  return out;
+}
+"""
+
+# Oracle's profile step, in the shape its candidate pages draw it (onsemi's and Station Casinos', live): each block holds
+# a .profile-item-container, whose Add button is its "new tile". Given null: its work and education sections, each with its
+# Add's id, the words it shows but the Add's, its boxes' ids, and how much is drawn outside it that a press may have opened.
+# Given a kind: the form an Add of it opened, in the section itself or in the one dialog on show, or null (Oracle's form
+# hasn't been seen: its boxes and buttons are read for what they are; pipeline_entries.py)
+ORACLE_ENTRIES_JS = r"""
+(want) => {
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const said = (el) => clean(el.innerText || el.textContent);
+  const TILE = 'apply-flow-profile-item-tile__new-tile';
+  const KINDS = { education: /^education$/i, work: /^(?:work |professional |employment )?experience$|^(?:work|employment) history$/i };
+  const ids = (els) => els.map((b) => b.getAttribute('data-ja-id') || '').filter(Boolean);
+  const drawn = (root) => [...root.querySelectorAll('input, select, textarea, [role="combobox"]')]
+    .filter((b) => shown(b) && !/^(?:hidden|file|button|submit)$/.test(b.type || ''));
+  // (a tick drawn over its own hidden input counts by the reader's id, on either)
+  const boxes = (root) => ids([...root.querySelectorAll('[data-ja-id]')].filter((b) => !b.matches('button, a, [role="button"]')
+    || b.matches('[aria-haspopup="listbox"], [role="combobox"]')));
+  const sections = [];
+  for (const box of document.querySelectorAll('.profile-item-container')) {
+    const block = box.closest('.apply-flow-block');
+    const title = block && block.querySelector('.apply-flow-block__title');
+    const kind = title && Object.keys(KINDS).find((k) => KINDS[k].test(said(title).replace(/[\s*]+$/, '')));
+    if (kind && shown(block)) sections.push({ kind, box });
+  }
+  const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog')]
+    .filter((d) => shown(d) && !d.querySelector('.profile-item-container'));
+  if (!want) {
+    return sections.map(({ kind, box }) => {
+      const add = [...box.querySelectorAll('button.' + TILE)].filter((b) => shown(b) && !b.disabled && /^\W*add\b/i.test(said(b)));
+      const words = [];
+      const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const at = n.parentElement;
+        if (clean(n.textContent) && !at.closest('script, style, template, option, .' + TILE) && shown(at)) words.push(clean(n.textContent));
+      }
+      return { kind, add: add.length === 1 ? add[0].getAttribute('data-ja-id') || '' : '', words: words.join('\n'),
+               boxes: drawn(box).length, elsewhere: [dialogs.length, drawn(document).length - drawn(box).length,
+                                                     location.href].join(' ') };
+    });
+  }
+  const mine = sections.filter((s) => s.kind === want);
+  if (mine.length !== 1) return null;
+  const root = drawn(mine[0].box).length ? mine[0].box : dialogs.length === 1 && drawn(dialogs[0]).length ? dialogs[0] : null;
+  if (!root) return null;
+  const errors = [...root.querySelectorAll('[role="alert"], [class*="error"]')].filter(shown).map(said).filter(Boolean);
+  return { boxes: boxes(root), errors: errors[0] || '',
+           buttons: [...root.querySelectorAll('button, [role="button"]')].filter((b) => shown(b) && !b.disabled
+             && !b.classList.contains(TILE) && b.getAttribute('data-ja-id'))
+             .map((b) => ({ id: b.getAttribute('data-ja-id'), text: said(b) || clean(b.getAttribute('aria-label')) })) };
+}
+"""
+
 # The boxes of the page on show and its Delete or Remove buttons, counted before an Add is pressed and after
 ROW_COUNT_JS = r"""
   const rowShown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';

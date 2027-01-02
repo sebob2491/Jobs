@@ -64,6 +64,7 @@ from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATI
 from .never import (ANYWHERE, CALLS_OR_TEXTS, EMAILS, FUTURE_ROLES, GATE_OWN, GATE_PAGE, MAIL, NEVER,
                     PARAGRAPH_WORDS, PRECISE, _never_for_them, says_at_will, without_at_will)
 from .pipeline_accounts import AccountsMixin, account_known, note_account
+from .pipeline_entries import EntriesMixin
 from .pipeline_filling import AskedBoxes, FillingMixin
 from .pipeline_letters import LettersMixin
 from .pipeline_mail import MailAsk, MailMixin
@@ -923,6 +924,20 @@ def _forward(a: dict[str, Any]) -> bool:
     reader's step_tab: Phenom's "Review" tab names the last step, on every step: Dutch Bros, the live check of
     Dec 13)."""
     return not a.get("step_tab") and bool(_FORWARD.match(final_text(str(a.get("text") or ""))))
+
+
+# A step of Oracle's application, by its address (Oracle Recruiting Cloud's candidate pages)
+_ORACLE_STEP = re.compile(r"/sites/[^/]+/(?:[^/]+/)*job/[^/]+/apply/section/\d+/?$", re.I)
+
+
+def _apply_step(data: dict[str, Any]) -> bool:
+    """Is this page a step of an application by what it says alone, boxes or none: its number ("step 3 of 4"), or
+    Oracle's address for one (a draft opened again at a step that has only Add buttons)?"""
+    return bool(step_numbers(data)) or oracle_step(str(data.get("url") or ""))
+
+
+def oracle_step(url: str) -> bool:
+    return bool(_ORACLE_STEP.search(urlparse(url).path))
 
 
 _STEP_OF = re.compile(r"\bstep (\d+) of (\d+)\b", re.I)  # a progress bar's place: "current step 3 of 6"
@@ -1794,6 +1809,12 @@ class Run:
     # is made), or only one whose link was opened already (reset_spent: said on a card)
     reset_no_mail: bool = False
     reopened_elsewhere: bool = False  # its sign-in page, opened again, led elsewhere: the job opened again (once a job)
+    # The profile's jobs and schools on Oracle's profile step (pipeline_entries.py), by entry_key: those whose Add was
+    # pressed, whatever came of it (never pressed again), and those seen in the list after; and the kinds of section
+    # whose Add opened nothing
+    entries_tried: set[str] = field(default_factory=set)
+    entries_in: set[str] = field(default_factory=set)
+    entries_off: set[str] = field(default_factory=set)
     schools_dropped: list[str] = field(default_factory=list)  # education blocks deleted (_drop_unfit_school)
     # skill rows the person chose on the card to take out (the box's key: the row's words), those the desk has pressed
     # the delete of (never offered again), and every skill row asked about (kept out of reports: the card's alone)
@@ -2632,7 +2653,7 @@ def _page_info(data: dict[str, Any]) -> dict[str, Any]:
 
 
 # ------------------------------------------------------ the Job Desk's applier
-class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin):
+class Applier(MailMixin, EntriesMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin):
     """Works through queued jobs in the background: up to settings.jobs_at_once at a time (the desk's "Jobs at once"),
     each in a task and a browser tab of its own.
 
@@ -7124,6 +7145,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 continue
             if await self._opened_on_a_list(run, ps, lap) is _Then.STOP:
                 return
+            if lap.kind in ("form", "page"):
+                then = await self._oracle_entries(run, lap)
+                if then is _Then.STOP:
+                    return
+                if then is _Then.AGAIN:
+                    continue
             if lap.kind == "form":
                 then = await self._form_lap(run, ps, lap)
                 if then is _Then.STOP:
@@ -8460,6 +8487,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 ps.pressed_on.pop()
                 run.pass_presses = len(ps.pressed)
                 return then
+        if not account and _forward(lap.action) and (run.seen_form or _apply_step(lap.data)):
+            await self._entries_left(run)
         run.did("pressed", lap.action)
         run.went_in.over.going_on(lap.data)
         before = run.maybe
@@ -9082,6 +9111,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if (then := await self._at_the_press(run, data, follows)) is not _Then.ON:
             return then if then is _Then.STOP else None  # (theirs to press by now, as above)
         run.went_in.over.keep_asked(data)
+        await self._entries_left(run)
         before, been = _step_place(data), {(k[0], k[1], k[4]) for k in ps.pressed if len(k) > 4}
         run.did("pressed", button)
         was = run.maybe
