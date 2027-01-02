@@ -499,7 +499,7 @@ def test_what_reads_as_a_session_ending():
 
 # ------------------------------------------- which mail a job may claim, when that can't be told by its time
 def test_a_link_or_a_reset_wait_takes_no_turn_with_codes(desk):
-    """An earlier job waiting for a password reset's email kept a later one's confirmation link from being looked for."""
+    """An earlier job waiting for a password reset's email kept a later one's link from being looked for."""
     first, second = _mates(desk, 60, 30)
     first.resetting, first.code = True, "reset_pending"
     first.page = tab(SAFE.format(1) + "#link")

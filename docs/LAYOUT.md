@@ -90,7 +90,9 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     (`_restore_job`, `_fill_again`, `_again_later`);
   - `mailbox.py`: emailed codes, and the confirmation and password-reset links (one message's checks, `pick`, shared
     with the messages Claude reads in Gmail for the desk's mail requests: `pipeline_mail.MailAsk`, `mail_requests`,
-    `give_mail`, and `mailwatch.py`, the `job-apply-wait-mail` watch Claude runs in the background);
+    `give_mail`, and `mailwatch.py`, the `job-apply-wait-mail` watch Claude runs in the background). Where one
+    employer's jobs wait on codes together they take turns (`Applier._mail_first`, `_mail_mates`), and which mail each
+    may claim is `pipeline_mail._look_in_mail`'s (docs/RULES.md, Passwords); a link's or a reset's wait takes no turn;
   - `tracker.py`: the SQLite tracker;
   - `never_reached.py`: applications recorded as sent that may never have reached the employer (a press versions before
     0.4.81 made on a posting's own page: Home's notice, "Apply again" and "It went in");
