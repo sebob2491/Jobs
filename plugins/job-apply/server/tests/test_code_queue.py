@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 
 import pytest
 from conftest import open_desk, person_browser
@@ -180,6 +181,16 @@ def test_an_earlier_jobs_late_code_never_goes_into_a_later_one_once_it_has_left(
         desk.applier._holds_read = None  # (read again from the file)
     run(desk.applier._check_mail(second))
     assert desk.used == [] and second.mail_doubt == "Alpha Fab", second.mail_last
+
+
+def test_a_code_sent_as_a_later_jobs_page_loaded_never_goes_into_the_earlier_one(desk, job_apply_home):
+    """(0.4.115's own tests, 1 run in a few: its wait is known only from a moment after its Apply had it sent)"""
+    async def go():
+        first, second = _two_waiting(desk, ago=(200, 15))
+        _mail(desk, second, "222222", ago=20)  # (5 s before the second's step was seen)
+        await desk.applier._check_mail(first)
+        assert desk.used == []
+    run(go())
 
 
 def test_the_longest_employer_name_in_a_subject_says_whose_the_code_is(desk, job_apply_home):
@@ -387,3 +398,129 @@ def test_a_held_job_in_the_queue_says_why_on_the_page_and_carry_on_frees_it(srv,
 
     run(go())
     assert pressed == [job]
+
+
+def _shared_once_there(monkeypatch):
+    """Each job's own site until its Apply leads to the system they share, which alone emails its codes."""
+    def senders(self, r):
+        there = r.page.url if r.page is not None and not r.page.is_closed() else r.url
+        return ({"shared.example"} if r.company == "Example Fab" or "myworkdayjobs" in there or "shared" in there
+                else {f"maker{r.job_id}.example"})
+    monkeypatch.setattr(Applier, "_mail_senders", senders)
+
+
+def _own_site(srv, name, there):
+    url = f"https://careers.{name}.example/job/1"
+    page = (f"<html><body><h1>Tech {name}</h1><p>Posting of a technician job.</p>"
+            f"<a href='{there}'>Apply Now</a></body></html>")
+    return srv.add_job(url=url, title=f"Tech {name}", company=f"Example {name.title()}")["job"]["id"], {url: page}
+
+
+@pytest.mark.parametrize("at_once", [1, 2])
+def test_a_job_that_lands_on_a_code_page_by_surprise_never_loses_its_code_to_an_earlier_one(srv, monkeypatch, at_once):
+    """(the review of 0.4.115: held there, it wasn't seen waiting, and the earlier job took its code)"""
+    there = "https://litho.shared.example/apply/2"
+    inbox, paused, typed = _desk(monkeypatch, lambda r: "x", lambda r, i: None)
+    _shared_once_there(monkeypatch)
+    (fab,) = _jobs(srv, "Example Fab")
+    litho, pages = _own_site(srv, "litho", there + "?code")
+    pages[there] = (Path(__file__).parent / "fixtures" / "site" / "verify-email.html").read_text(encoding="utf-8")
+    applier = Applier(srv)
+    applier.jobs_at_once, applier.dont_wait = at_once, False
+
+    async def go():
+        await _serve_slowly(srv, pages, [], 1.0, {})
+        applier.start()
+        try:
+            applier.enqueue(fab)
+            applier.enqueue(litho)
+
+            def landed():
+                page = applier.runs[litho].page
+                return page is not None and "shared" in page.url
+            await until(landed, timeout=40, about=lambda: applier.runs[litho].log)
+            inbox.append((_found("222222", "shared.example", 1.0), "Confirm Your Identity"))
+            await until(lambda: typed or litho in paused, timeout=40, about=lambda: applier.runs[litho].log)
+            await asyncio.sleep(2)
+        finally:
+            await applier.stop()
+    run(go())
+    assert (fab, "222222") not in typed, typed
+
+
+@pytest.mark.parametrize("at_once", [1, 2])
+def test_jobs_whose_apply_leads_to_the_shared_sign_in_go_back_to_the_queue_with_no_tab(srv, monkeypatch, at_once):
+    """(the review of 0.4.115: each waited in a tab of its own, and every one let the next begin)"""
+    inbox, paused, typed = _desk(monkeypatch, lambda r: "x", lambda r, i: None)
+    _shared_once_there(monkeypatch)
+    (fab,) = _jobs(srv, "Example Fab")
+    pages, ids = {}, []
+    for name in ("litho", "etch", "maker", "works"):
+        there = f"https://{name}.wd1.myworkdayjobs.com/External/job/x/Tech/apply"
+        job_id, page = _own_site(srv, name, there)
+        ids.append(job_id)
+        pages |= {**page, there: _SIGN_IN.format(name)}
+    applier = Applier(srv)
+    applier.jobs_at_once, applier.dont_wait = at_once, False
+
+    async def go():
+        await _serve_slowly(srv, pages, [], 0.05, {})
+        applier.start()
+        try:
+            applier.enqueue(fab)
+            await until(lambda: paused, timeout=40, about=lambda: paused)
+            for job_id in ids:
+                applier.enqueue(job_id)
+            await until(lambda: all(applier.runs[j].mail_seen and applier.runs[j].status == "queued" for j in ids)
+                        and not applier._slots, timeout=60,
+                        about=lambda: [(applier.runs[j].status, applier.runs[j].log[-2:]) for j in ids])
+            await asyncio.sleep(1.5)
+            for r in (applier.runs[j] for j in ids):
+                assert r.status == "queued" and r.page is None and not r.started, r.log
+                assert r.reason.startswith("Waiting: Example Fab's emailed code"), r.reason
+            tabs = [t for t in srv.browser._ctx.pages if not t.is_closed()]
+            assert len(tabs) <= 2, [t.url for t in tabs]
+            assert [j for _, j in applier.tasks] == ids  # (each in its turn still)
+            applier.resume(ids[0])  # (the person's Carry on goes past it)
+            await until(lambda: applier.runs[ids[0]].status not in ("queued", "running")
+                        or ids[0] in applier._slots, timeout=30)
+        finally:
+            await applier.stop()
+    run(go())
+
+
+@pytest.mark.parametrize("begun", ["", "stopped before", "form", "queue paused"])
+def test_a_job_with_anything_begun_waits_in_its_tab_rather_than_go_back(srv, monkeypatch, begun):
+    """(the last look at 0.4.115: a code the desk had typed in the pass before was lost with its tab)"""
+    applier = Applier(srv)
+    monkeypatch.setattr(Applier, "_code_hold", lambda self, r: "Waiting")
+    job = srv.add_job(url="https://careers.litho.example/j/1", title="T", company="Example Litho")["job"]["id"]
+    r = applier.runs[job] = Run(job, "T", "Example Litho", status="running")
+    r.paused_at = time.time() - 30 if begun == "stopped before" else 0.0
+    r.seen_form, applier.paused = begun == "form", begun == "queue paused"
+    assert applier._goes_back(r, pipeline._Pass(began=time.monotonic())) is (begun == "")
+
+
+@pytest.mark.parametrize("pressed", ["skipped", "submitted"])
+def test_a_press_as_a_held_jobs_tab_closes_stands(srv, monkeypatch, pressed):
+    applier = Applier(srv)
+    job = srv.add_job(url="https://careers.litho.example/j/1", title="T", company="Example Litho")["job"]["id"]
+    r = applier.runs[job] = Run(job, "T", "Example Litho", status="running")
+
+    async def close(self, run_):
+        run_.status, run_.reason = pressed, "said"
+    monkeypatch.setattr(Applier, "_close_job_tabs", close)
+    run(applier._back_in_queue(r))
+    assert (r.status, r.reason) == (pressed, "said") and not applier.tasks
+
+
+@pytest.mark.parametrize("kept", [
+    '{"unfound": {"example fab": Infinity}}', '{"unfound": {"example fab": NaN}}', '{"limited": {"example fab": NaN}}',
+    '{"owed": [{"job": 9, "company": "X", "senders": [1, null], "since": 1e999}]}'])
+def test_a_damaged_holds_file_never_stops_the_queue(srv, job_apply_home, kept):
+    (config.home() / pipeline.CODE_HOLDS_FILE).write_text(kept, encoding="utf-8")
+    applier = Applier(srv)
+    job = srv.add_job(url="https://careers.fab.example/j/1", title="T", company="Example Fab")["job"]["id"]
+    applier.runs[job] = Run(job, "T", "Example Fab")
+    assert applier._site_free(job)
+    assert applier._owed() == []

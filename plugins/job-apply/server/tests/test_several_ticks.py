@@ -52,7 +52,7 @@ def test_a_cards_error_is_said_in_plain_words():
     first, second = r.public()["questions"]
     assert first["error"] == "the site's list has no \u201cGraveyard, Split\u201d: pick from its choices", first
     assert first["options"] == ["Days", "Nights"]
-    assert second["error"] == "the box went away"
+    assert second["error"] == "this box didn't respond in time"
 
 
 @pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
