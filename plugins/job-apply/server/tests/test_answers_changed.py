@@ -95,6 +95,7 @@ def test_an_answer_put_right_after_it_went_in_is_looked_at(srv, job_apply_home, 
     r, sent = waits(srv, then=[then])
     assert r.status == "ready" and sent is None, (r.reason, r.log)
     assert len(r.look_at) == 1 and said in r.look_at[0], r.look_at
+    assert r.look_kinds == ["forgotten" if "taken out" in said else "profile"] and "look_kinds" not in r.public()
 
 
 @pytest.mark.parametrize("change", [

@@ -15,6 +15,8 @@ from conftest import browser_available, run
 import job_apply.pipeline as pipeline
 from job_apply import report
 from job_apply.pipeline import Applier, Run
+from job_apply.pipeline_sending import kinds_said, lines_said
+from job_apply.review_check import Look
 
 PIPELINE = Path(pipeline.__file__)
 
@@ -295,3 +297,20 @@ def test_kept_lines_lose_the_runs_own_answers_and_go_with_the_saved_pages(srv, j
     assert "What the desk did" not in report.build(job, None)["preview"]
     run(srv.forget_saved_pages(job_id=job["id"]))
     assert not debug.exists()
+
+
+def test_a_report_says_the_kind_of_each_thing_to_look_at_and_never_its_words(srv):
+    """The card's things to look at before a send hold answers: a report (this process's or another's, from the kept
+    lines) says how many and the code of each, and Claude's desk tool only how many, as before."""
+    looks = [Look("other_answer", "Shift", "Nights only", "Days only", "your profile says"),
+             Look("no_resume"), Look("other_answer", "Shift", "Nights only", "Days only", "your profile says")]
+    job = srv.add_job(url="https://careers.example.com/job/9", title="Technician", company="Example Fab")["job"]
+    r = Run(job["id"], "Technician", "Example Fab", status="ready", reason="On its review page.", log=["filled"],
+            look_at=lines_said(looks, ""), look_kinds=kinds_said(looks, ""))
+    assert len(r.look_at) == len(r.look_kinds) == 2
+    report.keep_lines(Path(job["folder"]) / "debug", report.lines_facts(r))
+    for text in (report.build(job, r)["preview"], report.build(job, None)["preview"]):
+        assert "**To look at before Submit:** 2 (other_answer, no_resume)" in text, text
+        assert "Nights" not in text and "Days only" not in text and "Shift" not in text, text
+    r.status, r.need = "needs_you", "stuck"  # (gone back to a stop: its card lists none)
+    assert "To look at" not in report.build(job, r)["preview"]

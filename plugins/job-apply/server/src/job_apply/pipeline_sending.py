@@ -720,7 +720,8 @@ class SendingMixin:
         looks += await self._agreement_held(run, data) if not looks else []
         if looks:
             self._log(run, f"to look at before it's sent: {looks_said(looks)}")
-            run.look_at = lines_said(looks, pipeline._page_name(data))
+            here = pipeline._page_name(data)
+            run.look_at, run.look_kinds = lines_said(looks, here), kinds_said(looks, here)
         return len(run.look_at) if looks else 0
 
 
@@ -746,6 +747,15 @@ def _as_its_sent(data: dict[str, Any], text: str) -> list[Look]:
     if not pipeline._may_accept_notices() and (why := sending_certifies(text, button, data.get("fields") or [])):
         looks.append(Look("certify", why=f"\u201c{why}\u201d"))
     return looks
+
+
+def kinds_said(looks: list[Look], here: str) -> list[str]:
+    """The kinds of the things lines_said says, one for each line of it: what a problem report may say of them, which
+    the lines, that hold answers, are never in."""
+    kinds: dict[str, str] = {}
+    for look in looks:
+        kinds.setdefault(look.said(here), look.code)
+    return [kinds[line] for line in lines_said(looks, here)]
 
 
 def lines_said(looks: list[Look], here: str) -> list[str]:

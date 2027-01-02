@@ -68,7 +68,7 @@ from .pipeline_letters import LettersMixin
 from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress,
                                SendingMixin, _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit,
-                               lines_said, looks_said, step_numbers, own_press, things_said)
+                               kinds_said, lines_said, looks_said, step_numbers, own_press, things_said)
 from .review_check import (_NAMES_TERMS, ABOUT_WHOLE, MAY_SEND_SAYS, Look, Put, box_agrees, from_the_box_before,
                            goes_on_by, going_on_agrees, going_on_said, names_agreement, signatures_in,
                            takes_it_for_them, waiver_above, window_agrees, words_above, yes_agrees, _shows)
@@ -2018,6 +2018,7 @@ class Run:
     driven: bool = False  # a pass of this run was begun (pipeline_sending.begun_before)
     begun_before: bool = False  # begun before the desk was started, and what was found on it then is forgotten
     look_at: list[str] = field(default_factory=list)  # what to look at before it goes, said on its ready card
+    look_kinds: list[str] = field(default_factory=list)  # and each one's kind (review_check.SAID's), for a report
     # What was agreed to for the person (a notice, a terms gate, an attestation: settings.accept_notices; an account's
     # terms boxes: settings.manage_accounts), each in the words its rules read: {"what", "heading", "button", "words"
     # (their first AGREED_WORDS characters), "choices", "windows", "sha" (sha1 of them all)} (keep_agreed). For the live
@@ -2155,7 +2156,8 @@ class Run:
                                 "filled_with", "wont_take", "wants_resume", "carried_for",
                                 # (the person's answers for this application alone, as typed on its card: never sent
                                 # to the page, which has no use for them, on every poll of the state)
-                                "once", "once_page", "once_boxes", "once_held", "remembered", "ids_typed")},
+                                "once", "once_page", "once_boxes", "once_held", "remembered", "ids_typed",
+                                "look_kinds")},  # (a report's alone)
                 # (its try by itself after the site's error, on its card alone: Try now; and a try called off where its
                 # tab said it went in: I submitted it myself first)
                 "retry_at": self.retry_at if self.status == "needs_you" else 0.0,
@@ -10276,7 +10278,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return
         # what on it the person should look at before it goes; with none, the desk may send it itself (Submit for me)
         looks = await self._to_look_at(run, data)
-        run.look_at = lines_said(looks, _page_name(data))
+        run.look_at, run.look_kinds = lines_said(looks, _page_name(data)), kinds_said(looks, _page_name(data))
         if run.status in ("skipped", "submitted"):  # (meanwhile, by the person)
             return
         if hands is not None:  # (their own press of its Submit, whatever the look at a page going on from it found)
@@ -10464,7 +10466,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return False
         if looks and run.status not in ("skipped", "submitted"):
             self._log(run, f"not sent, to look at first: {looks_said(looks)}")
-            run.look_at = lines_said(looks, _page_name(data))
+            run.look_at, run.look_kinds = lines_said(looks, _page_name(data)), kinds_said(looks, _page_name(data))
             self._call_ready(run, data, True)
         press.looked_over(run.page, data, str((its_submit(data) or {}).get("id") or ""))
         return not looks
@@ -10565,7 +10567,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._they_pressed(run, own.words, own.shown)
             return True
         self._log(run, f"not sent: {HANDS_SAY[why]}")
-        run.look_at = [Look(why).said()]
+        run.look_at, run.look_kinds = [Look(why).said()], [why]
         self._call_ready(run, _rowed(await self.srv.browser.read_again()), True)
         return True
 
@@ -10706,7 +10708,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._log(run, str(result.get("reason") or "not sent"))
             data = _rowed(await srv.browser.read_again())
             if own.held == "changed":
-                run.look_at = [Look("changing").said()]
+                run.look_at, run.look_kinds = [Look("changing").said()], ["changing"]
             return self._call_ready(run, data, own.held == "changed")
         if not result.get("submitted") and run.status in ("skipped", "submitted"):  # (and so not pressed: see there)
             return

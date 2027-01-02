@@ -560,12 +560,12 @@ _AMONG = set("any all of the a an our its their your this these those other one 
              "external auditor auditors agency agencies another job etc and/or not limited to dba directly "
              "indirectly".split())
 # What a question says in capitals that names no employer, besides a page's own words (_PAGE_WORDS)
-_ASKED = set("relative relatives spouse family member members person anyone someone u.s u.s. us usa government federal "
-             "state states city county municipal public agency department military army navy force forces armed reserve "
-             "reserves guard coast marine marines corps union vendor vendors supplier suppliers contractor contractors "
-             "client clients competitor competitors yes no none n/a na other i he she they we you llp plc lp school "
-             "university college covered minor manual machine machines select choose required optional "
-             "answer".split())
+_ASKED = set("relative relatives spouse family member members person anyone someone u.s us usa government federal "
+             "state states city county municipal public agency department military army navy force forces armed "
+             "reserve reserves guard coast marine marines corps union vendor vendors supplier suppliers contractor "
+             "contractors client clients competitor competitors yes no none n/a na other i he she they we you llp plc lp "
+             "school university college covered minor manual machine machines select choose required "
+             "optional answer".split())
 # ... and where one in capitals goes on past its list ("Have You Worked For Acme In The Past?")
 _GOES_ON = set("in on at by to from for with within during since while until if when where who whom whose what which "
                "how why that please have has had was were is are be been do does did can could will would may must "
@@ -943,8 +943,8 @@ def build(job: dict[str, Any], run: Any = None, profile: config.Profile | None =
     with no employer, job title, address or requisition number in the issue or the saved pages, nor any other
     employer the desk knows (_other_employers: its lists', the person's companies file's, and `employers`, the
     tracker's jobs'). `hide`: what else its text takes out, the run's own (_hiding): never from the job's title,
-    employer or address. A run that isn't this job's is never its report's (it carries only its own job's log); with none, what the desk kept of its last pass
-    (keep_lines)."""
+    employer or address. A run that isn't this job's is never its report's (it carries only its own job's log); with
+    none, what the desk kept of its last pass (keep_lines)."""
     if run is not None and getattr(run, "job_id", job.get("id")) != job.get("id"):
         run = None
     # (made where the run isn't, by another process or after the desk's restart: what the desk kept of it)
@@ -995,6 +995,8 @@ def build(job: dict[str, Any], run: Any = None, profile: config.Profile | None =
                   f"**What the desk said:** {said(getattr(run, 'reason', ''))}"]
         if last := last_action_said(getattr(run, "last_action", None), said):
             lines.append(f"**Last action:** {last}")
+        if kinds := _look_kinds(run):
+            lines.append(f"**To look at before Submit:** {len(kinds)} ({', '.join(kinds)})")
         steps = [said(s) for s in log][-40:]
         if steps:
             when = datetime.fromtimestamp(kept.at).strftime(" (kept %Y-%m-%d %H:%M)") if kept and kept.at else ""
@@ -1123,6 +1125,17 @@ def write_stop(folder: Path, facts: dict[str, Any], hide: Iterable[Any] = (),
         return None
 
 
+def _look_kinds(run: Any) -> list[str]:
+    """The kind of each thing the card says to look at before the application goes (Run.look_kinds), as its code alone
+    (review_check.SAID's: "other_answer"): never the words on the card, which hold answers."""
+    from .review_check import SAID
+
+    status, need = getattr(run, "status", ""), getattr(run, "need", "")
+    if status != "ready" and not (status == "needs_you" and need in ("your_submit", "captcha")):
+        return []
+    return [k for k in getattr(run, "look_kinds", None) or [] if isinstance(k, str) and k in SAID]
+
+
 KEPT_LINES = "desk_steps.json"  # in a job's debug/, which goes with its other saved pages (forget_saved_pages)
 KEPT_LINE = 500  # characters of a line kept
 
@@ -1131,6 +1144,7 @@ def lines_facts(run: Any) -> dict[str, Any]:
     """What is kept of a job's last pass for a report made without its run (keep_lines), copied as the pass ends."""
     return {"status": getattr(run, "status", "") or "", "at": round(time.time()),
             "log": [str(line) for line in (getattr(run, "log", None) or [])][-40:],
+            "look_kinds": _look_kinds(run),
             **{k: v for k, v in stop_facts(run).items() if k != "net_error"}}
 
 
@@ -1167,6 +1181,7 @@ def _kept_run(job: dict[str, Any]) -> Any:
         words = {k: kept[k] if isinstance(kept.get(k), str) else "" for k in ("status", "need", "code", "reason")}
         at = kept.get("at")
         return SimpleNamespace(**words, log=log, last_action=kept.get("last_action"),
+                               look_kinds=kept["look_kinds"] if isinstance(kept.get("look_kinds"), list) else [],
                                at=at if isinstance(at, (int, float)) else None)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
