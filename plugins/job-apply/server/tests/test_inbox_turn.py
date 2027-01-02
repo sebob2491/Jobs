@@ -61,6 +61,7 @@ def desk(srv, monkeypatch):
     monkeypatch.setattr(Applier, "_enter_code", enter)
     monkeypatch.setattr(srv.browser, "visit", visit)
     monkeypatch.setattr(srv.browser, "peek", peek)
+    monkeypatch.setattr(srv.browser, "lost", lambda tab: "")
 
     def job(url, company, status="running", **more):
         address = url.format(company.split()[0].lower() if company else "x")
@@ -312,7 +313,7 @@ def test_the_persons_carry_on_on_a_held_card_goes_past_the_wait(desk):
 
 def test_the_others_cards_say_they_wait_for_the_first_and_never_hold_the_queue(desk, monkeypatch):
     a = desk.applier
-    first, second = _mates(desk, 400, 300)
+    first, second = _mates(desk, 100, 60)
     said = ("reading", "Waiting: another Example Market application gets its emailed code first. This one's comes "
                        "after it.")
     assert a.mail_wait(second) == said
@@ -326,8 +327,8 @@ def test_the_others_cards_say_they_wait_for_the_first_and_never_hold_the_queue(d
     assert not second.blocking and second.left
 
 
-def _refused(desk, r, digits="111111"):
-    desk.mail.append(_code(digits, 1))
+def _refused(desk, r, digits="111111", ago=1):
+    desk.mail.append(_code(digits, ago))
     _look(desk, r)
     assert desk.typed[-1] == (r.job_id, digits) and r.mail_done
     r.page.errors = ["The code you entered isn't valid."]
@@ -365,8 +366,8 @@ def test_a_turned_down_code_isnt_typed_again_for_a_job_waiting_alone(desk):
 
 def test_a_refused_code_gives_up_no_mail_from_after_it_to_the_next_job(desk):
     first, second = _mates(desk, 60, 30)
-    desk.mail.append(_code("222222", 0.5))
-    _refused(desk, first)
+    desk.mail.append(_code("222222", 28))  # (come before the first one's was typed: never a newer one of its own)
+    _refused(desk, first, ago=40)
     _look(desk, second)
     assert desk.typed == [(first.job_id, "111111"), (second.job_id, "222222")]
     second.mail_done = False
@@ -452,6 +453,7 @@ def test_a_code_that_isnt_coming_stops_holding_the_other_jobs(desk, monkeypatch,
         if "hidden" in why:
             r.page.shown["fields"] = []
     elif why == "refused":
+        r.desk_code = pipeline._code_mark("111111")  # (the desk typed it)
         _shown(r, errors=["The code isn't valid. Enter a valid code."])
         _ticks(a)
         assert r.blocking  # (a newer one is given a while)
@@ -493,3 +495,139 @@ def test_what_reads_as_a_session_ending():
     for said in ("Your session will expire after 30 minutes without use.", "Enter the code. It expires in 10 minutes.",
                  "Interview session"):
         assert not pipeline._session_ends({}, said), said
+
+
+# ------------------------------------------- which mail a job may claim, when that can't be told by its time
+def test_a_link_or_a_reset_wait_takes_no_turn_with_codes(desk):
+    """An earlier job waiting for a password reset's email kept a later one's confirmation link from being looked for."""
+    first, second = _mates(desk, 60, 30)
+    first.resetting, first.code = True, "reset_pending"
+    first.page = tab(SAFE.format(1) + "#link")
+    desk.mail.append(_code("222222", 5))
+    _look(desk, second)
+    assert desk.typed == [(second.job_id, "222222")] and not second.mail_mate
+
+
+def _pressed_past(desk, a_ago):
+    """A job waits on its code; the person presses Carry on for the one held, which asks for its own."""
+    ap = desk.applier
+    [first] = _mates(desk, a_ago)
+    held = _queued(desk, 9)
+    ap.tasks.append(("apply", held.job_id))
+    assert not ap._site_free(held.job_id)
+    ap.resume(held.job_id)
+    ap.tasks.clear()
+    held.status, held.inbox_since = "running", time.time() - 10
+    _waits(ap, held, blocking=False, left=True, code="email_code")
+    return first, held
+
+
+def test_the_code_of_a_job_pressed_past_the_wait_is_never_the_stuck_ones(desk):
+    first, held = _pressed_past(desk, 300)
+    desk.mail.append(_code("999999", 2))
+    _look(desk, first, held)
+    assert desk.typed == [(held.job_id, "999999")]
+
+
+def test_where_either_could_have_sent_it_a_pressed_jobs_code_is_left_to_the_person(desk):
+    first, held = _pressed_past(desk, 30)
+    desk.mail.append(_code("999999", 2))
+    _look(desk, first, held, first)
+    assert desk.typed == []
+
+
+def test_a_code_long_after_the_next_one_began_is_not_the_stuck_ones(desk):
+    first, second = _mates(desk, 300, 10)
+    desk.mail.append(_code("999999", 2))
+    _look(desk, first, second)
+    assert desk.typed == [(second.job_id, "999999")]
+
+
+def _typed_then_refused_unseen(desk, r):
+    desk.mail.append(_code("111111", 40))
+    _look(desk, r)
+    assert desk.typed[-1] == (r.job_id, "111111")
+    r.desk_at, r.page.errors = time.time() - 20, ["The code you entered isn't valid."]
+    desk.mail.append(_code("333333", 5))  # (Send New Code pressed, and its mail in, before the desk looked)
+
+
+def test_a_new_code_that_came_before_the_desk_saw_the_refusal_is_used(desk):
+    [alone] = _mates(desk, 60)
+    _typed_then_refused_unseen(desk, alone)
+    _look(desk, alone, alone)
+    assert desk.typed[-1] == (alone.job_id, "333333")
+
+
+def test_a_new_code_that_came_before_the_desk_saw_the_refusal_isnt_the_next_jobs(desk):
+    first, second = _mates(desk, 60, 30)
+    desk.mail.append(_code("222222", 28))
+    _typed_then_refused_unseen(desk, first)
+    _look(desk, first, second, first)
+    assert (second.job_id, "333333") not in desk.typed and desk.typed[-1] == (first.job_id, "333333")
+
+
+@pytest.mark.parametrize("standing", ["Code expired? Send a new one.",
+                                      "Didn't get it, or the code has expired? Send New Code",
+                                      "Requesting a new code makes the earlier code invalid.",
+                                      "A code that has expired can't be used."])
+def test_standing_help_is_no_code_turned_down(standing):
+    assert not pipeline._code_refused({}, "Enter the code we sent to your email. " + standing)
+
+
+def test_words_there_before_the_code_went_in_or_with_no_code_typed_turn_nothing_down(desk):
+    said = "Your code is invalid after ten minutes."
+    a, r = _holding(desk)
+    _shown(r, words=said)
+    _ticks(a)
+    r.code_wrong_since = r.code_wrong_since and r.code_wrong_since - pipeline.RELEASE_IDLE - 1
+    _ticks(a)
+    assert r.blocking
+    assert not pipeline._code_refused({}, said, frozenset({said}))
+
+
+def test_a_standing_note_of_a_session_under_a_form_doesnt_keep_it_from_being_past_the_code(desk):
+    ap = desk.applier
+    [r] = _mates(desk, 60)
+    r.pause_sig, r.paused_host = (("x",), ()), "e1.fa.us2.oraclecloud.com"
+    data = {"url": SAFE.format(1) + "/apply", "headings": ["My information"], "errors": [], "actions": [],
+            "fields": [{"kind": "text", "label": label, "id": label, "value": ""}
+                       for label in ("First Name", "Last Name", "Phone", "City")]}
+    assert ap._looks_past(r, data, "My information. If your session has expired, sign in again.")
+    for said in ("If your session has expired, sign in again.",
+                 "Your answers are saved even after your session has ended."):
+        assert not pipeline._session_ends({}, said), said
+
+
+@pytest.mark.parametrize("why", ["crashed", "a day old"])
+def test_a_wait_never_holds_its_employers_others_for_ever(desk, why):
+    """Its window stands still while its looks are held off: a lost tab, or the clock, ends the hold all the same."""
+    ap = desk.applier
+    [r] = _mates(desk, 60)
+    queued = _queued(desk, 9)
+    assert not ap._site_free(queued.job_id)
+    if why == "crashed":
+        desk.srv.browser.lost = lambda page: "crashed" if page is r.page else ""
+    else:
+        r.paused_at -= 86400
+        r.mail_held_at = time.time() - 86400
+    assert ap._site_free(queued.job_id)
+
+
+def test_a_sign_ins_next_page_is_the_person_at_work(desk):
+    ap = desk.applier
+    r = desk.job(SAFE.format(1), "Example Market")
+    _waits(ap, r, need="sign_in")
+    r.paused_at = r.active_at = time.time() - 290
+    for url, box in (("https://a.example/1", "Email"), ("https://sso.example/2", "Password"),
+                     ("https://sso.example/3", "Phone number")):
+        r.page.words = ""
+        r.page.shown = {"url": url, "headings": [], "errors": [], "actions": [],
+                        "fields": [{"kind": "text", "label": box, "id": box, "value": ""}]}
+        run(ap._moved_on(r))
+    assert r.active_at > r.paused_at
+
+
+def test_an_employers_name_with_its_legal_ending_is_the_same_employer(desk):
+    _mates(desk, 10)
+    queued = _queued(desk, 9, "Example Market, Inc.", url="https://careers.example.com/jobs/{0}")
+    assert not desk.applier._site_free(queued.job_id)
