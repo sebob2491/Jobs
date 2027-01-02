@@ -2,7 +2,6 @@
 the terms are on the shipped list of texts that were read, by the sums of their label, words and links, and every part
 of them was read. Made-up pages."""
 
-import asyncio
 import hashlib
 import json
 import subprocess
@@ -103,7 +102,8 @@ READ = {
     "a small drawing": win("<svg width=16 height=16><path d='M0 0'/></svg>" + TERMS),
     "an anchor and a mail address": win(TERMS + "<a href='#s2'>Section 2</a> <a href='mailto:p@example.com'>write</a>"),
     "frames, pictures and links outside it": page(
-        "<iframe srcdoc='<p>w</p>'></iframe><img src=t.png width=300 height=200><a href='d.pdf'>Supporting Documents</a>",
+        "<iframe srcdoc='<p>w</p>'></iframe><img src=t.png width=300 height=200>"
+        "<a href='d.pdf'>Supporting Documents</a>",
         LINK.format("#"), window()),
     "a window linking an agreement by name": win(TERMS + "<a href='https://x.example/arbitration.pdf'>here</a>"),
 }
@@ -186,7 +186,7 @@ def test_the_script_prints_the_sums_the_desk_compares(srv):
 @pytest.mark.parametrize("where", ["beside", "top"])
 @pytest.mark.parametrize("words", ["By clicking Submit you waive your right to a jury trial.",
                                    "By applying you agree that any dispute is decided by binding arbitration."])
-def test_words_outside_the_window_that_say_more_is_agreed_to_leave_the_send_to_the_person(srv, listed, where, words):
+def test_words_outside_the_window_that_say_more_is_agreed_to_leave_the_send_to_the_person(srv, listed, where, words):  # noqa: F811
     listed(extra=LINE)
     drive(srv, agree=True, extra=LINE)
     r, sent, _, _ = drive(srv, extra=LINE, n="2", **{where: f"<p>{words}</p>"})
@@ -221,11 +221,11 @@ def test_a_file_that_cannot_be_written_is_said_not_raised(job_apply_home, monkey
 
 
 @pytest.mark.usefixtures("quick")
-def test_a_press_on_a_stale_card_keeps_nothing(srv, job_apply_home, listed):
+def test_a_press_on_a_stale_card_keeps_nothing(srv, job_apply_home, listed):  # noqa: F811
     listed()
     desk = Desk(srv)
     desk.search.update(status="done", at=10**10)
-    job = srv.add_job(url=fixture_url("site/oracle-terms-box.html"), title="Technician", company="Example Market")["job"]
+    job = srv.add_job(url=address(), title="Technician", company="Example Market")["job"]
 
     async def go():
         await desk.start(port=0, open_browser=False)

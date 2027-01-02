@@ -136,7 +136,7 @@ def test_any_difference_is_the_persons_again(srv, listed, what):
 BAD = {
     "a waiver over two lines": "<div>For any claim I waive any<br>jury<br>trial.</div>",
     "a soft hyphen": "<p>Disputes go to binding arbi\u00adtration.</p>",
-    "a linked program": "<p>I agree to be bound by the <a href='https://x.example/d/123.pdf'>Solutions Program</a>.</p>",
+    "a linked program": "<p>I agree to be bound by the <a href='https://x.example/1.pdf'>Solutions Program</a>.</p>",
     "a picture": "<img src='t.png' alt='Page 2' width=700 height=900>",
     "a group lawsuit": "<p>Any dispute is settled by an umpire, and I will not bring a group lawsuit.</p>",
     "a time limit": "<p>I agree to shorten the time limit for filing a lawsuit to six months.</p>",
