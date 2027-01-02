@@ -466,6 +466,14 @@ a shorter line elsewhere, or not having been read.
       Information"). "Personal Details" or a new section under "Emergency Contact" may be the contact's: asked.
     - Where the page leaves it open, the box is asked. What it can't tell yet, as before: another person's part first
       on a page under a name not on the short list ("Current Supervisor"), or in no word it knows (another language).
+  - Where the person has worked through an agency, as a contractor, a temp or an intern, what companies that was at
+    is theirs alone to list (`history.agency_placements`, never filled in by a model or from a resume) and to call
+    whole (`history.all_agency_placements_listed`, asked again when the list changes on the page); until both are said,
+    having worked at a company before is asked. A listed company is a Yes only where the question's words plainly take
+    a placement in ("worked at", "in any capacity, including through an agency"): "employed by", "a former employee",
+    one kind of work alone and anything else are asked (`autofill._placed_yes`). Another company is a No only as
+    before (`autofill._no_is_unsaid`), and never for a consultant's, a vendor's, a volunteer's or other work the list didn't ask of.
+    What it can't tell: a note the site keeps apart from the question ("Direct employees only").
   - A yes or no of the profile's answers only a question put to the person: one about someone else ("Is your spouse a
     U.S. citizen?"), turned round ("Are you not a U.S. citizen?", "Would you have any objection to relocating?") or
     about their authorization's end is asked (`autofill._not_theirs_to_say`).

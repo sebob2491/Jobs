@@ -1480,6 +1480,8 @@ def _previously_employed(prof: Profile, job: dict, label: str = "") -> str | Non
         # former Texas employee" at Texas Roadhouse, may be another's)
         return None
     said = _worked_here(prof, job, asked)
+    if said in (None, "No") and _placed_yes(prof, job, label):
+        return "Yes"  # (a plain "Yes": a placement there is no "previously employed")
     if former and said == "Yes, currently":
         return None  # (someone there now, asked whether they are a former employee: theirs to say)
     if said is not None and said != "No":
@@ -1504,32 +1506,117 @@ def _contracted_here(prof: Profile, job: dict, label: str = "") -> Any:
     return "No" if _previously_employed(prof, job, label) == "No" else None
 
 
+def _placements(prof: Profile) -> list[str] | None:
+    """The companies the person says an agency, contract, temp job or internship placed them at
+    (history.agency_placements): [] where they say there are none, None where they haven't said, or where an entry isn't
+    a name."""
+    value = prof.get("history.agency_placements")
+    if isinstance(value, str) and value.strip():
+        value = [value]
+    if not isinstance(value, list) or not all(isinstance(c, str) and c.strip() for c in value):
+        return None
+    return [c.strip() for c in value]
+
+
+def _named_here(name: str, company: str) -> bool:
+    """This employer by its name, or by a short name its entry gives it."""
+    return _same_employer(name, company) or any(_employer_key(name) == _employer_key(a)
+                                                for a in employer_aliases(company))
+
+
+def _may_be_placed(prof: Profile, company: str) -> bool:
+    """Whether one of the companies the person was placed at is, or may be, this one."""
+    # (and one whose name holds this one's, or a short name of it: "TEL Technology Center" at Tokyo Electron (TEL))
+    own = {norm(re.sub(r"\([^)]*\)", " ", company)), *employer_aliases(company)} - {""}
+    return any(_named_here(c, company) or _may_be_employer(c, company)
+               or any(re.search(rf"(^| ){re.escape(n)}( |$)", norm(c)) for n in own) for c in _placements(prof) or [])
+
+
+def _placed_yes(prof: Profile, job: dict, label: str) -> bool:
+    """A Yes to "Have you worked for <this employer>?" from a placement: only where the profile says both lists are
+    whole (the employers, and history.agency_placements by history.all_agency_placements_listed), names this company
+    among the placements, and the whole question is one a placement plainly answers (_placement_covered)."""
+    company = str(job.get("company") or "")
+    return (_fact(prof, "history.agency_or_contract_work") is True
+            and _fact(prof, "history.all_employers_listed") is True
+            and _fact(prof, "history.all_agency_placements_listed") is True
+            and any(_named_here(c, company) for c in _placements(prof) or [])
+            and _placement_covered(company, label))
+
+
+# A kind of placement as a question names it (on norm()'s text)
+_A_KIND = (r"(?:(?:as|through|via) )?(?:(?:a|an) )?(?:(?:staffing|temp|temporary|employment) )?(?:agency|agencies|"
+           r"contractor|contract worker|temp|temporary worker|temporary employee|intern)")
+_ANY_KIND = r"(?:in any (?:capacity|way|role|position))"
+_BOTH_WAYS = r"(?:(?:either )?directly or (?:indirectly|(?:through|via) (?:an? )?(?:staffing |temp )?agency))"
+_KINDS_TOO = rf"(?:including {_A_KIND}(?: (?:or|and) {_A_KIND})*)"
+_AGENCY_TOO = rf"(?:including (?:{_A_KIND} (?:or|and) )*(?:through|via) (?:an? )?(?:staffing |temp |employment )?" \
+              rf"agency(?: (?:or|and) {_A_KIND})*)"
+
+
+def _placement_covered(company: str, label: str) -> bool:
+    """Whether the question, whole, asks something a placement at the company makes plainly true: "worked at" it (no
+    kind of work named, or "in any capacity", "including through an agency", "directly or indirectly"), or "worked for"
+    it only with words that take a placement in. Nothing else: "employed", "a former employee", one kind of work alone
+    ("as a contractor": the list doesn't say which kind a placement was), a time, or more said is the person's."""
+    names = {norm(company), norm(re.sub(r"\([^)]*\)", " ", company)), *employer_aliases(company)} - {""}
+    name = "(?:the )?(?:" + "|".join(map(re.escape, names)) + ")|us|this (?:company|organization)|" \
+           "our (?:company|organization)|the (?:company|organization)"
+    tail = r"(?: before| previously| in the past)?"
+    wide = rf"(?: (?:{_ANY_KIND}|{_BOTH_WAYS}|{_KINDS_TOO}|{_AGENCY_TOO}))"
+    takes_in = rf"(?: (?:{_ANY_KIND}|{_BOTH_WAYS}|{_AGENCY_TOO}))"
+    question = (rf"(?:\d+ )?have you (?:ever )?(?:previously |formerly )?worked (?:at (?:{name}){tail}{wide}*|"
+                rf"for (?:{name}){tail}{takes_in}{wide}*){tail}")
+    return bool(re.fullmatch(question, norm(clean_label(label))))
+
+
+# The words of _CONTRACTING the question about the person's placements asks of: an agency, a contract, a temp job, an
+# internship (never a consultancy, a vendor, a lease, a co-op, freelancing: asked)
+_PLACEMENT_WORDS = re.compile(r"sub ?contract\w*|contract\w*|temp|temps|temporar\w*|staffing|agenc(y|ies)|contingent|"
+                              r"placed|placement|assigned|assignments?|intern|interns|interned|internships?")
+
+
+# Kinds of work neither the employers' question nor the placements' asks about: theirs to say either way
+_NEVER_LISTED = re.compile(r"\b(volunteer\w*|externs?|externed|externships?|per diem|independent contractors?)\b")
+
+
 def _no_is_unsaid(prof: Profile, job: dict, label: str, asked: str) -> bool:
     """Is a No to "Have you worked for <this employer> before?" more than the profile says, though no employer of the
     person's is this one? A No is a claim about every job the person ever had, so the desk gives it only where it
     plainly holds: the profile says its list of employers is whole (history.all_employers_listed) and names some; no
     job was through an agency (history.agency_or_contract_work: false where the question asks about a contract, a
-    temp or an agency's placement, an internship; and not true for any question: a placement is listed under the
-    agency, so the employer it placed them at can't be known); and the question reaches no wider than this one
-    employer: no parent, predecessor, sister company or "including ..." (_WIDER), no other organization named
-    beside it (_names_others), none of the person's own employers named in it, this employer named nowhere else in
-    the profile (a job's description, a school's internship), no employer of theirs its entry says it is related to,
-    and no military or government employer the profile doesn't rule out. When in doubt, the question is asked."""
+    temp or an agency's placement, an internship), or, where one was, the profile lists every company a placement was
+    at (history.agency_placements, whole by history.all_agency_placements_listed; else a placement is listed under the
+    agency, so the employer it placed them at can't be known) and the question asks of no other kind of work
+    (_PLACEMENT_WORDS); a company on that list never comes here (_worked_here); and the question reaches no wider than
+    this one employer: no parent, predecessor, sister company or "including ..." (_WIDER), no other organization named
+    beside it (_names_others), none of the person's own employers named in it, this employer named nowhere else in the
+    profile (a job's description, a school's internship), no employer of theirs its entry says it is related to, and no
+    military or government employer the profile doesn't rule out. When in doubt, the question is asked."""
     if _fact(prof, "history.all_employers_listed") is not True:
         return True  # (a work history needn't name every employer: "No" only where the profile says it does)
     past = _profile_employers(prof)
     if not past:
         return True  # (a list that's whole but names nobody: a profile not filled in yet)
     agency = _fact(prof, "history.agency_or_contract_work")
-    if agency is True or _CONTRACTING.search(asked) and agency is not False:
-        return True  # (a placement through an agency is listed under the agency)
+    placed = _placements(prof)
+    if _NEVER_LISTED.search(asked) or placed is None and prof.get("history.agency_placements") not in (None, "", []):
+        return True  # (and a list of placements with something in it that is no name)
+    if agency is True:
+        if placed is None or _fact(prof, "history.all_agency_placements_listed") is not True:
+            return True  # (a placement through an agency is listed under the agency)
+        if any(not _PLACEMENT_WORDS.fullmatch(m.group(0)) for m in _CONTRACTING.finditer(asked)):
+            return True  # (a consultancy, a vendor, a co-op: the list of placements wasn't asked about those)
+    elif _CONTRACTING.search(asked) and agency is not False:
+        return True
+    places = [*past, *(placed or [])]
     rest = _without_employer(label, job)
     if _WIDER.search(norm(rest)) or re.search(r"\b(subsidiar|affiliat)", asked):
         return True  # (its parent, its predecessors, "including ...": no profile can say it's none of those)
     if _names_others(label, job):
         return True  # (an employer of theirs may be one of the others by another name)
     whole = norm(label)
-    if any(re.search(rf"(^| ){re.escape(k)}( |$)", whole) for k in {_employer_key(c) for c in past} if k):
+    if any(re.search(rf"(^| ){re.escape(k)}( |$)", whole) for k in {_employer_key(c) for c in places} if k):
         return True  # (an employer of theirs named in it: "...Freeport-McMoRan, including Phelps Dodge?")
     company = str(job.get("company") or "")
     names = {_employer_key(re.sub(r"\([^)]*\)", " ", company)), *employer_aliases(company),
@@ -1537,7 +1624,7 @@ def _no_is_unsaid(prof: Profile, job: dict, label: str, asked: str) -> bool:
     said = " | ".join(norm(v) for v in _profile_words(prof))
     if any(re.search(rf"(^| ){re.escape(n)}( |$)", said) for n in names):
         return True  # (this employer written somewhere in the profile: "Technician (placed at Micron)")
-    if any(_may_be_employer(c, r) for r in employer_related(company) for c in past):
+    if any(_may_be_employer(c, r) for r in employer_related(company) for c in places):
         return True  # (a job at its parent or predecessor: whether that counts here is the person's to say)
     if _MILITARY.search(asked) or _MILITARY.search(norm(company)):
         if not (_fact(prof, "history.us_military") is False and _said_no(prof, "military")
@@ -1799,6 +1886,9 @@ def _worked_here(prof: Profile, job: dict, asked: str = "") -> str | None:
         # another
         own = norm(re.sub(r"\([^)]*\)", " ", str(job.get("company") or "")))
         if any(re.search(rf"(^| ){re.escape(n)}( |$)", c) for n in {own, *aliases} - {""} for c in past if c):
+            return None
+        # nor where a company an agency placed them at is, or may be, this one (_placed_yes alone says Yes of it)
+        if _may_be_placed(prof, str(job.get("company") or "")):
             return None
         return "No"
     if works_there_now(prof, company):  # (a job now whose name only holds this one's: the person's to say)
@@ -2460,7 +2550,8 @@ def _not_staff_choice(field: dict, prof: Profile, job: dict) -> str | None:
     known = ([norm(e.get("company")) for e in entries]
              + [norm(c) for c in _listed(prof.get("history.previous_employers"))])
     known.append(norm(prof.get("experience.current_company")))
-    if any(_may_be_employer(c, company) for c in known if c):
+    known += [norm(c) for c in _placements(prof) or []]
+    if any(_may_be_employer(c, company) for c in known if c) or _may_be_placed(prof, str(job.get("company") or "")):
         return None  # (one that may be this employer: "not staff" is the person's to say)
     fits = []
     for o in field.get("options") or []:
@@ -2552,6 +2643,8 @@ def _worked_for_listed(field: dict, prof: Profile, job: dict) -> tuple[bool, Any
     employers += _current_employers(prof)
     employers = list(dict.fromkeys(c for c in employers if c))
     company = norm(job.get("company"))
+    if any(_may_be_employer(c, o) for c in _placements(prof) or [] for o in [*orgs, str(job.get("company") or "")]):
+        return True, None  # (a placement at one of them is theirs to say)
     picked: list[str] = []
     others = False
     for c in employers:
@@ -7057,6 +7150,9 @@ def _choose_from_options(field: dict, prof: Profile, job: dict, ans: Answer, kin
         if plain is None or "equivalen" in section:
             return None
         return Answer(plain, ans.rule)
+    if ans.rule == "previous_employee" and ans.value == "Yes" and not options \
+            and kind in {"select", "radio_group", "listbox", "checkbox_group", "combobox"}:
+        return None  # (a placement's Yes, and its choices not read yet: the menu's may say more, as below)
     if kind in {"select", "radio_group", "listbox", "checkbox_group", "combobox"} and options:
         # a place lookup's entries: the one in the rest of the profile's address ("Chandler,
         # Maricopa, AZ", not "Chandler, Henderson, TX" listed before it)
@@ -7073,6 +7169,10 @@ def _choose_from_options(field: dict, prof: Profile, job: dict, ans: Answer, kin
             chosen = _own_website(ans.value, options, job) \
                 or picked_before(heard_wordings(prof, str(field.get("label") or ""), job), options, job,
                                  _general_heard(prof))
+        if ans.rule == "previous_employee" and ans.value == "Yes" and (
+                norm(chosen or "") != "yes" or sum(norm(o).split()[:1] == ["yes"] for o in options) > 1):
+            return None  # (a placement's Yes: never a choice that says more, "Yes, as a former employee", nor the
+            # plain one beside "Yes, as a contractor")
         if chosen is None and ans.rule == "previous_employee" and ans.value == "No":
             chosen = _neither(options)
         if ans.rule == "us_service" and chosen is not None and _fact(prof, "background.military") is True \

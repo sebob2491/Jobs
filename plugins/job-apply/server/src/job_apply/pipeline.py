@@ -14972,7 +14972,8 @@ def _letters(text: Any, shortest: int = 3) -> set[str]:
 # local part, city, employers past and present and schools (three or more)
 _NAME_KEYS = ("personal.first_name", "personal.middle_name", "personal.last_name", "personal.preferred_name",
               "personal.preferred_last_name")
-_OWN_KEYS = ("personal.address.city", "history.previous_employers", "experience.current_company")
+_OWN_KEYS = ("personal.address.city", "history.previous_employers", "history.agency_placements",
+             "experience.current_company")
 
 
 def _personal_words() -> set[str]:

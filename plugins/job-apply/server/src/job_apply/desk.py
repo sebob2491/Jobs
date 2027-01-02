@@ -2347,15 +2347,17 @@ class Desk:
 
     async def profile_fact_view(self, request: Request) -> Response:
         """One of the Common questions card's yes/no facts about the person's background answered ({key, answer}:
-        "Yes", "No", or empty to take the answer out), written to profile.yaml by config.save_profile_fact: only a path
-        of config.PROFILE_FACTS, never another line (this is not the settings route). Answers {"ok": True, "carried"}.
+        "Yes", "No", or empty to take the answer out; the companies a placement was at, a list of names), written to
+        profile.yaml by config.save_profile_fact: only a path of config.PROFILE_FACTS, never another line (this is not
+        the settings route). Answers {"ok": True, "carried"}.
         """
         if not self._allowed(request, api=True):
             return self._forbidden()
         try:
             body = await self._body(request)
             key, answer = body.get("key"), body.get("answer")
-            if not isinstance(key, str) or not (answer is None or isinstance(answer, str)):
+            if not isinstance(key, str) or not (answer is None or isinstance(answer, str)
+                                                or key == config.PLACEMENTS and isinstance(answer, list)):
                 raise ValueError("That question can't be answered here.")
             await asyncio.to_thread(config.save_profile_fact, key, answer)
         except (ValueError, OSError) as e:
