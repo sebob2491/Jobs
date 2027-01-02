@@ -1282,7 +1282,8 @@ def _phone_code(prof: Profile, job: dict) -> str | None:
     written = str(prof.get("personal.phone") or "").strip()
     if written.startswith("+") and not re.sub(r"\D", "", written).startswith(digits):
         return None
-    if not country:
+    # (a phone of another country's than the address: its code alone says which, "+52" in the United States)
+    if not country or digits != "1" and norm(country) in {*_US_NAMES, "canada"}:
         return saved if saved and digits not in _SHARED_CODES else None
     return f"{canonical_country(country)} ({saved or '+1'})"
 

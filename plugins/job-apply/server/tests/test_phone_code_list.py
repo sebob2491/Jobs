@@ -43,3 +43,10 @@ def test_a_placeholder_is_no_change_to_a_saved_draft():
     box = {"id": "1", "kind": "combobox", "label": "Phone Number"}
     _went_changed(run_, [(box, "", "Country code")], {"fields": [box]})
     assert run_.went_in.changed == []
+
+
+def test_another_countrys_phone_is_never_given_the_addresss_code():
+    prof = Profile({"personal": {"phone_country_code": "+52", "address": {"country": "United States"}}})
+    field = {"id": "1", "kind": "combobox", "label": "Country Phone Code", "value": "", "options": CODES}
+    got = plan_autofill([field], prof)["to_fill"]
+    assert [x["value"] for x in got] in ([], ["Mexico (+52)"], ["+52"]), got
