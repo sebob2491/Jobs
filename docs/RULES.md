@@ -127,7 +127,12 @@ a shorter line elsewhere, or not having been read.
   press of theirs is let go, as a Skip lets one go (`Applier.let_go_one`): never the person's own job, nor one that may
   have gone in, nor while a round is on, nor one whose tab isn't just as the desk left it (changed in any way, closed,
   gone with a restart, or anything sent from it or from a tab opened beside it: `Applier._as_left`; a bot check still
-  standing is as left). Home lists it with "Put it back", which fills
+  standing is as left; a tab the desk itself put away to save memory, below, was as left). Of jobs stopped for the
+  person the newest 8 keep their tabs; an older one's is closed (`Applier._put_away_tabs`) only once its stop's page is
+  saved and nothing was done in it for 10 minutes, and never one at or past its review page, one that may have gone
+  in, one the person touched, brought up or can see in front, a sign-in, emailed code, account, bot check or
+  assessment, one holding the queue, watched, queued or under way, or a tab another job shares; where unsure it is
+  kept. Home lists it with "Put it back", which fills
   nothing until their Carry on, and autopilot never takes it again.
   Turning it off takes what it queued and hasn't begun out of the
   queue. It keeps every other rule here as any pass does, never tries another way past a bot check or a refusal (it

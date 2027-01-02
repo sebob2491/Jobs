@@ -3895,7 +3895,16 @@ function renderApHome() {
 // A card's controls (C3): its one main button (primary), at most one next, and the rest in its More menu, each an act
 // key of jobButtons. `flat`: all of them in the line, no menu (the last card of a site that kept refusing: the one card
 // where the person chooses among ways out)
+// A card whose tab was put away to save memory has none to show: its other buttons move up
 function cardActs(r, form) {
+  const plan = stopActs(r, form);
+  if (!r.put_away || r.status !== "needs_you") return plan;
+  const more = (plan.more || []).filter((a) => a !== "show");
+  const main = plan.main === "show" ? plan.next : plan.main;
+  const next = plan.main === "show" || plan.next === "show" ? (main === "resume" ? "" : "resume") : plan.next;
+  return {...plan, main, next, more: more.filter((a) => a !== next)};
+}
+function stopActs(r, form) {
   const letter = r.letter ? ["letter"] : [];
   const tail = (...acts) => [...acts, ...letter, "report"];
   if (r.status === "ready") return {main: "submit", next: "show", more: tail("already", "skip")};

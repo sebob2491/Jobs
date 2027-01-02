@@ -257,6 +257,20 @@ _ANYWHERE_WORDS = re.compile("|".join(f"(?:{NEVER[kind].pattern})" for kind in s
 # A job that went in keeps its tab (its confirmation, for the person to see) while it's among the newest
 # this many: one tab per job adds up over a long queue
 DONE_TABS_KEPT = 3
+# A job stopped for the person keeps its tab while it's among the newest this many; an older one's is put away (closed)
+# once its stop's page is saved and nothing was done in it for PUT_AWAY_IDLE seconds (Applier._put_away_tabs)
+STOPPED_TABS_KEPT = 8
+PUT_AWAY_IDLE = 10 * 60
+PUT_AWAY_EVERY = 30  # seconds between looks for tabs to put away
+# The only stops whose tab may go: what a card's answers or a fresh fill serve just as well. Never a sign-in, an emailed
+# code, a verification, a bot check, an account form, an assessment, or anything at or past the review page and its send
+PUT_AWAY_CODES = frozenset({"questions", "profile_gap", "degree_list", "box_refused_answer", "box_not_filled",
+                            "upload_not_kept", "step_not_saved", "no_step_button", "button_greyed", "no_way_in",
+                            "too_long", "blank_page", "page_not_loaded", "site_error", "site_went_wrong",
+                            "site_unreachable", "site_down", "posting_closed", "application_ended"})
+PUT_AWAY_SAYS = " Its tab was put away to save memory. Carry on opens it again and fills it in again."
+# (a card's words that send the person to a tab that's gone: taken out as it's put away)
+_IN_ITS_TAB = re.compile(r" \([^()]*finish it in its tab and the desk carries on with it, or press Carry on\)")
 AGREEMENT_SAID = 300  # characters of an agreement's own words said on the card that leaves it to the person
 PAGE_WORDS = 200_000  # characters of a page read for what stands above a box; a longer page isn't read whole
 ABOUT_SAID = 400  # characters of the words above a box that says little, on its question card (their end)
@@ -1874,6 +1888,11 @@ class Run:
     left_mark: tuple = ()
     left_tabs: list[Any] = field(default_factory=list)
     left_at: float = 0.0  # (when, by time.monotonic())
+    # its stop's page was saved for a report (_save_stop); how often the tools had taken its tab by then (Browser.acts);
+    # and its tab put away since to save memory (_put_away_tabs): Carry on opens the job again
+    stop_saved: bool = False
+    left_acts: int = -1
+    put_away: bool = False
     active_at: float = 0.0  # when its paused tab last changed: someone at work in it
     captcha: bool = False  # paused on a bot check or CAPTCHA (the person's to solve): marked so on the desk
     tab_mark: int = 0  # what its paused tab looked like then (address and box values)
@@ -2143,6 +2162,7 @@ class Run:
                                 "turn_held", "pass_mono", "watch_for", "carried", "carried_from",
                                 "carried_stop", "carried_mark", "carried_prior",
                                 "review_retyped", "idle_since", "idle_seen", "left_mark", "left_tabs", "left_at",
+                                "stop_saved", "left_acts",
                                 "maybe_sent", "maybe_from",
                                 "maybe_email", "maybe_theirs",
                                 "maybe_at", "maybe_said", "maybe_yours", "maybe_step", "step_theirs", "filled_again",
@@ -2751,6 +2771,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # jobs that paused for the person's hands while they were at another job's: theirs next, its tab brought up then
         self._behind: set[int] = set()
         self._shown: set[int] = set()  # jobs whose tab the person brought up themselves (focus)
+        self._put_away_at = 0.0  # when stopped jobs' tabs were last looked over (_put_away_tabs; time.monotonic())
         # the jobs under way waiting between their steps (_hold_for_site, _take_inbox)
         self._waiting: set[int] = set()
         # how many times a job has taken the inbox: a look in it begun before another did isn't used (_check_mail)
@@ -3847,8 +3868,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         own too, isn't heard at every stop, and a page may show nothing of it, so a tab that has changed in any way or
         sent anything, was closed, went with a restart or can't be read says no. A bot check still standing may be
         drawn anew, but what was sent or opened beside it counts the same. One never opened has no tab."""
-        if run.page is None and not run.started and not run.left_at_restart:
-            return True
+        if run.page is None and (run.put_away or not run.started and not run.left_at_restart):
+            return True  # (put away only while it was as the desk left it, and nothing can be done in a closed tab)
         if not run.left_mark:
             return False
         why = await self._touched_since_stop(run, run.left_mark, run.left_tabs)
@@ -3875,9 +3896,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
     @tally.timed("save")
     async def _mark_as_left(self, run: Run) -> None:
-        """Its tab as the pass just ended leaves it (_as_left): autopilot's job that now waits for the person."""
+        """Its tab as the pass just ended leaves it (_as_left, _put_away_tabs): a job that now waits for the person."""
         run.left_mark, run.left_tabs, run.left_at = (), [], time.monotonic()
-        if run.by != "autopilot" or run.status not in ("needs_you", "ready") or run.page is None:
+        if run.status not in ("needs_you", "ready") or run.page is None:
             return
         with contextlib.suppress(Exception):  # (one that can't be read is never let go)
             run.left_mark = _stop_mark(*await self.srv.browser.peek(run.page, LEFT_CHARS))
@@ -5135,6 +5156,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._letters_retry()
         await self._retry_due()  # (a job stopped on the site's error, its try by itself due: back in the queue)
         self._again_due()
+        if time.monotonic() - self._put_away_at >= PUT_AWAY_EVERY:
+            self._put_away_at = time.monotonic()
+            await self._put_away_tabs()
         # (and after every await below: an update's hold set meanwhile ends the tick there, nothing begun or put in)
         if self.updating:
             return
@@ -5326,6 +5350,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.pass_steps = set()
         run.no_answer = False
         run.left_mark, run.left_tabs = (), []  # (a new pass: how it leaves its tab is seen as it ends)
+        run.stop_saved, run.left_acts = False, -1
         run.last_action = None  # (a new pass: a stop's record never names what an earlier one did)
         ended_as: tuple[str, str, str, str] | None = None  # (how its pages ended, before its stop's page was saved)
         try:
@@ -5348,6 +5373,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     ended_as = (run.status, run.need, run.reason, run.code)
                     await self._strict(self._save_stop(run))
                     await self._keep_stop_boxes(run)
+                    if run.page is not None:
+                        run.left_acts = self.srv.browser.acts(run.page)  # (the desk's own last use of it)
                 except asyncio.CancelledError:
                     cancelled = cut = True
                     raise
@@ -5774,6 +5801,94 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     with contextlib.suppress(Exception):
                         await tab.close()
             run.page = None
+
+    async def _put_away_tabs(self) -> None:
+        """Close the tabs of jobs stopped for the person, but the newest STOPPED_TABS_KEPT (a long run left dozens
+        open, and a laptop short of memory). The job stays on its card, its questions answered there, and Carry on
+        opens it again. One pass, which raises no window; each tab only where it's surely nothing of the person's and
+        nothing in progress (_may_put_away, and the tab itself looked at: whatever can't be told keeps it), and closed
+        under the browser's lock, so never in the middle of a press."""
+        if self.updating or self._in_round():
+            return
+        stopped = sorted((r for r in self.runs.values() if r.status == "needs_you" and r.page is not None
+                          and not self.srv.browser.lost(r.page)), key=lambda r: r.paused_at, reverse=True)
+        closed = False
+        for run in stopped[STOPPED_TABS_KEPT:]:
+            try:
+                closed = await self._put_away(run) or closed
+            except Exception:  # (its tab stays)
+                logging.getLogger(__name__).warning("couldn't put job %s's tab away", run.job_id, exc_info=True)
+        if closed:
+            self._save_queue()
+
+    async def _put_away(self, run: Run) -> bool:
+        if not self._may_put_away(run):
+            return False
+        browser, page, stop = self.srv.browser, run.page, (run.paused_at, run.left_at)
+        if await self._touched_since_stop(run, run.left_mark, run.left_tabs) or await browser.acted(page) is True:
+            return False
+        data, _ = await browser.peek(page)
+        if any(isinstance(f, dict) and f.get("kind") == "password" for f in data.get("fields") or []):
+            return False  # (a sign-in or an account's form)
+        others = [t for r in self.runs.values() if r is not run for t in [r.page, *r.opened_tabs] if t is not None]
+        tabs = browser.job_tabs(run.job_id, page, others)
+        if await self._person_sees(tabs):
+            return False
+        await self._drop_mark(run)
+        async with browser._lock:  # (a press holds it: never closed in the middle of one)
+            # (all of it again: a press of the person's or a pass may have come while the tab was read)
+            if run.page is not page or stop != (run.paused_at, run.left_at) or not self._may_put_away(run):
+                return False
+            for tab in tabs:
+                with contextlib.suppress(Exception):
+                    await tab.close()
+        run.page, run.put_away, run.stop_boxes, run.left_page = None, True, None, None
+        run.reason = _IN_ITS_TAB.sub("", run.reason) + PUT_AWAY_SAYS
+        self._log(run, "its tab was put away to save memory")
+        return True
+
+    def _may_put_away(self, run: Run) -> bool:
+        """What the desk knows of a stopped job that lets its tab go (the tab itself is looked at too: _put_away)."""
+        browser = self.srv.browser
+        if (run.status != "needs_you" or run.need not in ("questions", "stuck") or run.code not in PUT_AWAY_CODES
+                or run.page is None or browser.lost(run.page) or not run.stop_saved or not run.left_mark
+                or browser.acts(run.page) != run.left_acts
+                or time.time() - max(run.paused_at, run.active_at) < PUT_AWAY_IDLE):
+            return False
+        # under way, queued, holding the queue, watched for the person's act, or shown to them
+        if (run.blocking or run.watched() or run.job_id in self._slots or run.job_id in self._driving
+                or run.job_id in self._correcting or run.job_id in self._behind or run.job_id in self._shown
+                or run.job_id == self.round_job or any(task[1] == run.job_id for task in self.tasks)):
+            return False
+        # a try of the desk's own to come, or a step of an account or an email
+        if (run.again_at or run.retry_at or run.retry_on_start or run.site_gave_up or run.auto_trying
+                or run.try_later or run.email_step or run.account_page or run.wall or run.captcha):
+            return False
+        # it may have gone in
+        if (run.sending or run.submit_pressed or run.submit_unsent or run.pressed_before or run.maybe_sent
+                or run.may_have_sent or run.maybe_in or run.seen_sent or run.looks_sent or run.thanked
+                or run.led_off or run.filled_again == "step" or self._may_be_sent_since(run, run.left_at)):
+            return False
+        # the person's hands on it
+        if _persons_hands(run) or run.in_their_hands or run.cards_by_hand:
+            return False
+        # (a tab another job shares)
+        theirs = [t for r in self.runs.values() if r is not run
+                  for tab in [r.page, *r.opened_tabs] if tab is not None for t in browser.lineage(tab)]
+        return not any(t in theirs for t in browser.lineage(run.page))
+
+    async def _person_sees(self, tabs: list[Any]) -> bool:
+        """Is one of these tabs the one shown in front of its window? Only a window on the screen has one; a tab that
+        can't be asked counts as shown."""
+        if config.Profile.load().settings.headless:
+            return False
+        for tab in tabs:
+            try:
+                if await browser_module._bounded(tab.evaluate("document.visibilityState"), 5) != "hidden":
+                    return True
+            except Exception:
+                return True
+        return False
 
     def _stop_for_what_is_left(self, run: Run, gaps: str, pending: list[dict[str, Any]],
                                missing_files: list[dict[str, Any]], gap_code: str = "profile_gap") -> bool:
@@ -6622,6 +6737,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             # (stop.json: a record only, written off the event loop)
             await asyncio.to_thread(report.write_stop, debug / f"{stamp}-{STOP}", report.stop_facts(run),
                                     self._report_hidden(run))
+            run.stop_saved = (debug / f"{stamp}-{STOP}" / "page.html").is_file()
         except Exception:
             logging.getLogger(__name__).warning("couldn't save the page job %s stopped on", run.job_id, exc_info=True)
 
@@ -6682,6 +6798,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if why == "crashed":
                 with contextlib.suppress(Exception):
                     await run.page.close()  # its "Aw, Snap!" page: the new tab takes its place
+        elif run.put_away:
+            self._log(run, "its tab had been put away, so I opened the job again in a new tab: its application "
+                      "starts over")
+        run.put_away = False
         run.page = await srv.browser.new_tab()
         return await self._open_here(run)
 
