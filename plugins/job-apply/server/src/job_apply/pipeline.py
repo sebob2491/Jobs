@@ -9312,7 +9312,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         "reload the page in the desk's browser window (later, if it's still so), then press Carry on.",
                         code="site_went_wrong")
             return _Then.STOP
-        if not ps.pressed and not run.seen_form and not run.pressed_before \
+        # (a box for job news may have read as a form on the posting's page as it was opened)
+        if not ps.pressed and (run.opened_fresh or not run.seen_form) and not run.pressed_before \
                 and _names_it_alone(run.title, data, text) \
                 and _names_it_alone(run.title, data, full or await srv.page_text(40000)):
             # a posting drawn without its job: its tab's title names it, and only the site's menu, banner and footer
@@ -14007,7 +14008,8 @@ def _names_it_alone(job_title: str, data: dict[str, Any], text: str) -> bool:
     title = norm(job_title)
     return bool(title and title in norm(data.get("title") or "") and title not in norm(text)
                 and not any(_action_in(a) for a in data.get("actions") or [])
-                and not any(f.get("required") or f.get("kind") == "file" for f in _app_fields(data)))
+                and len(boxes := _app_fields(data)) <= 1 and not any(f.get("required") or f.get("kind") == "file"
+                                                                     for f in boxes))
 
 
 def _nothing_drawn(data: dict[str, Any], text: str, job_title: str = "") -> bool:
