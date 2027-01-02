@@ -5,6 +5,8 @@ from conftest import browser_available, fixture_url, run
 from test_pipeline import manage_accounts, saved_password, state, until
 
 from job_apply import pipeline
+from job_apply.autofill import resolve_field
+from job_apply.config import Profile
 from job_apply.pipeline import Applier
 
 pytestmark = pytest.mark.skipif(not browser_available(), reason="no browser")
@@ -81,3 +83,50 @@ def test_the_sites_error_after_a_check_is_not_loaded_again(srv, monkeypatch, job
     assert loads == 1, (loads, r.log)
     assert r.code == "site_blocks" and r.no_retry, (r.code, r.reason)
     assert "error after its check" in r.reason and "later" in r.reason, r.reason
+
+
+def _filled(srv, monkeypatch, job_apply_home, page, read):
+    """The desk's run of a fixture to its stop, and what `read` finds in the page then."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    job = srv.add_job(url=fixture_url(page), title="FSE", company="Example Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r, await r.page.evaluate(read)
+        finally:
+            await applier.stop()
+
+    return run(go())
+
+
+def test_sponsorship_defined_in_the_question_is_answered(srv, monkeypatch, job_apply_home):
+    r, value = _filled(srv, monkeypatch, job_apply_home, "site/oracle-sponsorship-defined.html", "() => q.value")
+    assert value == "No", (value, r.reason, r.log)
+
+
+MEANS = "Will you now or in the future require sponsorship? By sponsorship we mean an employer filing for a work visa "
+
+
+@pytest.mark.parametrize("label", [
+    MEANS + "on your behalf, so that you are authorized to work in the U.S.",
+    MEANS + "on your behalf, or a petition to obtain or maintain your work authorization, such as H-1B.",
+])
+def test_a_definition_saying_what_the_visa_is_for_is_the_same_question(label):
+    assert _sponsors(label) is not None
+
+
+@pytest.mark.parametrize("label", [
+    MEANS + "on your behalf. Are you authorized to work in the U.S.?",
+    MEANS + "for you or your family members.",
+])
+def test_a_sponsorship_question_that_may_ask_something_else_is_left(label):
+    assert _sponsors(label) is None
+
+
+def _sponsors(label):
+    profile = Profile({"work_authorization": {"requires_sponsorship": False, "authorized_to_work_us": True}})
+    return resolve_field({"kind": "combobox", "label": label, "id": "x", "required": True}, profile, {}, 1)

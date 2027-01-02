@@ -3095,10 +3095,21 @@ def _export_choice(field: dict, prof: Profile, label: str) -> str | None:
     return None
 
 
+# A question's own definition of "sponsorship" ("By sponsorship we mean an employer filing for a work visa on your
+# behalf..."), and the words in it that say what the visa is for: they ask nothing about being authorized now
+_SPONSORSHIP_DEFINED = re.compile(r"\bsponsorship,? (?:we mean|means|refers to)\b", re.I)
+_VISA_IS_FOR = re.compile(r"\b(?:to (?:obtain|extend|maintain)(?: or (?:obtain|extend|maintain))? your (?:work authori"
+                          r"[sz]ation|authori[sz]ation to work|employment eligibility)|so that you are (?:legally )?"
+                          r"authori[sz]ed to work)\b", re.I)
+
+
 def _sponsorship(prof: Profile, job: dict, label: str = "") -> Any:
     """Will the person need sponsorship? Not answered when the same question also asks whether
     they're authorized ("Are you authorized … and will you require sponsorship?"), which a
     single Yes or No can't answer both halves of."""
+    defined = _SPONSORSHIP_DEFINED.search(label)
+    if defined and "?" not in label[defined.end():]:  # (a question after the definition is its own)
+        label = label[:defined.end()] + _VISA_IS_FOR.sub(" ", label[defined.end():])
     rest = _FOR_AUTHORIZATION.sub(" ", norm(label))
     if re.search(_AUTHORIZED, rest) or _ABLE_NOW.search(rest):
         return None
