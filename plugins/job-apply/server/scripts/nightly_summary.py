@@ -230,6 +230,7 @@ CODE_WHY: dict[str, tuple[str, str]] = {
     "skill_theirs": ("A skill you chose to take out is still there", "Delete it on the form, then press Carry on"),
     "resume_not_remade": ("The resume the desk made couldn't be made again", "Close the file, press Carry on"),
     "step_not_saved": ("Step not saved", "Being looked into"),
+    "page_hung": ("The page stopped answering", "Reload it, then press Carry on"),
     "not_ready": ("Not ready to send: something is missing", "Add it in the desk's browser window, then Carry on"),
     "no_step_button": ("No step button found", "Being looked into"),
     "button_greyed": ("Step button greyed out", "Being looked into"),
