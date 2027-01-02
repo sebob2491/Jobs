@@ -2548,7 +2548,13 @@ def _asks_said(asks: list[dict[str, Any]]) -> str:
         + (" What's asked about one past job or school is for this application only." if any(of_one) else "")
         + (" What's asked about one row of the form is for this application only."
            if any(q.get("twin") for q in asks) else ""))
-    return (f"{_count(len(asks), 'question')} your profile doesn't answer. Answer {them} here: the desk fills "
+    # (a box left to them over what it agrees to isn't one their profile is short of: the sentence that holds it is
+    # quoted on the card)
+    agreeing = sum(bool(q.get("theirs")) for q in asks)
+    why = (f"{len(asks)} {'box is' if len(asks) == 1 else 'boxes are'} yours to agree to" if agreeing == len(asks)
+           else f"{_count(len(asks), 'question')} your profile doesn't answer"
+           + (f" ({agreeing} of them yours to agree to)" if agreeing else ""))
+    return (f"{why}. Answer {them} here: the desk fills "
             f"{them} in{keeps}"
             + (f" {'It is' if len(asks) == 1 else 'They are'} optional: to leave {them} empty, press "
                "Save and carry on." if optional else ""))
@@ -10106,7 +10112,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             else:
                 above[fid] = words_above(words, box, AGREED_WORDS, apart)
         attest = {fid: value for fid, value in attest.items() if fid not in theirs}
-        pending = [{**q, "about": why} if (why := theirs.get(str(q.get("id")))) else q for q in pending]
+        pending = [{**q, "about": why, "theirs": True} if (why := theirs.get(str(q.get("id")))) else q
+                   for q in pending]
         if not attest:
             return pending
         run.did("picked", [q for q in pending if q["id"] in attest])
@@ -10180,7 +10187,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                             or waiver_above(words, box, others)):
                         # (the sentence, and beside it the words just above the box, which it may not be among)
                         near = q.get("about") or ""
-                        q = {**q, "about": near if said in near else f"{said} \u2026 {near}" if near else said}
+                        q = {**q, "about": near if said in near else f"{said} \u2026 {near}" if near else said,
+                             "theirs": True}
             elif q.get("kind") == "checkbox" and q.get("id") and not q.get("about") and _NAMES_TERMS.search(label):
                 # (its terms are in a window its link opens, on no page the person has seen: what they agree to. The
                 # page is read once for all of these: none of the looks is used up)
@@ -10188,7 +10196,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     page = page or await self._box_page()
                     box = page[1].get(str(q["id"]))
                     if box is not None and (said := window_agrees(list(page[1].values()), box, page[2])):
-                        q = {**q, "about": f"Its terms say: {said}"}
+                        q = {**q, "about": f"Its terms say: {said}", "theirs": True}
             out.append(q)
         return out
 

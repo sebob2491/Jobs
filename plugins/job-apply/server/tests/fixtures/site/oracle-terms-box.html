@@ -1,0 +1,104 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Job application form</title>
+<style>
+.input-row__hidden-control { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.input-row { display: block; position: relative; }
+.apply-flow-input-checkbox { display: flex; align-items: flex-start; gap: 12px; }
+.apply-flow-input-checkbox__button { display: inline-block; width: 22px; height: 22px; border: 2px solid #555; flex: none; }
+.apply-flow-input-checkbox__button--checked { background: #06c; }
+</style></head>
+<body>
+<!-- an Oracle site's first step with a required terms box whose label's link opens a window that already stands in the
+     page, hidden, after the box (a grocer's, made up; its words are the fixture's own). ?extra= adds a line to them -->
+<h1>Job application form</h1>
+<div id="step">
+<form id="f" onsubmit="return false">
+<label for="em">Email Address *</label> <input id="em" type="email" required>
+<button type="button">Communicate by phone instead</button>
+<legal-disclaimer class="quick-apply-flow-verify-method__message-container">
+<label class="input-row legal-disclaimer-container" for="legal-disclaimer-checkbox" aria-labelledby="agreements-checkbox-label">
+  <input type="checkbox" class="input-row__hidden-control" id="legal-disclaimer-checkbox" required
+         aria-labelledby="legal-disclaimer-checkbox-label" aria-describedby="legalDisclaimerErrorMessage">
+  <span class="apply-flow-input-checkbox" id="legal-disclaimer-checkbox-label">
+    <span class="apply-flow-input-checkbox__button" id="sq"></span>
+    <span class="apply-flow-input-checkbox__label">I agree with the <a href="#" id="legal-disclaimer-link"
+      aria-haspopup="true">Terms and Conditions and Applicant Privacy Notice</a></span>
+  </span>
+</label>
+<p id="legalDisclaimerErrorMessage"></p>
+</legal-disclaimer>
+<button type="button" id="next">NEXT</button>
+</form>
+<agreement-dialog>
+<div class="oj-dialog" initial-visibility="hide" role="dialog" aria-label="Terms and Conditions and Applicant Privacy Notice" style="display: none">
+<h2>Terms and Conditions</h2>
+<p>I agree that my former employers and the references I list may give the Company information about me.</p>
+<p>Employment with the Company depends on my passing a drug screen and a background check after an offer is made. Some jobs need proof of being 18 or older, or a medical examination, and applicants under 18 may need a work permit.</p>
+<p>I understand that a false statement or an omission in my application can cost me the offer or, once hired, the job.</p>
+<p>I understand that I must show documents that prove my identity and my eligibility to work by my first day.</p>
+<p>I understand that my employment is at will unless a union agreement or a signed written agreement says otherwise.</p>
+<p>I understand that the Company may change its hiring practices without notice.</p>
+<p>My application stays active for up to 90 days.</p>
+<p>By acknowledging, I certify that I have read, understood and agree to the above, and my electronic signature counts the same as a handwritten one.</p>
+<div id='more'></div><h2>Applicant Privacy Notice</h2>
+<h3>Information we collect</h3>
+<p>This part of the notice covers information we collect: your name, address, telephone number and email address; your work history and education; the jobs you apply for; the answers you give; and the documents you upload. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>In practice this means information we collect: your name, address, telephone number and email address; your work history and education; the jobs you apply for; the answers you give; and the documents you upload. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>Where you have a question about information we collect: your name, address, telephone number and email address; your work history and education; the jobs you apply for; the answers you give; and the documents you upload. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<h3>How we use it</h3>
+<p>This part of the notice covers how we use it: to review your application, to arrange interviews, to check the answers you give, to meet our legal duties and to improve the way we hire. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>In practice this means how we use it: to review your application, to arrange interviews, to check the answers you give, to meet our legal duties and to improve the way we hire. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>Where you have a question about how we use it: to review your application, to arrange interviews, to check the answers you give, to meet our legal duties and to improve the way we hire. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<h3>Who receives it</h3>
+<p>This part of the notice covers who receives it: the people who hire for the job, our companies' human resources staff and the service providers who run this site for us. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>In practice this means who receives it: the people who hire for the job, our companies' human resources staff and the service providers who run this site for us. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>Where you have a question about who receives it: the people who hire for the job, our companies' human resources staff and the service providers who run this site for us. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<h3>How long we keep it</h3>
+<p>This part of the notice covers how long we keep it: for as long as the law asks us to and for as long as we need it to decide about your application. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>In practice this means how long we keep it: for as long as the law asks us to and for as long as we need it to decide about your application. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>Where you have a question about how long we keep it: for as long as the law asks us to and for as long as we need it to decide about your application. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<h3>How we protect it</h3>
+<p>This part of the notice covers how we protect it: with access controls, encryption while it travels and training for the people who handle it. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>In practice this means how we protect it: with access controls, encryption while it travels and training for the people who handle it. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>Where you have a question about how we protect it: with access controls, encryption while it travels and training for the people who handle it. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<h3>California residents</h3>
+<p>This part of the notice covers california residents: residents of California may ask what we hold about them, ask us to correct or delete it, and will not be treated worse for asking. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>In practice this means california residents: residents of California may ask what we hold about them, ask us to correct or delete it, and will not be treated worse for asking. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>Where you have a question about california residents: residents of California may ask what we hold about them, ask us to correct or delete it, and will not be treated worse for asking. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<h3>Sensitive information</h3>
+<p>This part of the notice covers sensitive information: information such as a government identification number is asked only where a job or the law needs it. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>In practice this means sensitive information: information such as a government identification number is asked only where a job or the law needs it. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>Where you have a question about sensitive information: information such as a government identification number is asked only where a job or the law needs it. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<h3>Changes to this notice</h3>
+<p>This part of the notice covers changes to this notice: we may change this notice, and the date at the top then shows when it last changed. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>In practice this means changes to this notice: we may change this notice, and the date at the top then shows when it last changed. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<p>Where you have a question about changes to this notice: we may change this notice, and the date at the top then shows when it last changed. This notice applies to people who look for work with the Company through this careers site, whether or not they are hired, and it is read together with the notices that a particular job or place requires.</p>
+<button type="button">Agree</button>
+</div>
+</agreement-dialog>
+</div>
+<script>
+const model = { accepted: false };
+const input = document.getElementById('legal-disclaimer-checkbox');
+const sq = document.getElementById('sq');
+function render() { input.checked = model.accepted; sq.classList.toggle('apply-flow-input-checkbox__button--checked', model.accepted); }
+input.addEventListener('change', () => setTimeout(render, 300));
+sq.addEventListener('click', (e) => { e.preventDefault(); model.accepted = !model.accepted; render(); });
+const dialog = document.querySelector('.oj-dialog');
+document.getElementById('legal-disclaimer-link').addEventListener('click', (e) => { e.preventDefault(); dialog.style.display = ''; });
+dialog.querySelector('button').addEventListener('click', () => { dialog.style.display = 'none'; });
+const extra = new URLSearchParams(location.search).get('extra');
+if (extra) { const p = document.createElement('p'); p.textContent = extra; document.getElementById('more').append(p); }
+document.getElementById('next').addEventListener('click', () => {
+  if (!model.accepted) { document.getElementById('legalDisclaimerErrorMessage').textContent = 'Agree to go on.'; return; }
+  const email = document.getElementById('em').value;
+  document.getElementById('step').innerHTML = '<h2>About you</h2><form onsubmit="return false">'
+    + '<label for="fn">First Name *</label> <input id="fn" required> <label for="ln">Last Name *</label> <input id="ln" required> '
+    + '<button type="button" id="send">Submit</button></form>';
+  document.getElementById('send').addEventListener('click', () => {
+    localStorage.setItem('sent', JSON.stringify({agreed: model.accepted, email}));
+    document.getElementById('step').innerHTML = '<h2>Thank you for applying</h2><p>Your application has been submitted.</p>';
+  });
+});
+</script>
+</body></html>
