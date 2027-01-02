@@ -1474,6 +1474,14 @@ EXTRACT_JS = r"""
       if (validity.valueMissing) { if (!f.value) f.missing = true; }
       else if (!validity.valid && el.form instanceof HTMLFormElement && !el.form.noValidate) f.bad = true;
     }
+    // what the page says by a box it marks wrong, in the element the box names for it (the card's "The page it stopped
+    // on": page_view)
+    if (f.invalid || f.bad) {
+      const names = (el.getAttribute('aria-errormessage') || el.getAttribute('aria-describedby') || '').split(/\s+/);
+      const said = names.map((i) => i && document.getElementById(i)).filter((n) => n && visible(n)).map(txt)
+        .filter((t) => t && t.length < 300).join(' ');
+      if (said) f.site_says = said;
+    }
     // a file box in a part of the page not drawn, one that holds its words too (a section folded shut or hidden, a step
     // not on show): not one the page asks for now. Not one an upload widget hides alone, beside its own button
     if (kind === 'file' && !visible(el)) {
@@ -4060,6 +4068,29 @@ DATE_WORDS_JS = r"""
 
 # A tab looked in on (BrowserSession.peek, every few seconds while a job waits on the person): a frame's form (not a
 # CAPTCHA's own frame's), its words and any CAPTCHA in it, in one call, not three (the review of Oct 15)
+# The form reader's ids on a page's boxes and groups of ticks, in the order they stand (browser.box_order), and each
+# frame's `lang` (after \x03)
+BOX_ORDER_JS = """() => {
+  const ids = [], lang = document.documentElement.getAttribute('lang');
+  if (lang) ids.push('\\u0003' + lang);
+  const walk = (root) => {
+    for (const el of root.querySelectorAll('*')) {
+      for (const one of [el.getAttribute('data-ja-id'), el.getAttribute('data-ja-gid-member')].filter(Boolean))
+        ids.push(one);
+      // (editable text the reader gave no id: its name and whether it holds words, never the words)
+      if (!el.getAttribute('data-ja-id') && el.isContentEditable && !el.parentElement?.isContentEditable
+          && el.getClientRects().length) {
+        const by = document.getElementById(el.getAttribute('aria-labelledby') || '');
+        const name = (el.getAttribute('aria-label') || by?.textContent || '').trim().slice(0, 200);
+        if (name) ids.push('\\u0001' + JSON.stringify([name, !!el.textContent.trim()]));
+      }
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(document);
+  return ids;
+}"""
+
 PEEK_JS = ("([form, prefix]) => ({found: form ? (" + EXTRACT_JS.strip() + ")(prefix) : {}, text: ("
            + VISIBLE_TEXT_JS.strip() + ")(), challenge: !!(" + CHALLENGE_JS.strip() + ")()})")
 

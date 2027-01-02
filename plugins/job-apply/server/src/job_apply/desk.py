@@ -867,6 +867,7 @@ class Desk:
             r("/api/pick", self.pick_view, methods=["POST"]),
             r("/api/preflight", self.preflight_view, methods=["POST"]),
             r("/api/answer", self.answer_view, methods=["POST"]),
+            r("/api/page/{job_id:int}", self.stopped_view, methods=["GET"]),
             r("/api/job/{job_id:int}/letter", self.letter_view, methods=["GET"]),
             r("/api/handoff/{job_id:int}", self.handoff_view, methods=["GET"]),
             r("/api/sent/{job_id:int}/picture", self.picture_view, methods=["GET"]),
@@ -2430,6 +2431,16 @@ class Desk:
                     offers.append({"label": q.get("label") or "", "earlier": offer["earlier"],
                                    "answer": offer["answer"]})
         return JSONResponse({"offers": offers}, headers={"Cache-Control": "no-store"})
+
+    async def stopped_view(self, request: Request) -> Response:
+        """"The page it stopped on" (page_view): its words, fetched as a card's fold is opened, never in /api/state nor
+        a report."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            return JSONResponse(self.applier.page_shown(request.path_params["job_id"]))
+        except ValueError as e:
+            return self._bad(e)
 
     async def from_before_view(self, request: Request) -> Response:
         """What answers a job's questions from before (from_before.answers): {"answers": [{"i": its place among the

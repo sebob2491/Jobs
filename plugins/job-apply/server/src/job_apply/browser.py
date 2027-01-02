@@ -49,7 +49,8 @@ from .browser_tabs import TabsMixin, own_click
 from .browser_uploads import AGAIN, NotShown, UploadsMixin
 from .formjs import (ACTED_JS, ALL_WORDS_JS, CAPTCHA_OVER_JS, CARDS_TOUCHED_JS, STILL_THERE_JS, CHALLENGE_JS,
                      CHOICE_ON_JS, CLICK_AS_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
-                     LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, PRESS_ONCE_JS, PRESS_ONLY_AS_JS, QUIET_JS,
+                     LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, BOX_ORDER_JS, PEEK_JS,
+                     PRESS_ONCE_JS, PRESS_ONLY_AS_JS, QUIET_JS,
                      SITE_WORDS_JS, WORKDAY_PARTS_JS, NEAR_BOX_JS, STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS,
                      TOUCH_MARK_JS,
                      TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
@@ -1767,6 +1768,16 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             return ({"url": tab.url, "title": title, **data, "frame_urls": urls, "challenge": challenge,
                      "loading": loading},
                     "\n\n".join(parts)[:max_chars])
+
+    async def box_order(self, tab: Page) -> list[str]:
+        """The ids the form reader gave a tab's boxes, in the order they stand on the page (it lists groups of ticks and
+        lone ticks after the other boxes), for the card's "The page it stopped on"."""
+        async with self._lock:
+            ids: list[str] = []
+            for frame in tab.frames:
+                with contextlib.suppress(PlaywrightError, _Hung):
+                    ids += await _bounded(frame.evaluate(BOX_ORDER_JS))
+            return ids
 
     def acts(self, tab: Any) -> int:
         """How many times the tools have taken this tab to act in or read it (page()): see _acts."""

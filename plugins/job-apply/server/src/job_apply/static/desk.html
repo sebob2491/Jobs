@@ -704,12 +704,12 @@ details summary:hover { text-decoration: underline; }
 .looks-more { margin: 0 0 10px; }
 .looks-more summary { cursor: pointer; }
 /* a card's "What went in": what the desk put into the application, to check at a glance */
-details.went { padding: 2px 0 8px; border-top: 0; }
+details.went, details.stoppage { padding: 2px 0 8px; border-top: 0; }
 .went-body h4 { font-size: 12px; margin: 10px 0 4px; color: var(--text); }
 .went-body dl { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 3px 10px; margin: 0; }
 .went-body dt { overflow-wrap: anywhere; }
 .went-body dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
-.went-body ul { margin: 0; padding-left: 16px; overflow-wrap: anywhere; }
+.went-body ul, .went-body ol { margin: 0; padding-left: 16px; overflow-wrap: anywhere; }
 .went-body li { margin: 2px 0; }
 details.handoff { padding: 2px 0 8px; border-top: 0; }
 .handoff-body h4 { font-size: 12px; margin: 10px 0 4px; color: var(--text); }
@@ -4036,6 +4036,61 @@ function wentPanel(r) {
   return `<details class="went" data-went="${Number(r.job_id)}"${ready ? " data-went-ready" : ""}><summary>What went in${said ? ` (${said})` : ""}</summary></details>`;
 }
 
+// "The page it stopped on" (a stopped job's card): its headings, errors and boxes, as the desk read them, fetched from
+// /api/page only when the fold is opened, never part of the polled state, drawn as text alone. It holds no answer
+const pageOpen = new Set();
+const pagePanel = (r) => r.status === "needs_you" && !r.left_at_restart
+  ? `<details class="stoppage" data-page="${Number(r.job_id)}" data-stop="${Number(r.paused_at) || 0}"><summary>The page it stopped on</summary></details>` : "";
+async function pageFill(panel) {
+  const job = panel.dataset.page;
+  let got, problem = "";
+  try { got = await api(`/api/page/${job}`); } catch (e) { problem = e.message || "Couldn't load it."; }
+  const body = document.createElement("div");
+  body.className = "went-body";
+  const add = (parent, tag, text) => {
+    const el = document.createElement(tag);
+    if (text !== undefined) el.textContent = String(text);
+    parent.appendChild(el);
+    return el;
+  };
+  const list = (title, lines) => {
+    if (!lines.length) return;
+    add(body, "h4", title);
+    const ul = add(body, "ul");
+    for (const line of lines) add(ul, "li", line);
+  };
+  if (problem || got.unread) add(body, "p", problem || got.unread);
+  else {
+    if (got.note) add(body, "p", got.note);
+    list("Headings", got.headings);
+    list("Errors the site shows", got.errors);
+    if (got.loading) add(body, "p", "The page was still loading when the desk read it: some of it may be missing.");
+    add(body, "h4", "Boxes");
+    if (!got.boxes.length) add(body, "p", "The desk read no boxes on it.");
+    const ol = add(body, "ol");
+    for (const b of got.boxes) {
+      const li = add(ol, "li");
+      add(li, "b", b.question);
+      const about = [b.kind, b.required ? "required" : "optional", b.state,
+        ...(b.choices ? [b.choices.length ? `choices: ${b.choices.join("; ")}` : "choices not read"] : []),
+        ...(b.mine ? [b.mine] : []), ...(b.asked ? ["asked on this card"] : [])];
+      add(li, "div", about.join(" \u00b7 "));
+    }
+  }
+  panel.querySelector(".went-body")?.remove();
+  panel.appendChild(body);
+}
+document.addEventListener("toggle", (e) => {
+  const panel = e.target;
+  if (!(panel instanceof HTMLDetailsElement) || !panel.dataset.page) return;
+  if (panel.open) { pageOpen.add(panel.dataset.page); pageFill(panel); }
+  else pageOpen.delete(panel.dataset.page);
+}, true);
+function pageSync() {
+  for (const panel of document.querySelectorAll("details[data-page]"))
+    if (pageOpen.has(panel.dataset.page) && !panel.open) panel.open = true;
+}
+
 // "Your details to copy" (a stopped job's card, under the line that offers the posting in the person's own browser):
 // fetched from /api/handoff only when the panel is opened, never part of the polled state, and drawn as text alone
 function handoffPanel(r) {
@@ -4561,7 +4616,7 @@ function taskCard(r, list) {
   const wayOut = (checked || turnedAway) && webUrl(r.posting)
     ? `<p class="small" data-own-browser>${ownLine}</p>${handoffPanel(r)}` : "";
   const first = firstOne ? `<p class="first-one" data-first-one="${id}">${FIRST_SAYS}</p>` : "";
-  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${first}${wayOut}${mailWait}${mailSenders(r)}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}${mailOffer(r)}</div>`;
+  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${first}${wayOut}${mailWait}${mailSenders(r)}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${pagePanel(r)}${before}${actions}${mailOffer(r)}</div>`;
   const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.row_text || q.after ? `${q.label} ${q.row_text || q.after}` : q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}` + (firstOne ? ":first" : "");
   return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}"${r.watching ? ` data-watching="1"` : ""} data-task="${id}" role="group">${row}${body}</div>`};
 }
@@ -4714,6 +4769,7 @@ function renderSide() {
   const arrived = passStep(counted, going);
   renderPass(counted, done);
   wentFill(runs);
+  pageSync();
   applyOpen();
   foldNeeds();
   moreApply();

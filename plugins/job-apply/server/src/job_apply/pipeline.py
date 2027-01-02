@@ -39,7 +39,8 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator,
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
-from . import (autofill, config, formseen, from_before, history, mailbox, never_reached, report, similar, tally, vault)
+from . import (autofill, config, formseen, from_before, history, mailbox, never_reached, page_view, report,
+               similar, tally, vault)
 from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
 from .systems import SYSTEMS
@@ -2214,6 +2215,8 @@ class Run:
     # offered to remember at Carry on ({"id", "label", "value"}: their card's, till their Yes or No; a restart
     # forgets them)
     stop_boxes: dict[str, Any] | None = None
+    # the page it stopped on, as its card's fold shows it (page_view.view), never in the state
+    page_view: dict[str, Any] | None = None
     remember_offers: list[dict[str, Any]] = field(default_factory=list)
     offer_n: int = 0
     page: Any = None  # its browser tab
@@ -2290,7 +2293,7 @@ class Run:
                                 "thanked", "not_gone", "part_way",
                                 "said_in", "listed", "first_step", "led_off",
                                 "hand_stop", "hand_press", "hand_heard", "hand_listening",
-                                "hand_bound", "learned_tried", "similar", "stop_boxes",
+                                "hand_bound", "learned_tried", "similar", "stop_boxes", "page_view",
                                 "offer_n", "mail_told", "mail_theirs",
                                 "mail_texted", "form_shapes", "rechecked", "before_apply",
                                 "filled_with", "wont_take", "wants_resume", "carried_for",
@@ -5528,6 +5531,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     ended_as = (run.status, run.need, run.reason, run.code)
                     await self._strict(self._save_stop(run))
                     await self._keep_stop_boxes(run)
+                    await self._keep_page_view(run)
                 except asyncio.CancelledError:
                     cancelled = cut = True
                     raise
@@ -6180,6 +6184,40 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     questions,
                     code="box_not_filled" if lost or files and not boxes else "box_refused_answer" if refused
                     else "questions")
+
+    async def _keep_page_view(self, run: Run) -> None:
+        """The page a job stopped on, as its card's "The page it stopped on" shows it (page_view: words alone, never
+        what a box holds), read without touching the tab. Whatever goes wrong: nothing kept, and the card says so."""
+        run.page_view = None
+        if run.status != "needs_you" or run.page is None or self.srv.browser.lost(run.page):
+            return
+        with contextlib.suppress(Exception):
+            await _bounded(self._read_page_view(run), CORRECTIONS_WAIT)
+
+    async def _read_page_view(self, run: Run) -> None:
+        data, words = await self.srv.browser.peek(run.page, page_view.WORDS_READ)
+        data = _rowed(data)
+        order = await self.srv.browser.box_order(run.page)
+        langs = [i[1:] for i in order if i.startswith("\x03")]
+        order = [i for i in order if not i.startswith("\x03")]
+        at = {fid: i for i, fid in enumerate(order)}
+        # (editable text the form reader has no box for: listed by its name, never read)
+        for fid in order:
+            if fid.startswith("\x01"):
+                label, filled = json.loads(fid[1:])
+                data["fields"].append({"id": fid, "kind": "textarea", "label": label, "editable": True,
+                                       "value": "(set)" if filled else ""})
+        data["fields"] = sorted(data["fields"], key=lambda f: at.get(str(f.get("id")), len(at)))
+        run.page_view = page_view.view(data, run, words, self._report_hidden(run), langs)
+
+    def page_shown(self, job_id: int) -> dict[str, Any]:
+        """The fold's words for a stopped job's card; {"unread": why} where there are none."""
+        run = self.runs.get(job_id)
+        if run is None or run.status != "needs_you":
+            raise ValueError("That job isn't waiting for you any more.")
+        if run.page_view is None:
+            return {"unread": "The desk couldn't read this page as it stopped, or didn't keep it."}
+        return page_view.shown(run.page_view, run)
 
     def _hold_tools(self, job_id: int) -> tuple[Any, Any, Any]:
         """Take the browser tools for one of this job's steps: Claude's calls that act in the
@@ -6876,6 +6914,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         for mark, says in (("one_entrys", one_entrys), ("each_time", yes_agrees), ("unnamed", named_by_its_choices),
                            ("not_kept", _never_kept)):
             run.questions = [{**q, mark: True} if says(q) else q for q in run.questions]
+        run.page_view = None  # (a new stop forgets the old page: _keep_page_view reads this one)
         run.wont_take = {}
         if run.questions and run.filled_with == config.answers_key():
             with contextlib.suppress(Exception):  # (a profile that doesn't read answers nothing)

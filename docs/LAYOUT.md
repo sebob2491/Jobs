@@ -123,6 +123,9 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
   - `from_before.py`: the questions on a waiting job's card that the next fill answers by itself (folded into "N more are
     answered from before", each with its answer and Change): only what `autofill.resolve_field` finds, never what a card
     asks each time; it fills, keeps and gives nothing;
+  - `page_view.py`: "The page it stopped on", a stopped job's card: the boxes of the page as read at the stop (words
+    alone, values taken out), read-only; kept in memory only, served by `/api/page`, never in the
+    state, a report or a log;
   - `learned.py`: the step buttons learned from the person's presses (`learned.json`).
   - `formseen.py`: hashes of the forms the desk got through at each employer (`formseen.json`), so a desk-side stop can say the
     form has changed since.

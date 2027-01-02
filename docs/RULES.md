@@ -181,6 +181,8 @@ a shorter line elsewhere, or not having been read.
   trial), and cookie banners keep their own rule. A box is read with the words it answers to, wherever they stand
   (above it, in a frame or a scrolling box, folded shut, or in the window its link opens): where those hold any of
   these, the box is the person's (`review_check.box_agrees`). Any other dialog over the form stops the desk for the person.
+  - A typed name that only certifies the answers are true may be remembered (the owner's call, Jan 1 2027), as under
+    Remembered answers. One that signs a right away or agrees to more is the person's.
   - Employment at will (the owner's call, Jan 1 2027): with `accept_notices` the desk agrees to a plain statement that
     employment is at will, and to the site's terms standing with it (`never.without_at_will`, `review_check.at_will_alone`).
     Never where pay cuts, deductions, confidentiality, inventions, arbitration, a waiver, a sign-up, a term served, a claim
@@ -420,7 +422,9 @@ a shorter line elsewhere, or not having been read.
     or another right away is theirs to type (`signs_away`);
   - an identity number typed in (Social Security, passport, tax, alien registration, EAD, a licence number:
     `autofill._ID_NUMBER`) is for that application alone: never kept, never given from memory, filled as a secret
-    (never in a saved page, the page's state or "What went in"); one an earlier version kept is hidden until Show.
+    (never in a saved page, the page's state or "What went in"); one an earlier version kept is hidden until Show;
+  - a typed name that only certifies the answers are true may be remembered (the owner's call, Jan 1 2027); one that
+    signs a right away or agrees to more is the person's (Notices and attestations).
 - **Learning from the person:** with `settings.learn_from_me` (on unless the person turns it off; never in
   practice mode, with `JOB_APPLY_NEVER_SUBMIT=1` or for the live check's test identity) the desk learns only the
   words of one button the person pressed to move a step on, at a stop where it found none (`no_step_button`), and
@@ -435,6 +439,13 @@ a shorter line elsewhere, or not having been read.
   - Never from a stop for a bot check, a CAPTCHA, a sign-in, an emailed code, security questions, a notice, an
     agreement, an assessment or a submit; never anything typed; never a click the desk or Claude's tools made.
     Each learned press is logged on the job's card and can be forgotten there or in Settings, Applying.
+- **The page it stopped on** (a stopped job's card): the page's headings, errors and every box, as the desk read them
+  as it stopped, fetched only when the fold is opened; read-only, and nothing in it acts on the application. Words
+  alone, never what a box holds, a password, a code or an ID number. A heading or error that speaks of a code, PIN,
+  password, passport, licence, ID or account number shows no number of four digits or more. The person's contact details
+  and address, and what is this application's alone, are taken out of its words; while a password, code or ID box is
+  marked wrong, only messages about another box are shown. On a page that isn't in English no heading or error is
+  shown, only the boxes' questions (`page_view.py`).
 - **Carrying on by itself:** where the desk stops for one thing the person does in its browser window (a cookie
   banner, a notice or agreement that is theirs, an assessment, a greyed step button, a step it couldn't move on), it
   watches that tab, only reading it, and carries on as after their Carry on once that thing is done there and the tab
