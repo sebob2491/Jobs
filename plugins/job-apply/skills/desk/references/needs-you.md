@@ -49,7 +49,7 @@
     notice: its "Enter information" is pressed and the form filled from the profile (never the
     site's reading of the resume, whose guesses could overstate it). Any other dialog over a form still
     stops for the user, and cookie banners keep their own rule. On the card of a required
-    terms box left to the user, the page may offer **Agree to these same terms next time at** the employer: the user's
+    terms box left to the user whose text is on the shipped read list, the page may offer **Agree to these same terms next time at** the employer: the user's
     own tick, never yours to press or to answer for them;
   - a sign-up question a site won't go on without an answer to ("Would you like to receive emails about future
     opportunities?" Yes / No): with `settings.decline_sign_ups` (on unless the user turns it off under Settings,
