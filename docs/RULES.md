@@ -174,12 +174,18 @@ a shorter line elsewhere, or not having been read.
   a server answers "too many requests" (HTTP 429 or its words, not an account's or a form's "too many attempts" or
   "too many applications"; Workday by its numbered server, any other system by
   its exact host), no other queued job there starts for 30 minutes; then one goes in its turn, and meeting it again
-  makes that 2 hours, then 6 hours, then the rest wait for the person, each on a card with Carry on and Skip; a page
+  makes that 2 hours, then 6 hours, then the rest wait for the person, each on a card with Carry on and Skip, and
+  autopilot takes nothing there (saying so in what it left out); that last step is forgotten 7 days after the answer. A
+  page
   that loads normally ends it (only one that came during the pass: never what a tab already showed); it is kept over a
-  restart, and no job already begun is carried on by itself into it. The person's own Apply, Carry on or Try now still
-  goes at once, and the limited job itself is never tried again by itself; their Carry on for it opens its page afresh,
-  but never after a press that may have sent something (its application, or an email). The
-  checks'
+  restart, and no job already begun is carried on by itself into it, with one exception: one the person got past its
+  sign-in, code, check or watched stop in its tab counts as theirs to carry on, and goes there. The person's own Apply,
+  Carry on or Try now still goes at once, and the limited job itself is never tried again by itself. Their Carry on for
+  it opens its page afresh only where the tab is for certain as the stop left it (no page loaded there since, no box on
+  it, nothing typed, changed, sent or opened from it) and nothing may have gone by the time the limit was met (an
+  email, an account, a press that may have sent the application; kept while that stop stands). Otherwise it loads
+  nothing over the tab: it goes on in it as it is, or a card says what to do. A page that loads after it while its own
+  calls are still refused counts as the limit met again. The checks'
   desktop and phone notices are gathered into one ("N checks are waiting for you") once nothing else is being filled
   or can start, or 10 minutes after the first began waiting, and a check's card offers "Open the posting" in the
   person's own browser. None of this passes or avoids a check. That card, and a card the site turned the desk away from

@@ -24,10 +24,11 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     nothing else (never the browser the desk fills forms in; `settings.desk_window: tab` opens a tab instead);
   - `autofill.py`: answers from the profile;
   - `limited.py`: how long a server that answered "too many requests" is left alone (Workday by its numbered server,
-    others by exact host; 30 minutes, 2 hours, 6 hours, then the person), kept in `limited-sites.json`; the Applier
+    others by exact host; 30 minutes, 2 hours, 6 hours, then the person, for 7 days), kept in `limited-sites.json`; the Applier
     holds queued jobs by it (`_held_limited`, `_note_limit`; after the last hold each gets a
-    `server_limit` card: `_left_to_the_person`; Carry on for the limited job opens its page afresh, never after a press
-    that may have sent something), reads only what came during the pass (`browser_tabs.status_at`, `answered_at`,
+    `server_limit` card: `_left_to_the_person`, which ends a restart's own pause once none of its jobs is held; Carry
+    on for the limited job, `_open_after_limit`, opens its page afresh only in a tab for certain as the stop left it,
+    and never where an email, an account or a send may have gone as the limit was met: `Run.limit_*`), reads only what came during the pass (`browser_tabs.status_at`, `answered_at`,
     `loaded_since`) and autopilot takes none there (`server_held`);
   - `never.py`: what the desk never agrees to, ticks or presses for the person (one list, every path);
   - `review_check.py`: what holds an application back from "Submit for me" (the rules alone, no browser; the live

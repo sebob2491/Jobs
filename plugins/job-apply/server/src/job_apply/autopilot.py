@@ -487,7 +487,8 @@ class Autopilot:
             self._write(record)
             return
         # (none on a server left alone after "too many requests": not taken, so not counted)
-        rows, held = [], []
+        rows: list[dict[str, Any]] = []
+        held: list[dict[str, Any]] = []
         for r in state["listings"]:
             url = str(r.get("apply_url") or r.get("url") or "")
             (held if self.desk.applier.server_held(url) else rows).append(r)
