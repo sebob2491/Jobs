@@ -762,7 +762,7 @@ def _write_bytes_atomic(target: Path, data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
-        os.replace(tmp, target)
+        config.replace_file(tmp, target)  # (the page's poll may be reading the old one)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)

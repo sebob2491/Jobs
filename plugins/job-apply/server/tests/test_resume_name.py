@@ -187,3 +187,17 @@ def test_settings_and_the_setup_window_say_it_and_open_it(srv, job_apply_home, m
     assert seen["new"] == f"{NAME}, added {DAY}"
     assert seen["setup"].startswith(f"Your resume: {NAME}, added {DAY}.")
     assert opened == [config.home() / "resume.pdf"] * 2
+
+
+def test_a_resume_read_by_the_page_at_that_moment_is_replaced_a_moment_later(job_apply_home, monkeypatch):
+    """Windows refuses to replace a file that is open, and the page's poll reads the resume to say which it is."""
+    replace, refused = os.replace, []
+
+    def busy(src, dst):
+        if str(dst).endswith("resume.pdf") and len(refused) < 2:
+            refused.append(dst)
+            raise PermissionError(13, "in use")
+        return replace(src, dst)
+    monkeypatch.setattr(os, "replace", busy)
+    saved = profile_setup.save_resume("Sam Rivera.pdf", base64.b64encode(b"%PDF-1.4 a new one").decode())
+    assert saved.read_bytes() == b"%PDF-1.4 a new one" and len(refused) == 2
