@@ -221,6 +221,8 @@ MAIL_READ_QUIET = 3 * 60
 # Of one employer's applications waiting on codes together, how long after the earlier one's mail began a code that
 # comes after the next one's began may still be the earlier one's, late. And however its looks in the inbox were held
 # off, a wait holds its employer's other jobs no longer than this by the clock (unless the person is at work there)
+# (seconds before a job's code page is seen for what it is that its code may have been sent: its page's load)
+CODE_SENT_BEFORE = 15
 CODE_LATE = MAIL_READ_QUIET
 CODE_HOLD_MOST = 2 * MAIL_WINDOW
 CODE_CLOCK = 5  # seconds this computer's clock and the mail service's may be apart, for a code sent after one was typed
@@ -6120,10 +6122,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
     def _goes_back(self, run: Run, ps: _Pass) -> bool:
         """Does this job, at its first step that may bring on a code, go back to the queue for _code_hold (its posting
         was on the employer's own site, so only its Apply said who emails its codes)? Only where nothing of the
-        application was begun: no form seen, no sign-in made, nothing agreed to, and the person's hands not in it. Any
-        other waits in its tab (_take_inbox)."""
-        if (run.seen_form or run.inbox_since or ps.sign_ins or ps.agreed or run.accounts_tried or run.pressed_before
-                or run.maybe_sent or run.begun_before or _persons_hands(run) or not self._code_hold(run)):
+        application was begun: no form seen, no sign-in made, nothing agreed to, the person's hands not in it, and no
+        stop before (a new pass forgets the code typed in the last). Nor while the queue is paused, when it began on
+        the person's press: it would wait for the whole queue. Any other waits in its tab (_take_inbox)."""
+        if (self.paused or run.paused_at or run.seen_form or run.inbox_since or ps.sign_ins or ps.agreed
+                or run.accounts_tried or run.pressed_before or run.maybe_sent or run.begun_before
+                or _persons_hands(run) or not self._code_hold(run)):
             return False
         run.mail_seen |= frozenset(self._senders_likely(run))
         return True
@@ -6134,13 +6138,22 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if run.status != "running":  # (skipped, or marked applied, as it went)
             return
         await self._close_job_tabs(run)
-        run.page, run.status, run.started = None, "queued", False
+        run.page = None
+        if run.status != "running":  # (pressed as its tab closed)
+            return
+        run.status, run.started = "queued", False
         self._log(run, "its sign-in may bring on a code while another job waits for one from the same address: back in "
                   "the queue until that one is in")
         try:
             self.enqueue(run.job_id, submit=run.submit, front=True)
         except (KeyError, ValueError):  # (marked applied or Not interested meanwhile)
             run.status, run.reason = "skipped", ""
+            return
+        # (behind those that went back before it: each keeps its turn)
+        task = self.tasks.popleft()
+        at = next((i for i, (_, j) in enumerate(self.tasks) if not self.runs[j].mail_seen), len(self.tasks))
+        self.tasks.insert(at, task)
+        self._save_queue()
 
     def _senders_likely(self, run: Run) -> set[str]:
         """Who may email this job a code (_mail_senders), for a job that may not have begun: from its addresses and its

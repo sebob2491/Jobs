@@ -894,6 +894,8 @@ def test_the_usual_cover_letter_and_the_resume_are_picked_named_and_removed_on_t
                 await page.wait_for_function("() => document.getElementById('set-letter-remove').hidden")
                 seen["removed"] = await page.evaluate(shown)
                 await _pick(page, "#set-resume", "My resume.docx", _docx(), DOCX_TYPE)
+                await page.wait_for_function(
+                    "() => document.getElementById('set-resume-said').textContent.includes('My resume.docx')")
                 seen["resume"] = await page.evaluate(shown)
                 await browser.close()
                 return seen

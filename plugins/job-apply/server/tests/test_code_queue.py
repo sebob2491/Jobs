@@ -182,6 +182,16 @@ def test_an_earlier_jobs_late_code_never_goes_into_a_later_one_once_it_has_left(
     assert desk.used == [] and second.mail_doubt == "Alpha Fab", second.mail_last
 
 
+def test_a_code_sent_as_a_later_jobs_page_loaded_never_goes_into_the_earlier_one(desk, job_apply_home):
+    """(0.4.115's own tests, 1 run in a few: its wait is known only from a moment after its Apply had it sent)"""
+    async def go():
+        first, second = _two_waiting(desk, ago=(200, 15))
+        _mail(desk, second, "222222", ago=20)  # (5 s before the second's step was seen)
+        await desk.applier._check_mail(first)
+        assert desk.used == []
+    run(go())
+
+
 def test_the_longest_employer_name_in_a_subject_says_whose_the_code_is(desk, job_apply_home):
     first, second = _two_waiting(desk, "Samsung Austin Semiconductor", "Samsung")
     desk.applier._code_holds()["owed"].clear()
@@ -470,12 +480,38 @@ def test_jobs_whose_apply_leads_to_the_shared_sign_in_go_back_to_the_queue_with_
                 assert r.reason.startswith("Waiting: Example Fab's emailed code"), r.reason
             tabs = [t for t in srv.browser._ctx.pages if not t.is_closed()]
             assert len(tabs) <= 2, [t.url for t in tabs]
+            assert [j for _, j in applier.tasks] == ids  # (each in its turn still)
             applier.resume(ids[0])  # (the person's Carry on goes past it)
             await until(lambda: applier.runs[ids[0]].status not in ("queued", "running")
                         or ids[0] in applier._slots, timeout=30)
         finally:
             await applier.stop()
     run(go())
+
+
+@pytest.mark.parametrize("begun", ["", "stopped before", "form", "queue paused"])
+def test_a_job_with_anything_begun_waits_in_its_tab_rather_than_go_back(srv, monkeypatch, begun):
+    """(the last look at 0.4.115: a code the desk had typed in the pass before was lost with its tab)"""
+    applier = Applier(srv)
+    monkeypatch.setattr(Applier, "_code_hold", lambda self, r: "Waiting")
+    job = srv.add_job(url="https://careers.litho.example/j/1", title="T", company="Example Litho")["job"]["id"]
+    r = applier.runs[job] = Run(job, "T", "Example Litho", status="running")
+    r.paused_at = time.time() - 30 if begun == "stopped before" else 0.0
+    r.seen_form, applier.paused = begun == "form", begun == "queue paused"
+    assert applier._goes_back(r, pipeline._Pass(began=time.monotonic())) is (begun == "")
+
+
+@pytest.mark.parametrize("pressed", ["skipped", "submitted"])
+def test_a_press_as_a_held_jobs_tab_closes_stands(srv, monkeypatch, pressed):
+    applier = Applier(srv)
+    job = srv.add_job(url="https://careers.litho.example/j/1", title="T", company="Example Litho")["job"]["id"]
+    r = applier.runs[job] = Run(job, "T", "Example Litho", status="running")
+
+    async def close(self, run_):
+        run_.status, run_.reason = pressed, "said"
+    monkeypatch.setattr(Applier, "_close_job_tabs", close)
+    run(applier._back_in_queue(r))
+    assert (r.status, r.reason) == (pressed, "said") and not applier.tasks
 
 
 @pytest.mark.parametrize("kept", [
