@@ -335,3 +335,77 @@ def test_a_full_stop_after_the_street_and_the_unit_splits_and_the_unit_goes_once
         assert prof.home_address == (street, unit)
         assert _filled([_box("a", "Street Address")], prof) == {"a": f"{street} {unit}"}
         assert _filled([_box("a", "Address Line 1"), _box("b", "Address Line 2")], prof) == {"a": street, "b": unit}
+
+
+@pytest.mark.parametrize("theirs", ["Company Name", "Current Employer", "Landlord Name", "Emergency Contact Name",
+                                    "Branch of Service", "Employer City", "Phone"])
+@pytest.mark.parametrize("unit_box", ["Suite", "Unit Number", "Apt"])
+def test_a_box_that_is_no_part_of_an_address_ends_the_pairing(job_apply_home, theirs, unit_box):
+    got = _filled([_box("a", "Street Address"), _box("c", "City"), _box("x", theirs), _box("y", unit_box)], _profile())
+    assert got["a"] == WHOLE and "y" not in got, got
+    before = _filled([_box("x", theirs), _box("y", unit_box), _box("a", "Street Address")], _profile())
+    assert before["a"] == WHOLE and "y" not in before, before
+
+
+def test_the_rest_of_an_address_may_stand_between_the_street_and_the_unit(job_apply_home):
+    between = [_box(i, x) for i, x in (("c", "City"), ("s", "State"), ("z", "ZIP Code"), ("k", "Country"),
+                                       ("o", "County"))]
+    got = _filled([_box("a", "Street Address"), *between, _box("b", "Apartment")], _profile())
+    assert (got["a"], got["b"]) == (STREET, UNIT)
+
+
+@pytest.mark.parametrize("section", ["Previous Applicants: please update your details",
+                                     "Military and Personal Information", "Work Experience Coordinator"])
+def test_a_sections_other_words_do_not_drop_the_unit(job_apply_home, section):
+    assert _filled([_box("a", "Street Address", section=section)], _profile()) == {"a": WHOLE}
+    pair = [_box("a", "Street Address", section=section), _box("b", "Address Line 2", section=section)]
+    assert _filled(pair, _profile()) == {"a": STREET, "b": UNIT}
+    assert _looks([_box("a", "Street Address", STREET, section=section, required=True)], _profile()) \
+        == {"a": "other_answer"}
+
+
+def test_another_homes_section_is_quiet_only_beside_the_persons_own_street(job_apply_home):
+    old = _box("x", "Street Address", STREET, section="Previous Address", required=True)
+    assert _looks([old], _profile()) == {"x": "other_answer"}
+    assert "x" not in _looks([_box("a", "Street Address", WHOLE), old], _profile())
+    assert _filled([_box("a", "Street Address", section="Previous Address")], _profile()) == {"a": WHOLE}
+
+
+@pytest.mark.parametrize("none", ["N/A", "na", "None", "no", "-", "--", "."])
+def test_a_second_line_that_says_there_is_none_is_empty(none):
+    assert config.split_address(WHOLE, none) == (STREET, UNIT)
+    assert config.split_address(STREET, none) == (STREET, "")
+
+
+def test_one_number_under_two_words_goes_in_once():
+    assert config.split_address(WHOLE, "Unit 12") == (STREET, "Unit 12")
+
+
+def test_a_card_never_shows_or_settles_anothers_suite_with_the_unit(job_apply_home):
+    from types import SimpleNamespace
+
+    from job_apply import from_before
+
+    _save_address(WHOLE)
+    plan = plan_autofill([_box("a", "Street Address"), _box("x", "Company Name"),
+                          _box("y", "Suite", required=True)], Profile.load(), {})
+    asked = [q for q in plan["needs_input"] if q["id"] == "y"]
+    run = SimpleNamespace(once={}, remembered={}, wont_take={}, questions=asked, company="Acme")
+    assert asked and from_before.answers(run, Profile.load(), {}) == {}
+    assert from_before.found(run, asked[0], Profile.load(), {}) is None
+
+
+@needs_browser
+def test_a_card_for_a_box_left_empty_carries_the_mark(job_apply_home, srv, tmp_path):
+    from job_apply import pipeline
+
+    _save_address(WHOLE)
+    page = tmp_path / "p.html"
+    page.write_text("<form><label for=s>Street Address</label><input id=s><label for=e>Company Name</label><input id=e>"
+                    "<label for=u>Suite *</label><input id=u required></form>", encoding="utf-8")
+    run(srv.browser.goto(page.as_uri()))
+    data = run(srv.browser.inspect())
+    suite = data["fields"][-1]
+    desk = pipeline.Applier(srv)
+    asked = desk._boxes_asked(pipeline.Run(job_id=1), data, [{"id": suite["id"], "label": suite["label"]}])
+    assert asked[0].get("not_own_unit") is True

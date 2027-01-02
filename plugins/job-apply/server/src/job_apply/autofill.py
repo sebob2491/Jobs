@@ -3736,9 +3736,16 @@ _UNIT_WORDS = (r"(?:apartment|apt|suite|ste|unit|number|no|num|floor|building|bl
                r"applicable|optional|other|address|line|home|mailing|current|your|please|enter|the)")
 _UNIT_BOX = (rf"\baddress (?:line )?2\b|^street (?:address )?(?:line )?2\b|"
              rf"^(?:{_UNIT_WORDS} )*(?:apartment|apt|suite|ste|unit)(?: {_UNIT_WORDS})*$")
-# An address that isn't where the person lives now, by a box's label or its section: never given their unit
+# An address that isn't where the person lives now, by a box's label: never given their unit
 _NOT_HOME = (r"\b(?:previous|former|prior|past|landlord|employers?|school|emergency|references?|supervisor|military|"
              r"work (?:experience|history)|employment history)\b")
+# ... and by its section, which may say anything of the form ("Previous Applicants", "Military and Personal
+# Information"): only words about another home or another party
+_OTHER_HOME = (r"\b(?:previous|former|prior|past|last|old) (?:\w+ )?(?:address\w*|residences?|homes?)\b|"
+               r"\blandlords?\b|\b(?:employers?|owners?|business|company|school)(?: s)? (?:\w+ )?address\w*|"
+               r"\bemergency contacts?\b|\bmilitary service\b")
+# The boxes of an address besides its street and unit, which may stand between the two
+_ADDRESS_PART = r"\b(?:city|town|suburb|state|province|county|country|zip|postal|postcode)\b"
 
 _DEVICE_TYPE = r"^device type$"
 
@@ -7489,13 +7496,16 @@ def _shows_entrys(f: dict, entry: dict, attr: str) -> bool:
 # What a question about a box of one of Phenom's pages carries beside its words: whose job or school it is about, and
 # that it takes a date
 TAKES = ("date", "input_type", "numeric")  # what a box to type in takes: a date in its own form, a number
+# with_address's marks, which keep the person's unit out of a box that isn't theirs
+UNIT_MARKS = ("not_own_unit", "other_home")
 PHENOMS = ("phenom", "whose", "row_key", "sublabel", "role", "date", "input_type")
 
 
 def asked_with(f: dict, keys: Iterable[str]) -> dict:
     """What of a box its question on the card carries: these of its keys, and Phenom's own (PHENOMS), where it has
     them."""
-    return {k: f[k] for k in (*keys, *(PHENOMS if f.get("phenom") else ())) if f.get(k) not in (None, [])}
+    keys = (*keys, *UNIT_MARKS, *(PHENOMS if f.get("phenom") else ()))
+    return {k: f[k] for k in keys if f.get(k) not in (None, [])}
 
 
 # What a row's box is given by its row (_with_rows), for everything that reads a page
@@ -7790,7 +7800,9 @@ def with_address(fields: list[dict], prof: Profile, again: Collection[str] = ())
         return fields
     labels = [norm(_without_notes(clean_label(f.get("label") or f.get("name") or ""))) for f in fields]
     sections = [norm(_section_words(f.get("section"))) for f in fields]
-    elsewhere = [bool(re.search(_NOT_HOME, f"{label} {section}")) for label, section in zip(labels, sections)]
+    named = [bool(re.search(_NOT_HOME, label)) for label in labels]
+    aside = [bool(re.search(_OTHER_HOME, section)) for section in sections]
+    elsewhere = [a or b for a, b in zip(named, aside)]
 
     def takes(i: int, rule: str) -> bool:
         f = fields[i]
@@ -7806,7 +7818,10 @@ def with_address(fields: list[dict], prof: Profile, again: Collection[str] = ())
         # (a remembered answer for the box goes in it: the unit's box only where that is their unit)
         return (ans.rule == rule or ans.rule.startswith("answers[")) and _same_unit(str(ans.value), unit)
 
-    out = [{**f, "not_own_unit": True, **({"other_home": True} if elsewhere[i] else {})}
+    # (a section's words alone drop the unit from a street, and quiet the look, only where the form has another street
+    # box that is the person's own: else the whole address goes in)
+    homes = any(re.search(r"\b(?:address|street)\b", labels[i]) and takes(i, "address1") for i in range(len(fields)))
+    out = [{**f, "not_own_unit": True, **({"other_home": True} if named[i] or aside[i] and homes else {})}
            for i, f in enumerate(fields)]
 
     def pair(street: int, box: int) -> None:
@@ -7830,7 +7845,6 @@ def with_address(fields: list[dict], prof: Profile, again: Collection[str] = ())
                 before = i
         elif f.get("kind") in ("text", "textarea", "combobox") and re.search(r"\b(?:address|street)\b", label) \
                 and not re.search(r"\b(?:e ?mail|web|url|linkedin)\b", label):
-            # (an email's or a web address is no street's box, and ends nothing)
             if takes(i, "address1"):
                 street, others = i, False
                 if before >= 0 and before == i - 1 and sections[i] == sections[before] \
@@ -7840,6 +7854,9 @@ def with_address(fields: list[dict], prof: Profile, again: Collection[str] = ())
             elif not f.get("options") and not re.search(r"\btype\b", label):
                 # (a list or a tick about the address is no other street: "Address Type" ends nothing)
                 street, others = -1, True
+        elif f.get("kind") in ("text", "textarea", "combobox") \
+                and (elsewhere[i] or len(label) > 45 or not re.search(_ADDRESS_PART, label)):
+            street, others = -1, True  # (no part of an address: a unit box after it is something else's)
     return out
 
 

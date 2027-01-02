@@ -39,6 +39,7 @@ def found(run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any]
     # remembered from this job's card for another box with the same words)
     field = {k: q[k] for k in ("id", "label", "kind", "options", "section", "sublabel", "role", "group", "around",
                                "above", "heading", "named_by", "skill_row", *autofill.TAKES,
+                               *autofill.UNIT_MARKS,
                                *(autofill.PHENOMS if q.get("phenom") else ()))
              if k in q}
     if autofill.not_asked(q, run.remembered):

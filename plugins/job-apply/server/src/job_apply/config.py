@@ -673,6 +673,8 @@ def split_address(line1: Any, line2: Any = None) -> tuple[str, str]:
     """A street and its apartment or unit, apart: a unit typed at the end of the street line is taken off it where it
     is surely one, and where the second line doesn't say another; any other line is left whole."""
     street, unit = (" ".join(str(x or "").split()) for x in (line1, line2))
+    if re.fullmatch(r"n\.? ?/? ?a\.?|none|no\.?|[\W_]*", unit, re.I):
+        unit = ""  # (said there is none)
     m = None if _PO_BOX.search(street) else _UNIT_AT_END.fullmatch(street)
     if m is None or not re.search(r"[^\W\d_]{2}|\d(?:st|nd|rd|th)\b", m["street"].split(None, 1)[1], re.I):
         return street, unit
@@ -681,9 +683,10 @@ def split_address(line1: Any, line2: Any = None) -> tuple[str, str]:
         return street, unit
     if unit:
         (word, number), (said, also) = _unit_parts(at_end), _unit_parts(unit)
-        if number != also or word and said and word != said:
+        if number != also:
             return street, unit
-        # (one unit written two ways: the fuller of the two is kept, "Apt 4" over "#4" over "4")
+        # (one unit written two ways: the fuller of the two is kept, "Apt 4" over "#4" over "4"; of two words, "Apt 4"
+        # and "Unit 4", the second line's)
         if (bool(word), "#" in at_end) > (bool(said), "#" in unit):
             unit = at_end
     return m["street"].rstrip(" ,"), unit or at_end
