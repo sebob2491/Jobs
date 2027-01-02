@@ -110,6 +110,7 @@ LEFT_SIGN_IN_SETTLE = 3  # seconds before a sign-in page that led elsewhere is t
 ACCOUNT_DRAW_WAIT = 4  # for the application below a Create Account form to be drawn (Qorvo's)
 # and on a job system that isn't SuccessFactors, whose alone draws one there, how long the page stays quiet instead
 ACCOUNT_QUIET_WAIT = 1
+DEPENDENT_WAIT = 10  # for a greyed required list to load once the list before it is picked (_had_their_time)
 LOADING_LAYER_WAIT = 60  # for a loading layer over the form to go, before anything is decided (Applier._veiled)
 LOADING_WAIT = 20  # for a window that says the site is loading to go, before the page is looked over
 # seconds between the looks of the waits above (a page's change, its step, a sign-in settling, an account made: half
@@ -8187,6 +8188,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # on since, or one it took for optional. The page filled once more (once a step); then the person's, on the
         # card. Never one the profile's plan leaves empty on purpose (a current job's end date: autofill's "skipped")
         skipped = {str(i) for i in result.get("skipped") or []}
+        lap.data = await self._had_their_time(lap.data)
         run.skipped_on = (_step_page(lap.data), frozenset(skipped))
         empty = [f for f in _left_empty(lap.data) if str(f.get("id")) not in skipped]
         if empty and _step_page(lap.data) not in ps.rechecked:
@@ -10654,6 +10656,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                            and str(f.get("value") or "").strip() != typed_as[str(f.get("id"))]]
         if (hands := await self._hear(run)) is not None and (lost or not hands.done):
             await self._desk_done(run, data)
+        if _waiting_lists(data):
+            data = await self._had_their_time(data)
         await self._filled(run, data, text, changed, ats, job, hands)
 
     async def _filled(self, run: Run, data: dict[str, Any], text: str, changed: list[str], ats: str,
@@ -10885,6 +10889,25 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     "application. Then press Carry on here, and the desk goes on with your application.",
                     code="profile_dialog")
 
+    async def _had_their_time(self, data: dict[str, Any]) -> dict[str, Any]:
+        """A required list greyed until the one before it is picked: given its time to load. The page as read once it
+        has, or with each one still greyed marked as waited for, which counts as left empty (_left_empty)."""
+        if not _waiting_lists(data):
+            return data
+        latest = data
+
+        async def loaded() -> bool:
+            nonlocal latest
+            latest = _rowed(await self.srv.inspect_form(include_dropdown_options=False))
+            return not _waiting_lists(latest)
+
+        with tally.part("answer"):
+            if await self._until(DEPENDENT_WAIT, WAIT_STEP, loaded):
+                return latest
+        for f in _waiting_lists(latest):
+            f["waited"] = True
+        return latest
+
     def _unready(self, run: Run, data: dict[str, Any], changed: list[str] | None = None) -> bool:
         """The check before a job is called filled, on its review page (or a one-page form at its Submit): the page as
         read, every frame the form is in, for required boxes still empty (_left_empty) and for what the page itself
@@ -10930,6 +10953,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return False
         if await self._before_the_application(run, data):
             return False
+        data = await self._had_their_time(data)
         if empty := [f.get("label") or "a field" for f in _left_empty(data)]:
             self._pause(run, "stuck", "Not submitted: required fields are still empty (" + ", ".join(empty[:5])
                         + "). Fill them in the desk's browser window, then press Carry on.", code="review_errors")
@@ -12669,6 +12693,22 @@ def _open_questions(data: dict[str, Any]) -> list[dict[str, Any]]:
             and (is_empty_value(f.get("value")) or unset_choice(f))]
 
 
+def _waiting_lists(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The required lists a page shows greyed and empty though the list before each is picked."""
+    found: list[dict[str, Any]] = []
+    picked = False
+    for f in data.get("fields") or []:
+        if f.get("kind") not in ("select", "listbox", "combobox") or f.get("aside"):
+            continue
+        empty = is_empty_value(f.get("value")) or unset_choice(f)
+        if f.get("disabled"):
+            if f.get("required") and empty and picked:
+                found.append(f)
+        else:
+            picked = not empty
+    return found
+
+
 def _left_empty(data: dict[str, Any]) -> list[dict[str, Any]]:
     """The application's required boxes a page still has empty, as the desk checks before a step's Next and before
     it calls a job ready (the owner's notes 47, 48, 50 and 51, Oct 20: "Ready to submit", and a Save and Continue
@@ -12678,8 +12718,9 @@ def _left_empty(data: dict[str, Any]) -> list[dict[str, Any]]:
     chosen, a box to tick unticked, a file box with no file in it or named beside it); and one holding what the
     browser's own rules for it refuse (`bad`). Never a box not drawn (the reader reads none: a hidden one, a section
     folded shut), greyed, read-only (a text box), the page's own language list, a sign-up's beside the application
-    (_application_boxes), a password's, nor a file box drawn nowhere (`unseen`)."""
-    return [f for f in _application_boxes(data)
+    (_application_boxes), a password's, nor a file box drawn nowhere (`unseen`). A greyed list given its time to load
+    once the list before it was picked counts all the same (Applier._had_their_time)."""
+    return [f for f in data.get("fields") or [] if f.get("waited")] + [f for f in _application_boxes(data)
             if (f.get("required") or f.get("missing")) and not f.get("aside") and not _page_chrome(f)
             and f.get("kind") != "password" and not f.get("unseen")
             and not (f.get("readonly") and f.get("kind") not in _CHOICE_KINDS)

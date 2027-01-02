@@ -69,3 +69,16 @@ def test_nothing_says_more_of_a_complete_form_follows(srv, word, monkeypatch):
     monkeypatch.setattr(pipeline, "LOADING_LAYER_WAIT", 3)
     first, r, sent = look_over_run(srv, word, page="site/one-page.html")
     assert (r.status, sent) == ("submitted", 1), (r.reason, r.log)
+
+
+def test_a_required_list_still_greyed_once_its_parent_is_picked_is_left_empty(srv, monkeypatch):
+    monkeypatch.setattr(pipeline, "DEPENDENT_WAIT", 2, raising=False)
+    first, r, sent = look_over_run(srv, "never", page="site/waiting-list.html")
+    assert (r.status, r.code, sent) == ("needs_you", "questions", 0), (r.reason, r.log)
+    assert "Region" in r.reason, r.reason
+
+
+def test_a_greyed_list_whose_parent_is_not_picked_is_not_counted(srv, monkeypatch):
+    monkeypatch.setattr(pipeline, "DEPENDENT_WAIT", 2, raising=False)
+    first, r, sent = look_over_run(srv, "nopick", page="site/waiting-list.html")
+    assert r.code != "review_errors", (r.reason, r.log)
