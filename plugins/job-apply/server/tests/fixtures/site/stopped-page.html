@@ -1,0 +1,26 @@
+<!doctype html>
+<html><head><title>Apply - Example Works</title></head><body>
+<h1>Your application</h1>
+<form onsubmit="event.preventDefault(); window.sent = (window.sent || 0) + 1;">
+  <p><label for="first">First name *</label><input id="first" required></p>
+  <p><label for="color">Badge color *</label>
+    <select id="color" required><option value="">Select a color</option><option>Blue</option><option>Green</option></select></p>
+  <p><label for="nick">What should we call you?</label><input id="nick"></p>
+  <fieldset><legend>Which shifts can you work?</legend>
+    <label><input type="checkbox" name="shift" value="Days"> Days</label>
+    <label><input type="checkbox" name="shift" value="Nights"> Nights</label></fieldset>
+  <p><label for="start">Earliest start date *</label>
+    <input id="start" required aria-invalid="true" aria-describedby="start-err">
+    <span id="start-err" role="alert">Enter a start date</span></p>
+  <p><label for="pw">Portal password</label><input id="pw" type="password"></p>
+  <p><label for="sig">Signature (type your full name) *</label><input id="sig" required></p>
+  <p><label><input type="checkbox" id="terms" required> I agree to the terms and conditions, including arbitration *</label></p>
+  <p><label for="ssn">Social Security number</label><input id="ssn"></p>
+  <p><label for="vet">Veteran status</label>
+    <select id="vet"><option value="">Select</option><option>I am a veteran</option><option>I am not a veteran</option></select></p>
+  <p><label for="sure">By typing my name, I certify that my answers are true</label><input id="sure"></p>
+  <p>I waive my right to a jury trial and agree that any dispute is decided by arbitration.</p>
+  <p><label for="waive">Signature of agreement</label><input id="waive"></p>
+  <button type="submit">Submit application</button>
+</form>
+</body></html>

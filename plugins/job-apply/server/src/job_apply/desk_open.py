@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import os
 import re
 import sys
 import urllib.request
@@ -88,7 +89,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Open the Job Desk")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--no-browser", action="store_true", help="don't open the Job Desk's window")
+    # (a second person's "start at sign-in": a Run value can't set JOB_APPLY_HOME, so its command names the folder)
+    ap.add_argument("--folder", help="the desk's folder (as JOB_APPLY_HOME)")
     args = ap.parse_args(argv)
+    if args.folder:
+        os.environ["JOB_APPLY_HOME"] = args.folder
     # (on that port, or on another where that one was taken: one desk over this folder)
     if (link := running_desk(args.port) or desk_link.find()) is not None:
         open_running(link, not args.no_browser)

@@ -5,6 +5,7 @@ once. Made-up pages only: the repo is public."""
 
 import asyncio
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -440,3 +441,174 @@ def test_no_other_row_is_deleted_under_a_window_the_desk_doesnt_know(srv, lists,
     assert {name for _, name in _named(r)} == {"Desk", "Desk work", "Soldering", "Electrical Engineering"}
     assert not any(q.get("take_out") for q in r.questions) and not r.take_out
     assert "it is still listed, so it took out no other" in r.reason, r.reason
+
+
+# made-up rows a resume reader might guess: words, the person's own jobs, schools and degree, and what the profile lists
+GUESSED = ["chicken", "materials", "worker", "Desk", "Ladder", "window", "paper", "marble", "kettle", "orange",
+           "meadow", "bicycle", "lantern", "harbor", "pencil", "anchor", "violin", "copper", "Soldering"]
+PAST = ["Field Engineer", "Acme Semiconductor", "State University", "BS Electrical Engineering"]
+
+
+@pytest.fixture
+def past(job_apply_home, lists):
+    path = Path(job_apply_home) / "profile.yaml"
+    profile = yaml.safe_load(path.read_text(encoding="utf-8"))
+    profile["work_history"] = [{"title": "Field Engineer", "company": "Acme Semiconductor", "start": "2020-01",
+                                "end": "2024-01"}]
+    profile["education_history"] = [{"school": "State University", "degree": "BS", "major": "Electrical Engineering"}]
+    path.write_text(yaml.safe_dump(profile), encoding="utf-8")
+
+
+def _many(host="https://example.csod.com/ux/ats/careersite/1/requisition/9/application", stuck=""):
+    from urllib.parse import quote
+    return f"{host}?rows={quote('|'.join([*GUESSED, *PAST]))}" + (f"&stuck={quote(stuck)}" if stuck else "")
+
+
+async def _press_on_card(applier, r, *presses):
+    """The card as the desk's page draws it, its block's buttons pressed, then its answers sent as its own button
+    sends them. What the card showed."""
+    from job_apply import desk as desk_module
+
+    desk = Desk(applier.srv)
+    public = r.public()
+    public["skill_block"] = pipeline_filling.skill_block(public["questions"], desk_module.config.Profile.load())
+    page = await applier.srv.browser._ctx.new_page()
+    await page.goto((Path(desk_module.__file__).parent / "static" / "desk.html").as_uri())
+    await page.evaluate("""(r) => {
+        const qs = r.questions;
+        document.body.innerHTML = '<form data-answer="1">' + askedHtml(r, qs, qs.map((q, i) =>
+          `<div class="asked" data-asked="${i}">${question(1, q, i, true, 'Example Gas')}</div>`)) + '</form>';
+    }""", public)
+    shown = await page.evaluate("() => ({legend: document.querySelector('legend').textContent, open: "
+                                "document.querySelectorAll('details[open]').length, chosen: "
+                                "[...document.querySelectorAll('select')].filter((s) => s.value).length, text: "
+                                "document.querySelector('form').textContent})")
+    for name in presses:
+        button = page.get_by_role("button", name=name)
+        await button.focus()
+        await page.keyboard.press("Enter")
+    answers = await page.evaluate("() => [...document.querySelectorAll('[data-q]')].filter((e) => e.value)"
+                                  ".map((e) => ({label: e.dataset.q, value: e.value, remember: true}))")
+    await page.close()
+    assert desk._take_answers(r, answers) is None
+    applier.enqueue(r.job_id, front=True)
+    await until(lambda: r.status not in ("queued", "running"), about=state(r), timeout=120)
+    return shown, await _seen(r)
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(pipeline, "HANDS_STILL", 0.05)
+    monkeypatch.setattr(pipeline, "WAIT_STEP", 0.05)
+
+
+def test_many_skill_rows_are_one_block_taken_out_and_given_a_level_on_the_persons_press(srv, past, quick,
+                                                                                        job_apply_home):
+    async def both(applier, r):
+        return await _press_on_card(applier, r, "Take these out", re.compile("^Take out all"))
+
+    r, first, (shown, after) = _stopped(srv, _many(), both)
+    assert first["pressed"] == [] and len(first["rows"]) == 23, (first, r.log)
+    assert shown["legend"] == "This site made 23 skills out of the resume and wants a level for each.", shown
+    assert shown["open"] == 0 and shown["chosen"] == 0, shown  # (nothing is picked for them)
+    assert "These look like your jobs or school, not skills" in shown["text"], shown
+    # every row not in the profile's skills is gone, one press each
+    assert [row[0] for row in after["rows"]] == ["Soldering"], (after, r.log)
+    assert sorted(after["pressed"]) == sorted(f"Delete {n}" for n in [*GUESSED[:-1], *PAST]), after
+    assert r.status == "needs_you" and [q["skill_row"] for q in r.questions] == ["Soldering"], (r.reason, r.log)
+    kept = Path(job_apply_home) / "answers.yaml"
+    assert not kept.exists() or "take it out" not in kept.read_text(encoding="utf-8")
+
+
+def test_a_level_for_all_leaves_the_jobs_and_schools_and_taking_out_stops_at_the_first_that_stays(srv, past, quick,
+                                                                                                  job_apply_home):
+    async def press(applier, r):
+        return await _press_on_card(applier, r, "Take these out", "Skill - Beginner")
+
+    r, _, (_, after) = _stopped(srv, _many(stuck="Field Engineer"), press)
+    assert after["pressed"] == ["Delete Field Engineer"], (after, r.log)
+    assert "but the skill is still listed" in r.reason, (r.reason, r.log)  # (the rest wait, none pressed)
+    assert dict(after["rows"])["chicken"] == "Skill - Beginner", after
+    assert dict(after["rows"])["Acme Semiconductor"] == "", after
+    kept = Path(job_apply_home) / "answers.yaml"
+    assert not kept.exists() or "Skill - Beginner" not in kept.read_text(encoding="utf-8")
+
+
+def test_on_a_page_of_no_known_system_the_block_gives_levels_and_offers_no_delete(srv, past, quick):
+    async def press(applier, r):
+        return await _press_on_card(applier, r, "Skill - Intermediate")
+
+    r, _, (shown, after) = _stopped(srv, _many("https://example.com/apply"), press)
+    assert shown["legend"] == "This page has 23 skill rows that each want a level.", shown
+    assert "Take " not in shown["text"], shown
+    levels = dict(after["rows"])
+    assert after["pressed"] == [] and levels["chicken"] == "Skill - Intermediate", (after, r.log)
+    assert levels["State University"] == "", after
+
+
+def test_claude_is_told_the_block_in_the_cards_words(srv, past):
+    from job_apply import hand_over
+
+    async def told(applier, r):
+        desk = Desk(applier.srv)
+        desk.applier = applier
+        return hand_over.now(desk, r.job_id), hand_over.now(desk)
+
+    r, _, (one, every) = _stopped(srv, _many(), told)
+    block = one["skill_block"]
+    assert block == every["needs_you"][0]["skill_block"], (one, every)
+    assert block["said"] == "This site made 23 skills out of the resume and wants a level for each.", block
+    assert block["Give all still unanswered the same level"][0] == "Skill - Advanced", block
+    assert block["These look like your jobs or school, not skills"] == len(PAST), block
+    assert block["Take out all that aren't in my profile's skills"] == 22 - len(PAST), block  # (never counted twice)
+    assert "chicken" not in json.dumps(one), one  # (a row's words are on its card alone)
+
+
+def test_a_bulk_take_out_stops_at_a_row_that_changed_since_the_card(srv, past, quick):
+    async def press(applier, r):
+        await r.page.fill("#s19", "Renamed")
+        return await _press_on_card(applier, r, "Take these out")
+
+    r, _, (_, after) = _stopped(srv, _many(), press)
+    assert after["pressed"] == [] and "took out no other" in r.reason, (after, r.reason, r.log)
+
+
+def test_the_card_names_what_its_buttons_take_out_and_a_redraw_keeps_what_was_chosen(srv, past, quick):
+    import copy
+
+    from job_apply import desk as desk_module
+
+    async def look(applier, r):
+        public = r.public()
+        public.update(title="T", company="C")
+        public["skill_block"] = pipeline_filling.skill_block(public["questions"], desk_module.config.Profile.load())
+        block = public["skill_block"]
+        assert not set(block["unlisted"]) & set(block["history"]), block
+        assert not any(o.lower().startswith(("certification", "license")) for o in block["levels"]), block
+        redrawn = copy.deepcopy(public)
+        redrawn["skill_block"]["unlisted"] = block["unlisted"][1:]  # (a skill added in Settings meanwhile)
+        page = await applier.srv.browser._ctx.new_page()
+        await page.goto((Path(desk_module.__file__).parent / "static" / "desk.html").as_uri())
+        seen = await page.evaluate("""([a, b]) => {
+            state = {settings: {}, mail: {}, listings: [], others: []};
+            mailOffer = () => '';
+            const box = document.createElement('div'); document.body.append(box);
+            const draw = (r) => patch(box, [taskCard(r, 'needs')]);
+            draw(a);
+            const before = box.querySelector('[data-skillblock]').textContent;
+            const level = [...box.querySelectorAll('[data-skill-kind=level]')][0];
+            [...box.querySelectorAll('[data-skill-kind=out]')].find((x) => /^Take out all/.test(x.textContent)).click();
+            [...box.querySelectorAll('[data-skill-rows-list]')].at(-1).open = true;
+            const now = () => ({set: [...box.querySelectorAll('[data-skillblock] select')].map((s) => s.value),
+              open: [...box.querySelectorAll('[data-skill-rows-list]')].map((d) => d.open),
+              did: box.querySelector('[data-skill-did]').textContent});
+            const one = now(); draw(b); return {before, one, two: now()};
+        }""", [public, redrawn])
+        await page.close()
+        return block, seen
+
+    _, _, (block, seen) = _stopped(srv, _many(), look)
+    assert "It takes out" in seen["before"] or "Which " in seen["before"], seen["before"]
+    assert "chicken" in seen["before"] and "takes a few minutes" in seen["before"], seen["before"]
+    assert "chicken" in seen["one"]["did"], seen["one"]
+    assert seen["two"] == seen["one"] and any(seen["two"]["set"]), seen

@@ -17,7 +17,8 @@ _PHONE = re.compile(r"(?<![\w-])(?:\+?1[-. ]?)?\(?(\d{3})\)?[-. ](\d{3})[-. ]\d{
 # Looked at, each one: a job system's or an employer's sender (no-reply), the live check's made-up inbox and its plus
 # addresses (jobdesk_test_not_real), a placeholder in a docstring (name@gmail.com), a made-up sender in a test
 KNOWN = {
-    "ab+kla@gmail.com", "ab+x@gmail.com", "ab@gmail.com", "acme@otp.workday.com", "confirm@eightfold.ai",
+    "ab+kla@gmail.com", "careers@examplefab.com", "no-reply@careers.examplefab.com", "no-reply@examplefab.com",
+    "ab+x@gmail.com", "ab@gmail.com", "acme@otp.workday.com", "confirm@eightfold.ai",
     "donotreply@kenexa.com", "jobdesk_test_not_real+a+b@gmail.com",
     "jobdesk_test_not_real+ultra-clean-holdings-uct@gmail.com", "jobdesk_test_not_real+x@yahoo.com",
     "jobdesk_test_not_real@gmail.com", "jobdesk_test_not_realx+a@gmail.com",

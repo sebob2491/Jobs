@@ -17,8 +17,8 @@ from typing import TYPE_CHECKING, Any
 from . import config, tally
 from .autofill import (SIGN_UP_DECLINED, anothers_section, asked_with, classes_only, clean_label, degree_kinds_listed,
                        degree_not_listed, entry_named, entry_of, held_job_of, held_jobs_end, is_empty_value,
-                       month_missing, no_choice_for_no_degree, norm, parse_month_year, past_places, profile_entries,
-                       school_not_listed, site_default, typed_id, unset_choice)
+                       listed_names, month_missing, no_choice_for_no_degree, norm, parse_month_year, past_places,
+                       profile_entries, school_not_listed, site_default, typed_id, unset_choice, _profile_employers)
 from .browser import final_text
 from .browser_blocks import card_dates, shows_end
 from .browser_hands import Hands
@@ -35,8 +35,49 @@ _PRESET_FOR_ANYONE = re.compile(r"\b(?:country|countries|phone|dial\w*|calling c
                                 r"locale|prefix|suffix)\b")
 
 # what the card is told of a box whose answer didn't go in: what it needs to ask it, and its place (placed_key)
-_ASKED_AGAIN = ("id", "kind", "label", "section", "sublabel", "required", "options", "twin", "row_text",
+_ASKED_AGAIN = ("id", "kind", "label", "section", "sublabel", "required", "options", "multiple", "twin", "row_text",
                 "skill_row", "site_adds", "take_out")
+
+
+# from how many skill rows on one card they're asked as one block
+SKILL_BLOCK_ROWS = 5
+
+
+def _history_names(prof: config.Profile) -> set[str]:
+    """The profile's job titles, employers, schools and degrees (with their majors too), as norm reads them."""
+    out = [str(c) for c in _profile_employers(prof)]
+    out += [str(e.get(k) or "") for e in profile_entries(prof, "work_history") for k in ("title", "company")]
+    for e in profile_entries(prof, "education_history"):
+        school, degree, major = (str(e.get(k) or "") for k in ("school", "degree", "major"))
+        out += [school, degree, *((f"{degree} {major}", f"{degree} in {major}") if degree and major else ())]
+    return {norm(n) for n in out} - {""}
+
+
+def skill_block(questions: list[dict[str, Any]], prof: config.Profile) -> dict[str, Any] | None:
+    """A card's many skill rows as one block: what it says, and which of its questions (by their place on the card)
+    look like the person's jobs or school, and which aren't among the skills their profile lists. The card and
+    Claude's tools both say it from this. A level is never picked here."""
+    asked = [i for i, q in enumerate(questions) if q.get("skill_row") and not q.get("in_browser")]
+    if len(asked) < SKILL_BLOCK_ROWS:
+        return None
+    listed = {norm(n) for n in listed_names(prof, "skills", "certifications")}
+    past = _history_names(prof) - listed
+    history = [i for i in asked if norm(questions[i]["skill_row"]) in past]
+    rows = [i for i in asked if i not in history]
+    # (with no skills listed, "not in my profile" would be every row: not offered)
+    unlisted = [i for i in rows if listed and questions[i].get("take_out")
+                and norm(questions[i]["skill_row"]) not in listed]
+    levels = list(dict.fromkeys(str(o) for i in rows for o in questions[i].get("options") or []
+                                if o and not re.match(r"(select|choose|--|no selection$|certification|licen[sc]e)",
+                                                      str(o), re.I)))
+    said = (f"This site made {len(asked)} skills out of the resume and wants a level for each."
+            if any(questions[i].get("site_adds") for i in asked) else
+            f"This page has {len(asked)} skill rows that each want a level.")
+    return {"said": said, "levels_said": "Give all still unanswered the same level", "levels": levels,
+            "unlisted_said": "Take out all that aren't in my profile's skills", "unlisted": unlisted,
+            "history_said": "These look like your jobs or school, not skills", "history": history,
+            "history_out_said": "Take these out", "history_out": [i for i in history if questions[i].get("take_out")],
+            "rows": rows}
 
 
 def would_fill(run: Run, field: dict[str, Any], answer: Any = None) -> bool:
@@ -242,6 +283,10 @@ class FillingMixin:
                                        # (the group those are the entries of: the card says whose they are)
                                        **({"group": r["group"]} if r.get("group") else {})}
                       for r in out.get("results", []) if not r.get("ok") and r.get("id") in fields}
+            for r in out.get("results", []):
+                if r.get("group") and r.get("id") in fields:  # (a group's name is no answer: not kept as one)
+                    with contextlib.suppress(OSError, ValueError, LookupError):
+                        config.forget_group_pick(str(fields[r["id"]].get("label") or ""), r["group"], run.company)
             filled |= {by_id[f["id"]] for f in fills} - set(failed)
             for key in {by_id[f["id"]] for f in fills} - set(failed):
                 run.once_page.setdefault(key, here)
@@ -272,6 +317,7 @@ class FillingMixin:
                                    "error": "the site didn't keep your answer" + (
                                        ": this box takes a number" if number else ", and emptied the box again")}
         filled -= set(failed) | dropped
+        given = {key: ", ".join(map(str, v)) if isinstance(v, list) else v for key, v in given.items()}
         pipeline._went_in(run, [{"id": fid, "value": given.get(key)} for fid, key in sent.items() if key in filled],
                           first, data, shown=data, own=True)
         if filled:
@@ -502,10 +548,12 @@ class FillingMixin:
         self._keep_heading(run)  # (before the resume goes in: a tab or a desk that ends midway forgets nothing)
         made, over, result = self.srv.browser.made_resumes, run.went_in.over, dict[str, Any]()
         made.pop(run.page, None)
+        cards = self.srv.CARD_KEYS.set({key: run.once_page.get(key) for key in run.once})
         try:
             result = await self.srv.autofill(job_id=run.job_id, answered=sorted(answered), **how, **(
                 {"asked_apart": {k: sorted(ids) for k, ids in run.remembered.items()}} if run.remembered else {}))
         finally:
+            self.srv.CARD_KEYS.reset(cards)
             # (one the page held already goes by what it was made of when it went in; so does one that may have gone in
             # as the fill failed)
             rows = [f for f in result.get("filled") or [] if f.get("from") == "documents.resume"]
@@ -808,6 +856,9 @@ class FillingMixin:
 
         def left_as_it_is() -> _Then:
             run.take_out.pop(key, None)
+            if run.take_out:  # (the first that doesn't go: no other is pressed, and the card says so)
+                run.take_out.clear()
+                run.rows_changed = True
             self._log(run, "I left a row under Skills / Certifications as it is: it isn't as your card showed it")
             return pipeline._Then.AGAIN
 

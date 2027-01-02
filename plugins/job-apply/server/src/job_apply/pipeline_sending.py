@@ -23,11 +23,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import config, never_reached, pipeline, render
-from .browser import EVERY_WORD
+from .autofill import profile_entries
+from .browser import EVERY_WORD, SAVED_DRAW_WAIT
 from .browser_hands import Hands
 from .never import _never_for_them
 from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, folded_from_resume, its_file,
-                           kept_resume, named, other_files, own_files, page_findings, profile_values, resume_asked,
+                           held_resume, kept_resume, named, other_files, own_files, page_findings, profile_values,
+                           resume_asked,
+                           resume_must, resume_named,
                            sending_certifies, stand_in, _shows)
 
 if TYPE_CHECKING:
@@ -103,7 +106,7 @@ class OwnPress:
             return f"Not sent: {HANDS_SAY[hands]} as it was about to go."
         # (`words`: the page's, None where they couldn't be read; one that agreed to more when it was looked over was
         # never about to go)
-        if words is None or applying_agrees(words, data.get("fields") or []) \
+        if words is None or _applying_agrees(words, data.get("fields") or []) \
                 or boxes_as_shown(data) != self.boxes or _over_the_page(data) or data.get("loading_window") \
                 or not any(a.get("id") == self.button for a in _submits(data)):
             self.held = "changed"
@@ -221,10 +224,17 @@ class LookedOver:
     named: bool = False  # the person's name was on it
     asked_who: bool = False  # and a page of it asked for their name, or how to reach them
     they_went_on: bool = False  # their own press took it on from a page before it was looked over (_took_it_on)
+    # The jobs and schools of the profile that a step gone past offered to add, and showed none of: how many of each
+    # kind ("work", "education"), and that step's name for them (_entries_left)
+    left_out: dict[str, tuple[int, str]] = field(default_factory=dict)
     resume_asked: bool = False
     resume_in: bool = False
+    resume_step: str = ""  # the page that asked for a resume and showed none in
+    resume_must: bool = False  # a resume's own box, or a required "Add Resume" (review_check.resume_must)
+    resume_named: bool = False  # a page named a resume's file
     by_heading: str = ""  # a resume box one of its pages had only as a heading, by its label (_by_its_heading)
     resume_put: bool = False  # the desk put this job's resume in itself (the site may say it holds one ever after)
+    no_resume: set[str] = field(default_factory=set)  # the pages that showed a resume box with nothing in it
     # What the resume the desk put in was made of, where it's one the desk made (render.made_of); "" for one of theirs
     made_of: str = ""
 
@@ -232,6 +242,7 @@ class LookedOver:
         """The same, for the application opened afresh: what was found stands until that page is looked at again. A site
         that kept the draft goes on from the step it had reached, and never shows the ones before."""
         self.just_opened, self.went_on = True, None
+        self.no_resume.clear()
         self.afresh = list(self.steps)
         self.seen.clear()
         self.came.clear()
@@ -358,7 +369,7 @@ def _put_a_resume_in(run: Run, prof: config.Profile, job: dict[str, Any]) -> boo
 
 
 # The Looks that say an answer or a file is nobody's, or that there is none
-NOBODYS = {"no_source", "resume", "unnamed"}
+NOBODYS = {"no_source", "resume", "earlier_resume", "unnamed"}
 # Those that say what to look at in a resume box read from its heading: always one of them (_by_its_heading)
 OF_A_HEADING = {"check_file", "which_file", "listed_file", "file_words", "file_refused"}
 
@@ -417,8 +428,13 @@ class SendingMixin:
                 over.named = over.named or named(data, text, prof)
                 over.asked_who = over.asked_who or any(
                     _WHO.search(str(f.get("label") or "")) for f in fields if not f.get("aside"))
+                over.resume_named = over.resume_named or resume_named(text, str(prof.get("documents.resume") or ""))
                 if (wants := resume_asked(data, text)) is not None:
+                    over.resume_must = over.resume_must or not wants and resume_must(data)
                     over.resume_asked, over.resume_in = True, over.resume_in or wants
+                    if not wants:
+                        over.no_resume.add(step)
+                        over.resume_step = pipeline._page_name(data)
             elif page == "account":  # (what the desk ticked there goes by the account's rules: as the page came)
                 came = []
                 for f in fields:
@@ -428,7 +444,7 @@ class SendingMixin:
                 found = dict(boxes({**data, "fields": came}, prof, None, mine={}, agreed_only=True))
             elif page == "posting":
                 text = "\n".join(line for line in text.splitlines() if _GOING_ON.search(line))
-            said = applying_agrees(text, fields)
+            said = _applying_agrees(text, fields)
             words = [Look("applying_agrees", why=f"\u201c{said}\u201d", page=name)] if said else []
             if page == "application":
                 job = self.srv.tracker().get(run.job_id) or {}
@@ -436,18 +452,28 @@ class SendingMixin:
                     | {str(value) for value, _, _ in over.hand.values()} \
                     | {str(f["which_file"][0]) for f in fields if f.get("which_file")} \
                     | {str(put.given) for put in run.went_in.put_in.values() if put is not None}
+                over.resume_put = over.resume_put or _put_a_resume_in(run, prof, job)
+                # (a resume the page held before this run's own upload, or the person's)
+                held = None if over.resume_put else held_resume(data, text)
+                if held and any(held in str(value) for value, _, _ in over.hand.values()):
+                    held = None
+                # (none there before, and the person has been in the tab since: they attached it themselves)
+                if held is not None and step in over.no_resume and (run.hands_on or run.in_their_hands):
+                    held, over.resume_in = None, True
                 words += [Look("resume", "Resume", file, page=name) for file in other_files(
                               text, own_files(prof, job), str(prof.full_name).split())
-                          if not any(file in value for value in shown)]
+                          if file != held and not any(file in value for value in shown)]
                 # (said in the site's words, not by a file's name: the desk's own only where it put one in for this job)
                 if folded_count := folded_from_resume(text):
                     words.append(Look("folded", why=str(folded_count), page=name))
-                over.resume_put = over.resume_put or _put_a_resume_in(run, prof, job)
-                if (kept := kept_resume(text)) and not over.resume_put:
-                    words.append(Look("resume", "Resume", kept, page=name))
+                if held is not None:
+                    over.resume_in = True
+                    words.append(Look("earlier_resume", "Resume", why=f" (\u201c{held}\u201d)" if held else "",
+                                      page=name))
                 elif over.resume_put:  # (and the one it kept, seen before the desk's own went in its place)
                     over.looks = {k: look for k, look in over.looks.items()
-                                  if not (k[0] == "words" and look.code == "resume" and kept_resume(look.shows))}
+                                  if not (k[0] == "words" and (look.code == "earlier_resume" or look.code == "resume"
+                                                               and kept_resume(look.shows)))}
             if page == "application" and data.get("loading_window"):
                 found["loading"] = Look("loading")
             folded = {k[1] for k in over.looks if k[0] == step} - {*here, "unread", "loading"}
@@ -458,7 +484,8 @@ class SendingMixin:
                 over.noted = True
                 note_found(self.srv, run.job_id)
         except Exception:
-            logging.getLogger(__name__).warning("job %s: a page wasn't looked over before it's sent", run.job_id,
+            sends = " before it's sent" if page == "application" and not data.get("hung") else ""
+            logging.getLogger(__name__).warning("job %s: a page wasn't looked over%s", run.job_id, sends,
                                                 exc_info=True)
             over.seen.pop(step, None)
             over.put(step, here, {"unread": Look("unread", page=name)}, [],
@@ -473,6 +500,36 @@ class SendingMixin:
         if label and label != over.by_heading:
             over.by_heading, over.noted = label, True
             note_found(self.srv, run.job_id, label)
+
+    async def _entries_left(self, run: Run) -> None:
+        """A step of the application about to be gone past, or the page that sends it: does it offer to add jobs or
+        schools by a button (Oracle's "Add Experience", "Add Education", on a step with no box at all), and show none,
+        where the profile has some? That's remembered for the card (_left_out_look), and holds what the desk would send
+        by itself: an application never goes without the person's work and schooling unsaid. Forgotten once such a
+        section shows an entry: the person's, or one the site read from the resume."""
+        prof, over = config.Profile.load(), run.went_in.over
+        has = {"work": profile_entries(prof, "work_history"), "education": profile_entries(prof, "education_history")}
+        wanted = {"work": len(has["work"]), "education": len(has["education"]) - len(run.schools_dropped)}
+        waited, step = 0, 500
+        while True:
+            empty: dict[str, str] = {}
+            there: set[str] = set()
+            for s in await self.srv.browser.entry_sections():
+                if s["filled"] or _AN_ENTRYS_DATES.search(s["words"]) or _names_one(has[s["kind"]], s["words"]):
+                    there.add(s["kind"])
+                else:
+                    empty.setdefault(s["kind"], s["heading"] or ("Experience" if s["kind"] == "work" else "Education"))
+            empty = {kind: where for kind, where in empty.items() if kind not in there and wanted[kind] > 0}
+            if not empty or waited >= SAVED_DRAW_WAIT:
+                break
+            await asyncio.sleep(step / 1000)  # (entries the site kept are drawn a moment after the step)
+            waited += step
+        for kind in there:
+            over.left_out.pop(kind, None)
+        over.left_out.update({kind: (wanted[kind], where) for kind, where in empty.items()})
+        if empty and not over.noted:
+            over.noted = True
+            note_found(self.srv, run.job_id)
 
     async def _past_loading(self, over: LookedOver, data: dict[str, Any]) -> dict[str, Any]:
         """The page once a window over it that says only that the site is loading has gone (the site may still be
@@ -656,6 +713,7 @@ class SendingMixin:
             shown = await self.srv.browser.all_words(WORDS_READ)
             looks += _as_its_sent(data, shown)
             looks += [look for lost in run.went_in.emptied.values() for look in lost]
+            looks += [look for waiting in run.went_in.greyed.values() for look in waiting]
             if (gone := await self._gone(run, data, {})).matters():
                 looks += gone.looks()
             if signs := await self.srv.browser.unfilled_signature(data):  # (one the desk can't fill, nor see filled)
@@ -673,13 +731,19 @@ class SendingMixin:
                 looks.append(Look("unseen", why=THEY_WENT_ON if over.they_went_on else NEVER_ASKED))
             # (its posting's words, as the search or the link's own page gave them: one may draw them after its Apply)
             job = self.srv.tracker().get(run.job_id) or {}
-            said_there = applying_agrees("\n".join(line for line in str(job.get("description") or "").splitlines()
+            said_there = _applying_agrees("\n".join(line for line in str(job.get("description") or "").splitlines()
                                                    if _GOING_ON.search(line)), [])
             if said_there and not any(look.code == "applying_agrees" for look in boxes_looks):
                 looks.append(Look("applying_agrees", why=f"\u201c{said_there}\u201d", page="the job's posting"))
             # (once, where a name box shows another's: that box is said already)
             said = any(look.code in ("other_answer", "changed", "profile") and "name" in look.label.lower()
                        for look in boxes_looks)
+            await self._entries_left(run)
+            # (nor those its last page names all of: added since, by the person)
+            left = {kind: n for kind, n in over.left_out.items() if not _names_all(profile_entries(
+                prof, "work_history" if kind == "work" else "education_history"), shown)}
+            if left:
+                looks.append(Look("entries_left_out", why=_left_out_said(left)))
             if not over.named and not said:
                 looks.append(Look("no_name"))
             if way := pipeline._way_in_left(data):
@@ -724,12 +788,52 @@ class SendingMixin:
         return len(run.look_at) if looks else 0
 
 
+# Words only an entry shown has: its dates ("Mar 2019 - Jun 2021", "2019 to present")
+_AN_ENTRYS_DATES = re.compile(r"\b(?:19|20)\d\d\s*(?:[-\u2013\u2014]|to\b)\s*(?:\w+\.?\s+|\d{1,2}/)?(?:(?:19|20)\d\d|"
+                              r"present|current|now)\b", re.I)
+
+
+def _named_by(entry: dict[str, Any], words: str) -> bool:
+    """Do these words name this job, by its title and its employer, or this school?"""
+    names = [entry.get("school")] if entry.get("school") else [entry.get("title"), entry.get("company")]
+    given = [pipeline.norm(n) for n in names if pipeline.norm(n)]
+    return bool(given) and all(f" {n} " in words for n in given)
+
+
+def _names_one(entries: list[dict[str, Any]], words: str) -> bool:
+    said = f" {pipeline.norm(words)} "
+    return any(_named_by(e, said) for e in entries)
+
+
+def _names_all(entries: list[dict[str, Any]], words: str) -> bool:
+    said = f" {pipeline.norm(words)} "
+    return bool(entries) and all(_named_by(e, said) for e in entries)
+
+
+def _left_out_said(left: Mapping[str, tuple[int, str]]) -> str:
+    """The profile's jobs and schools a step was gone past without, for the card."""
+    what = {"work": "job", "education": "school"}
+    kinds = [kind for kind in what if kind in left]
+    names = " and ".join(f"your {what[k]}" if left[k][0] == 1 else f"your {left[k][0]} {what[k]}s" for k in kinds)
+    one = len(kinds) == 1 and left[kinds[0]][0] == 1
+    where = " and ".join(dict.fromkeys(" ".join(left[k][1].split())[:60].title() if left[k][1].isupper()
+                                       else " ".join(left[k][1].split())[:60] for k in kinds))
+    return (f"{names} {'is' if one else 'are'}n't on this form: add {'it' if one else 'them'} on its step with "
+            f"{where}, or send it without {'it' if one else 'them'}")
+
+
 # (an application the person began earlier, which the site went on with by itself where they were signed in)
 NEVER_ASKED = ("it shows your name, though no page the desk went through asked for it or for how to reach you, so "
                "there may be pages before them that the desk hasn't looked at")
 # (nor this: pages the desk filled, gone on from by the person's own press)
 THEY_WENT_ON = ("you went on from pages of it before the desk had looked them over, so look through those before "
                 "it's sent")
+
+
+def _applying_agrees(text: str, fields: list[dict[str, Any]]) -> str:
+    """review_check.applying_agrees, where a plain at-will statement is taken with settings.accept_notices alone."""
+    said = applying_agrees(text, fields)
+    return applying_agrees(text, fields, at_will=True) if said and pipeline._may_accept_notices() else said
 
 
 def _as_its_sent(data: dict[str, Any], text: str) -> list[Look]:

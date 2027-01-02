@@ -8,6 +8,7 @@ import json
 import re
 import threading
 import time
+from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode, urlparse
 
@@ -112,8 +113,10 @@ def test_a_phone_box_that_speaks_of_codes_isnt_an_emailed_codes():
 def _no_mail_taken():
     """Each test starts with no code from the inbox put in yet (the desk keeps them for its whole process)."""
     pipeline._MAIL_TAKEN.clear()
+    pipeline._CODES_REFUSED.clear()
     yield
     pipeline._MAIL_TAKEN.clear()
+    pipeline._CODES_REFUSED.clear()
 
 
 def test_what_a_page_flags_is_named():
@@ -1860,7 +1863,9 @@ def test_what_went_in_names_the_files_cuts_a_long_answer_short_and_says_what_was
     r = run(go())
     assert r.status == "ready", (r.status, r.reason, r.log)
     went = json.loads(json.dumps(r.public()))["went_in"]
-    assert went["files"] == [{"label": "Resume", "name": "resume.pdf"}], went["files"]
+    # (no name kept of the file the person picked: its day alone)
+    assert went["files"] == [{"label": "Resume", "name": "resume.pdf", "picked": "",
+                              "day": date.today().isoformat()}], went["files"]
     answers = {a["label"]: a["value"] for a in went["answers"]}
     assert answers["First Name"] == "Sam" and answers["Email"] == "sam.rivera@example.com", answers
     long = answers["Tell us about your equipment experience"]
@@ -2920,7 +2925,7 @@ def test_with_accept_notices_the_desk_agrees_to_an_ai_notice_and_an_attestation(
     assert went["agreed"][0] == f"agreed to Example Corp's notice “{NOTICE}”", went["agreed"]
     assert len(went["agreed"]) == 2 and went["agreed"][1].startswith("picked “I Agree” for “Terms and Conditions"), \
         went["agreed"]
-    assert went["files"] == [{"label": "Resume", "name": "resume.pdf"}], went["files"]
+    assert [(f["label"], f["name"]) for f in went["files"]] == [("Resume", "resume.pdf")], went["files"]
     assert {(a["label"], a["value"]) for a in went["answers"]} >= {("First name", "Sam"),
                                                                    ("Country of Residence", "United States")}, went
     # and each kept in the words its rules read (Run.agreed, for the live check's audit: T2), never shown
@@ -3190,11 +3195,12 @@ def test_a_statement_of_truth_is_accepted_for_the_person(srv, monkeypatch, job_a
     are "I Accept" and "I Decline", its words an application's attestation that its information is true (and what a
     false statement costs, and what's needed before employment begins). With settings.accept_notices the desk accepts
     it for the person and says so, as CLAUDE.md's attestation; it stopped for them before (agreement_theirs). With
-    the setting off, in practice mode, or where its words also make employment at will, bind them to arbitration or
-    say something of them (a license held), it's theirs; so is a page with words the person can see or open that its
-    drawn text doesn't hold (a read-only box, a closed section, a shadow root), one that can't be read whole (a closed
-    shadow root, a canvas, words in ::after, a frame, a read that fails or hangs), and one off Oracle Taleo's hosts
-    (the reviews of fix-accept-gates). The fixture is a local file: on Taleo's host but for "not-taleo"."""
+    the setting off, in practice mode, or where its words also bind them to arbitration or
+    say something of them (a license held), it's theirs (an at-will line is taken with it: the owner's call, Jan 1
+    2027); so is a page with words the person can see or open that its drawn text doesn't hold (a read-only box, a
+    closed section, a shadow root), one that can't be read whole (a closed shadow root, a canvas, words in ::after, a
+    frame, a read that fails or hangs), and one off Oracle Taleo's hosts (the reviews of fix-accept-gates). The
+    fixture is a local file: on Taleo's host but for "not-taleo"."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
     if how != "not-taleo":
@@ -3219,7 +3225,7 @@ def test_a_statement_of_truth_is_accepted_for_the_person(srv, monkeypatch, job_a
             await applier.stop()
 
     r = run(go())
-    if settings or query or how:
+    if settings or query not in ("", "?atwill=1") or how:
         assert (r.status, r.need, r.code) == ("needs_you", "stuck", "agreement_theirs"), (r.reason, r.log)
         assert "“I Accept”" in r.reason and r.url.endswith("statement-of-truth.html" + query), (r.reason, r.url)
         assert not any(line.startswith("agreed") for line in r.log), r.log
@@ -3323,7 +3329,7 @@ def test_an_attestation_gate_is_one_that_certifies_the_application_and_no_more()
             "If you decline to agree to a two-year service commitment, you will not be allowed to edit your "
             "application.",
             "If you decline, you will be logged out and your service bond is forfeited.",
-            "Either party may end the relationship at any time, with or without cause."):
+            "Either party may end the relationship at any time, with or without cause, and you repay your training."):
         words = TRUTH_WORDS.replace("\nNotice -", f"\n{more}\nNotice -")
         assert words != TRUTH_WORDS and not gate(accept, TRUTH, words), more
     label = "I agree to a two-year service commitment"  # (a sentence that is an action's label too)
@@ -3373,13 +3379,8 @@ def test_an_attestation_gate_is_one_that_certifies_the_application_and_no_more()
 
 
 @pytest.mark.parametrize("more", [
-    # the terms of employment, in any words
-    "I understand that my employment is at will and may be ended at any time.",
-    "Employment with Example School District is at-will.",
-    "I understand that my employment may be terminated at any time, with or without cause or notice.",
-    "Employment is terminable at the will of either party.",
-    "The District may end my employment at any time for any reason.",
-    "I understand that nothing in this application creates a contract of employment for any definite period.",
+    # the terms of employment, in any words (but that it is at will and no more: test_at_will)
+    "I understand that my employment is at will and that my pay may be reduced at any time.",
     "I understand that new employees serve a probationary period and may be dismissed without cause.",
     # a right waived or released
     "I agree that any dispute goes to binding arbitration.",
@@ -4497,7 +4498,8 @@ def test_with_no_account_known_there_a_refused_password_makes_one_before_any_res
 
     sent: list[str] = []
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         if want != "reset":
             return None
         sent.append(link := fixture_url("site/reset-password.html") + f"?token=t{len(sent)}")  # (each reset its own)
@@ -4546,7 +4548,8 @@ def test_a_site_with_a_job_applied_to_there_is_reset_at_once(srv, monkeypatch, j
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         link = fixture_url("site/reset-password.html") + "?token=abc"
         return pipeline.mailbox.Found(want, link, "careers.example.com", time.time()) if want == "reset" else None
 
@@ -4598,7 +4601,8 @@ def test_with_manage_accounts_a_refused_saved_password_is_reset(srv, monkeypatch
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
     wanted = []
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         wanted.append(want)
         link = (fixture_url("site/reset-password.html") + "?token=abc" + (f"&then={then}" if then else "")
                 + (f"&slow={slow}" if slow else ""))
@@ -4656,7 +4660,8 @@ def test_a_new_password_the_site_never_takes_is_left_to_the_person(srv, monkeypa
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         link = fixture_url("site/reset-password.html") + "?token=abc&slow=600000"
         return pipeline.mailbox.Found(want, link, "careers.example.com", time.time()) if want == "reset" else None
 
@@ -4693,7 +4698,8 @@ def _reset_through(monkeypatch, job_apply_home, srv, link: str, resumes: int = 0
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         return pipeline.mailbox.Found(want, link, "careers.example.com", time.time()) if want == "reset" else None
 
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
@@ -5644,6 +5650,14 @@ def test_a_greyed_submit_beside_the_screening_says_the_pages_own_error_first_and
                         "Carry on."), r.reason
 
 
+def test_a_tax_credit_assessment_with_no_submit_yet_is_the_screening_not_a_missing_next_button(srv, monkeypatch):
+    """A real desk's Oracle page (Jan 2): no Submit, only "You need to fill out the required fields to continue.", and
+    the card told the person to press a Next that isn't there. It is the screening's stop, and nothing is pressed."""
+    r = _stop_at(srv, monkeypatch, fixture_url("site/oracle-tax-credit-submit.html") + "?fillout")
+    assert (r.status, r.need, r.code) == ("needs_you", "stuck", "screening"), (r.status, r.reason, r.log)
+    assert "Take Tax Credit Assessment" in r.reason and "Next" not in r.reason, r.reason
+
+
 def test_a_greyed_submit_names_what_is_unanswered_first_and_the_screening_button_is_found_too():
     """Where a required box is also left, the unanswered box is named first and the screening said beside it: both
     true, the stop the greyed Submit's."""
@@ -6124,7 +6138,8 @@ def watched_inbox(monkeypatch, reset_link=None):
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         if want == "reset" and reset_link:
             return pipeline.mailbox.Found(want, reset_link, "careers.example.com", time.time())
         return None
@@ -8412,7 +8427,7 @@ def test_dont_wait_for_me_never_gives_one_jobs_late_code_to_the_next(srv, monkey
             inbox.append(pipeline.mailbox.Found("code", codes[r.job_id], "oraclecloud.com", time.time() + late))
         return real_pause(self, r, need, reason, questions, seen, code=code)
 
-    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None):
+    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None, **more):
         now = time.time()
         got = [m for m in inbox if since - look_back <= m.received <= now and (before is None or m.received < before)]
         return max(got, key=lambda m: m.received) if got else None
@@ -8445,8 +8460,8 @@ def test_dont_wait_for_me_never_gives_one_jobs_late_code_to_the_next(srv, monkey
 
 def test_dont_wait_for_me_goes_on_past_a_sign_in_but_not_to_its_site(srv, job_apply_home, monkeypatch):
     """With "Don't wait for me" on, a sign-in (or a code only the person can read) waits on its card and the queue goes
-    on; a code the desk reads from the inbox itself holds it while it's looked for, and while the page it typed it into
-    settles; after that the switch lets go. A job left so keeps its site, not just its employer, and says so on the
+    on; a code the desk reads from the inbox itself never holds it, with the switch on or off, and one only the person
+    can read does while it's off. A job left so keeps its site, not just its employer, and says so on the
     cards it holds: another job there would try the same refused password. The person's own press still goes (the
     reviews of 0.3.240)."""
     a = Applier(srv)
@@ -8480,17 +8495,13 @@ def test_dont_wait_for_me_goes_on_past_a_sign_in_but_not_to_its_site(srv, job_ap
     signing_in.status = "needs_you"
 
     monkeypatch.setattr(Applier, "mail_login", lambda self: ("someone@example.com", "an-app-password"))
+    a.dont_wait = False
     a._pause(coded, "email_code", "The site emailed you a code.", code="email_code")
-    assert coded.blocking and not coded.left and a._blocker() is coded  # (its code read from the inbox)
-    a.set_dont_wait(True)
-    assert coded.blocking  # (turned on again: still read)
-    coded.mail_done, coded.desk_at = True, time.time()  # (its code typed by the desk: its page settling)
-    assert a._desk_reads_code(coded)
-    coded.desk_at -= pipeline.DESK_SETTLE + 1
-    assert not a._desk_reads_code(coded)
+    assert coded.left and not coded.blocking and a._blocker() is None  # (its code read from the inbox: let go)
     monkeypatch.setattr(Applier, "mail_login", lambda self: None)
     a.dont_wait = False
     a._pause(coded, "email_code", "The site emailed you a code.", code="email_code")
+    assert coded.blocking  # (only they can read it, and the setting says to wait)
     a.set_dont_wait(True)  # (and it lets go)
     assert coded.left and not coded.blocking and a._blocker() is None
 
@@ -9294,7 +9305,10 @@ def test_a_refresh_the_site_asked_for_midway_is_no_circle(srv, monkeypatch, job_
 
     r = run(go())
     assert "round in a circle" not in r.reason, (r.status, r.reason, r.log)
-    assert r.status == "ready" and r.url.endswith("review.html"), (r.status, r.reason, r.log)
+    # (at the review page; this fixture's My Experience takes no jobs, which is said)
+    assert r.code == "not_ready" and r.reason.startswith("Not ready yet: your 2 jobs aren't on this form"), (
+        r.status, r.reason, r.log)
+    assert r.url.endswith("review.html"), (r.url, r.log)
     assert sum("asked for the page to be refreshed" in line for line in r.log) == 1, r.log
 
 
@@ -9568,7 +9582,8 @@ def test_with_the_inbox_a_new_account_to_verify_is_signed_in_to_once_its_link_is
     with served_fixtures() as site:
         link = f"{site}site/workday-verify.html"
 
-        def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+        def inbox(address, password, since, senders, want, allowed_link, before=None,
+                  look_back=None, others=None, **more):
             asked.append(want)
             assert allowed_link(link) and not allowed_link("https://elsewhere.example.net/verify?t=1")
             return pipeline.mailbox.Found(want, link, "myworkday.com", time.time()) if want == "link" else None
@@ -9715,7 +9730,8 @@ def test_an_account_there_from_before_that_still_needs_verifying_gets_its_email_
     with served_fixtures() as site:
         link = f"{site}site/workday-verify.html"
 
-        def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+        def inbox(address, password, since, senders, want, allowed_link, before=None,
+                  look_back=None, others=None, **more):
             asked.append(want)
             return pipeline.mailbox.Found(want, link, "myworkday.com", time.time()) if want == "link" else None
 
@@ -10047,7 +10063,7 @@ def test_a_site_that_says_try_again_later_is_left_until_the_person_resumes(srv, 
             assert "says “Too Many Attempts. Try Again Later.” Leave this job for a while" in r.reason, r.reason
             assert r.log.count("clicked “Apply Now”") == 1  # not round again
             await r.page.evaluate("() => sessionStorage.setItem('waited', 'yes')")
-            applier.enqueue(job["id"], front=True)  # the person presses Resume
+            applier.resume(job["id"])  # the person presses Resume
             await until(lambda: r.need == "questions" or r.status == "ready")
             return r
         finally:
@@ -10140,7 +10156,8 @@ def test_an_emailed_code_or_link_is_read_from_the_inbox(srv, monkeypatch, query)
     applier = Applier(srv)
     asked = []
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         asked.append((address, password, want))
         assert since > time.time() - 120  # since the wait began
         if want == "code":
@@ -10187,7 +10204,8 @@ def test_a_job_past_its_emailed_code_carries_on_with_the_queue_paused(srv, monke
     applier = Applier(srv)
     arrived = []  # the code's in the inbox once the queue is paused
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if arrived else None
 
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
@@ -10226,9 +10244,13 @@ def test_a_code_that_comes_after_the_queue_went_on_is_still_used(srv, monkeypatc
     applier = Applier(srv)
     sent = {"yet": False}
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if sent["yet"] else None
 
+    # (their codes come from two addresses: the other job never waits on this one's)
+    monkeypatch.setattr(Applier, "_mail_senders", lambda self, r: {
+        "careers.example.com" if r.company == "Example Fab" else "litho.example"})
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
 
     async def go():
@@ -10262,9 +10284,13 @@ def test_a_job_the_queue_went_on_without_carries_on_past_its_code_with_the_queue
     applier = Applier(srv)
     sent = {"yet": False}
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if sent["yet"] else None
 
+    # (their codes come from two addresses: the other job never waits on this one's)
+    monkeypatch.setattr(Applier, "_mail_senders", lambda self, r: {
+        "careers.example.com" if r.company == "Example Fab" else "litho.example"})
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
 
     async def go():
@@ -12198,6 +12224,34 @@ def test_undo_puts_a_skipped_job_back_in_its_place_and_until_then_it_isnt_applie
     assert driven == [a, c, b] and applier.runs[b].status == "ready"
 
 
+def test_undo_of_a_skip_from_before_a_restart_gives_a_begun_job_its_card_back(srv):
+    """Undo on a job skipped before the desk restarted only changed the tracker's word ("Started"): no card, no
+    Carry on, nothing queued. A begun one gets its card, and nothing starts until the person's Carry on; one whose
+    Submit was pressed is for them to check; one never begun goes back to the list."""
+    begun, pressed, saved = (srv.add_job(url=f"https://example.com/jobs/{n}", title=f"Job {n}", company="Example Co")
+                             ["job"]["id"] for n in "abc")
+    srv.update_job(begun, status="in_progress")
+    srv.tracker().update(pressed, status="ready_to_submit", note="pressed Submit; no confirmation showed")
+    for job_id in (begun, pressed, saved):
+        srv.update_job(job_id, status="skipped")
+    applier = Applier(srv)  # (a desk begun since: it has no run for them)
+
+    r = run(applier.unskip(begun))
+    assert r is applier.runs[begun] and (r.status, r.need) == ("needs_you", "restarted"), applier.runs
+    assert "Carry on" in r.reason and "I submitted it myself" in r.reason and not r.submit
+    assert r.filled_again == "step"  # (whether a step's button sent it isn't known: what may send it stays theirs)
+    assert srv.get_job(begun)["job"]["status"] == "in_progress" and not applier.tasks
+    r = run(applier.unskip(pressed))
+    assert r is not None and r.need == "check_submit" and r.pressed_before and not applier.tasks
+    assert run(applier.unskip(saved)) is None and saved not in applier.runs
+    assert srv.get_job(saved)["job"]["status"] == "saved"
+    never = srv.add_job(url="https://example.com/jobs/d", title="Job d", company="Example Co")["job"]["id"]
+    srv.update_job(never, status="in_progress")  # (an Undo from a stale page, on one that isn't skipped)
+    assert run(applier.unskip(never)) is None and never not in applier.runs
+    applier.resume(begun)
+    assert [j for _, j in applier.tasks] == [begun] and not applier.runs[begun].submit
+
+
 def test_undo_waits_for_the_step_the_job_was_skipped_in(srv, monkeypatch):
     """Skip pressed while the worker was still on the job (saving the page it paused on, say): an
     Undo straight after it put the job back while that step still ran, which could carry on in the
@@ -13697,7 +13751,8 @@ def test_an_emailed_code_put_in_between_jobs_gives_the_tools_back(srv, monkeypat
     held_by = []
     real_type = srv.browser.type_code
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if sent["yet"] else None
 
     async def type_code(ids, code):
@@ -13779,7 +13834,7 @@ def test_an_emailed_code_is_read_only_from_its_own_mail_and_its_own_site(srv, mo
     asked = {}
 
     def search(address, password, since, senders, want, allowed_link, before=None, look_back=pipeline.mailbox.LOOK_BACK,
-               others=None):
+               others=None, **more):
         asked[since] = (before, look_back, allowed_link)
         return None
 
@@ -13789,12 +13844,13 @@ def test_an_emailed_code_is_read_only_from_its_own_mail_and_its_own_site(srv, mo
 
     async def go():
         await _serve(srv, pages, [])
-        runs = []
+        # (two employers: one employer's wait their turn, tests/test_inbox_turn.py)
+        runs, whose = [], ("Acme Fab", "Beta Litho")
         for i, paused in enumerate((now - 300, now)):
-            job = srv.add_job(url=f"{verify}?job={i}", title=f"FSE {i}", company="Acme Fab")["job"]
+            job = srv.add_job(url=f"{verify}?job={i}", title=f"FSE {i}", company=whose[i])["job"]
             tab = await srv.browser.new_tab()
             await tab.goto(verify)
-            r = Run(job["id"], f"FSE {i}", "Acme Fab", status="needs_you", need="email_code", page=tab, url=verify,
+            r = Run(job["id"], f"FSE {i}", whose[i], status="needs_you", need="email_code", page=tab, url=verify,
                     paused_at=paused, paused_host="careers.acme-fab.example")
             applier.runs[job["id"]] = r
             runs.append(r)
@@ -13804,7 +13860,8 @@ def test_an_emailed_code_is_read_only_from_its_own_mail_and_its_own_site(srv, mo
 
     earlier, later = run(go())
     assert asked[later.paused_at][:2] == (None, pipeline.SHARED_LOOK_BACK)  # a few seconds, not two minutes
-    assert asked[earlier.paused_at][:2] == (later.paused_at, pipeline.mailbox.LOOK_BACK)
+    assert asked[earlier.paused_at][:2] == (
+        later.paused_at - pipeline.CODE_SENT_BEFORE, pipeline.mailbox.LOOK_BACK)
     own_link = asked[later.paused_at][2]
     assert own_link("https://careers.acme-fab.example/activate?t=1")
     assert own_link("https://jobs.acme-fab.example/confirm?t=1")  # the employer's own site
@@ -13835,12 +13892,13 @@ def test_a_code_put_in_for_one_job_is_never_put_in_for_another(srv, monkeypatch,
 
     async def go():
         await _serve(srv, pages, [])
-        runs = []
+        # (two employers: one employer's wait their turn, tests/test_inbox_turn.py)
+        runs, whose = [], ("Acme Fab", "Beta Litho")
         for i, paused in enumerate((now - 90, now)):
-            job = srv.add_job(url=f"{verify}?job={i}", title=f"FSE {i}", company="Acme Fab")["job"]
+            job = srv.add_job(url=f"{verify}?job={i}", title=f"FSE {i}", company=whose[i])["job"]
             tab = await srv.browser.new_tab()
             await tab.goto(verify)
-            r = Run(job["id"], f"FSE {i}", "Acme Fab", status="needs_you", need="email_code", page=tab, url=verify,
+            r = Run(job["id"], f"FSE {i}", whose[i], status="needs_you", need="email_code", page=tab, url=verify,
                     paused_at=paused, paused_host="careers.acme-fab.example")
             applier.runs[job["id"]] = r
             runs.append(r)
@@ -14235,9 +14293,9 @@ def test_gmail_mail_meets_the_shared_sender_split_between_jobs_waiting_on_one_se
 
     async def go():
         await _serve(srv, _GMAIL_PAGES, [])
-        earlier = await _gmail_job(srv, applier, paused_at=now - 300)
+        earlier = await _gmail_job(srv, applier, company="Alpha Etch", paused_at=now - 300)
         r = await _gmail_job(srv, applier, paused_at=now - 100)
-        later = await _gmail_job(srv, applier, paused_at=now)
+        later = await _gmail_job(srv, applier, company="Beta Litho", paused_at=now)
         r.others_mail = lambda domain, subject: "Other Litho" in subject  # (_another_employers_mail's answer)
         applier.claude_seen()
         await applier._check_mail(r)
@@ -14468,7 +14526,8 @@ def test_a_window_searched_up_to_another_jobs_wait_isnt_closed_once_that_job_sto
     async def go():
         await _serve(srv, _GMAIL_PAGES, [])
         r = await _gmail_job(srv, applier, paused_at=now - 200)
-        later = await _gmail_job(srv, applier, paused_at=now - 150)  # (waiting on the same senders, from later on)
+        # (another employer's, waiting on the same senders, from later on)
+        later = await _gmail_job(srv, applier, company="Beta Litho", paused_at=now - 150)
         for run_ in (r, later):
             run_.others_mail = None
         applier._inbox_takes.append((now - 100, _shared_sender_job(srv, applier)))  # (the step that closes it)
@@ -14484,7 +14543,7 @@ def test_a_window_searched_up_to_another_jobs_wait_isnt_closed_once_that_job_sto
         return ask, first, given, ask.public()["query"]
 
     ask, first, given, renewed = run(go())
-    assert first.endswith(f" before:{int(now - 150)}"), first
+    assert first.endswith(f" before:{int(now - 150 - pipeline.CODE_SENT_BEFORE)}"), first
     assert not given[0] and not ask.closed, given
     assert renewed.endswith(f" before:{int(now - 100 - pipeline.STEP_CLOCK_SKEW)}"), renewed
 
@@ -14604,9 +14663,7 @@ def test_mail_from_gmail_the_inbox_would_pass_over_is_never_used_and_the_request
     r, want, used, said, due_at_once, due_later, page = run(go())
     assert want == ("link" if given == "a link elsewhere" else "code")
     assert not used and not r.mail_done and "482913" not in said and "482913" not in page, said
-    if given == "taken":
-        assert "another job's" in said, said
-    elif given != "nothing":
+    if given != "nothing":
         assert ": none" in said, said
     assert (due_at_once, due_later) == (0, 1)
     assert "evil.example.net" not in r.page.url
@@ -14615,8 +14672,8 @@ def test_mail_from_gmail_the_inbox_would_pass_over_is_never_used_and_the_request
 @pytest.mark.parametrize("at_once", [1, 2])
 def test_two_jobs_whose_codes_come_from_one_sender_each_get_their_own(srv, monkeypatch, at_once):
     """Two jobs whose sites email their codes from one address (two Oracle sites), filled one at a time or two at once:
-    each code from the inbox goes into its own job's form, never the other's. Filled at once, the second job's code
-    step waits until the first's code is in."""
+    each code from the inbox goes into its own job's form, never the other's. Both on their code's page at once, a
+    code that doesn't say whose it is goes into neither (the review of 0.4.115): theirs to enter."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "MAIL_POLL_SECONDS", 0)
     monkeypatch.setattr(pipeline, "HANDS_ON_IDLE", 600)
@@ -14633,7 +14690,7 @@ def test_two_jobs_whose_codes_come_from_one_sender_each_get_their_own(srv, monke
             inbox.append(pipeline.mailbox.Found("code", "123456", "oraclecloud.com", sent[r.job_id]))
         return real_pause(self, r, need, reason, questions, seen, code=code)
 
-    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None):
+    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None, **more):
         got = [m for m in inbox if m.received >= since - look_back and (before is None or m.received < before)]
         return max(got, key=lambda m: m.received) if got else None
 
@@ -14656,6 +14713,10 @@ def test_two_jobs_whose_codes_come_from_one_sender_each_get_their_own(srv, monke
         applier.start()
         try:
             runs = [applier.enqueue(j) for j in jobs]
+            if at_once == 2:
+                await until(lambda: len(sent) == 2, timeout=60, about=lambda: sent)
+                await asyncio.sleep(3)
+                return runs
             for r in runs:
                 await until(lambda r=r: r.job_id in took, timeout=60, about=state(r))  # (its code put in, and noted)
                 assert "entered the code from your email (sent from oraclecloud.com)" in r.log, r.log
@@ -14664,6 +14725,12 @@ def test_two_jobs_whose_codes_come_from_one_sender_each_get_their_own(srv, monke
             await applier.stop()
 
     runs = run(go())
+    if at_once == 2:
+        for job_id in jobs:  # (its own, or none)
+            assert pipeline._MAIL_TAKEN.get(("oraclecloud.com", "123456", sent[job_id]), job_id) == job_id, (
+                pipeline._MAIL_TAKEN, sent)
+        assert all(r.job_id in took or (r.status, r.need) == ("needs_you", "email_code") for r in runs), took
+        return
     for r in runs:
         assert pipeline._MAIL_TAKEN.get(("oraclecloud.com", "123456", sent[r.job_id])) == r.job_id, \
             (pipeline._MAIL_TAKEN, sent)
@@ -16967,7 +17034,7 @@ def test_an_oracle_application_signed_in_by_its_code_has_its_kept_answers_checke
             asked_at.append(time.time())
         return real_pause(self, r, need, reason, questions, seen, code=code)
 
-    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None):
+    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "oraclecloud.com", asked_at[-1] + 1) if asked_at else None
 
     monkeypatch.setattr(Applier, "_pause", pause)
@@ -17886,7 +17953,8 @@ def inbox_with_code(monkeypatch, codes=None, spam=False):
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         if codes is not None:
             codes.append(want)
         found = pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time())
@@ -19025,7 +19093,9 @@ def test_the_terms_of_employment_are_never_agreed_as_a_sites_terms():
                  "I acknowledge my employment with Example Corp is at-will and I agree",
                  "I have read and agree to the Employment Agreement"):
         assert not pipeline._agrees_to_terms(said), said
-        assert not pipeline._attestation({"label": said, "required": True, "kind": "checkbox"}), said
+        # (but a box that says it is at will and no more is taken: the owner's call, Jan 1 2027, test_at_will)
+        assert bool(pipeline._attestation({"label": said, "required": True, "kind": "checkbox"})) is (
+            "my employment with" in said), said
     # nor acknowledged as "accurate" through an attestation's words (the second review's); an application's own
     # information certified true still is, an at-will sentence beside it or not
     for said in ("I acknowledge that the statement above regarding at-will employment is accurate",
@@ -19224,7 +19294,8 @@ def test_a_refusal_for_want_of_verification_drawn_after_the_look_is_still_the_wa
         account_there(f"{site}site/workday-account.html")
         link = f"{site}site/workday-verify.html"
 
-        def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+        def inbox(address, password, since, senders, want, allowed_link, before=None,
+                  look_back=None, others=None, **more):
             asked.append(want)
             return pipeline.mailbox.Found(want, link, "myworkday.com", time.time()) if want == "link" else None
 
@@ -19271,7 +19342,8 @@ def test_a_new_accounts_refusal_drawn_after_the_look_is_still_the_wait(srv, monk
     with served_fixtures() as site:
         link = f"{site}site/workday-verify.html"
 
-        def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+        def inbox(address, password, since, senders, want, allowed_link, before=None,
+                  look_back=None, others=None, **more):
             asked.append(want)
             return pipeline.mailbox.Found(want, link, "myworkday.com", time.time()) if want == "link" else None
 
@@ -19613,7 +19685,8 @@ def test_a_job_systems_tenant_and_an_employers_own_site_each_take_one_job_at_a_t
 
 def test_a_wait_on_an_emailed_code_holds_another_jobs_sign_in_until_its_code_is_in(srv, monkeypatch):
     """The inbox is one: a code meant for one job is never another's. While one job waits on its emailed code, a job
-    filled alongside it comes to its sign-in and waits there (nothing pressed, nothing emailed), and goes on once the
+    filled alongside it, whose mail comes from the same address, comes
+    to its sign-in and goes back to the queue (nothing pressed, nothing emailed, its tab closed), and goes on once the
     code from the inbox is in."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "MAIL_POLL_SECONDS", 0)
@@ -19621,10 +19694,12 @@ def test_a_wait_on_an_emailed_code_holds_another_jobs_sign_in_until_its_code_is_
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
     sent = {"yet": False}
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if sent["yet"] else None
 
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
+    monkeypatch.setattr(Applier, "_mail_senders", lambda self, r: {"careers.example.com"})
     b_url = "https://careers.other-litho.example/apply/2"
     waiting = srv.add_job(url=fixture_url("site/verify-email.html") + "?code", title="FSE",
                           company="Example Fab")["job"]
@@ -19644,15 +19719,15 @@ def test_a_wait_on_an_emailed_code_holds_another_jobs_sign_in_until_its_code_is_
 
     async def go():
         # (its sign-in page comes once the other job is waiting on its code)
-        holds = {b_url: lambda: waiting["id"] in applier.runs and applier.runs[waiting["id"]].need == "email_code"}
+        holds = {b_url: lambda: any(p[:2] == (waiting["id"], "email_code") for p in paused)}
         await _serve_slowly(srv, {b_url: _SIGN_IN.format("Other Litho")}, [], 0.5, holds)
         applier.start()
         try:
             a, b = applier.enqueue(waiting["id"]), applier.enqueue(signing_in["id"])
             await until(lambda: a.status == "needs_you" and a.need == "email_code", about=state(a))
-            await until(lambda: any(line.startswith("waiting: ") for line in b.log), about=state(b))
+            await until(lambda: b.status == "queued" and b.mail_seen, about=state(b))
             await asyncio.sleep(1.5)
-            held = (b.status, b.need)
+            held = (b.status, b.need, b.page)
             sent["yet"] = True  # the code comes
             await until(lambda: b.status == "needs_you", timeout=30, about=state(b))
             return a, b, held
@@ -19660,10 +19735,9 @@ def test_a_wait_on_an_emailed_code_holds_another_jobs_sign_in_until_its_code_is_
             await applier.stop()
 
     a, b, held = run(go())
-    assert held == ("running", ""), held
+    assert held == ("queued", "", None), held
     assert "entered the code from your email (sent from careers.example.com)" in a.log, a.log
-    assert b.need == "sign_in" and ("waiting: another job is signing in or waiting on an email; this one carries on "
-                                    "after that") in b.log, b.log
+    assert b.need == "sign_in" and sum("back in the queue" in line for line in b.log) == 1, b.log
     b_paused = [p for p in paused if p[0] == signing_in["id"]]
     assert b_paused and all(code_in for _, _, code_in in b_paused), paused
 
@@ -19710,7 +19784,8 @@ def test_the_inbox_isnt_read_for_a_job_left_waiting_while_another_job_is_signing
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
     looked: list = []
 
-    def inbox(address, password, since, senders, want, allowed_link, before=None, look_back=None, others=None):
+    def inbox(address, password, since, senders, want, allowed_link, before=None,
+              look_back=None, others=None, **more):
         looked.append(want)
         return None
 
@@ -20157,7 +20232,7 @@ def test_a_code_sent_as_a_job_took_the_inbox_is_its_own_not_an_earlier_jobs(srv,
     now = time.time()
     inbox = [("oracle.com", "111111", now - 290), ("oracle.com", "222222", now - 100)]  # the earlier job's, B's
 
-    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None):
+    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None, **more):
         got = [m for m in inbox if m[2] >= since - look_back and (before is None or m[2] < before)]
         m = max(got, key=lambda m: m[2]) if got else None
         return pipeline.mailbox.Found("code", m[1], m[0], m[2]) if m else None
@@ -20221,6 +20296,7 @@ def test_a_password_reset_isnt_called_overdue_while_its_mail_couldnt_be_read(srv
     tab = SimpleNamespace(is_closed=lambda: False, url="https://c.example/reset")
     jobs = [srv.add_job(url=f"https://{n}.example/job", title="FSE", company=n.title())["job"]["id"]
             for n in ("c", "b")]
+    monkeypatch.setattr(Applier, "_mail_senders", lambda self, r: {"example"})  # (one sender emails both)
     applier = Applier(srv)
 
     async def not_past(r):
@@ -20257,7 +20333,7 @@ def _waiting_on_resets(srv, monkeypatch, inbox: list) -> tuple:
     monkeypatch.setattr(pipeline, "_another_employers_mail", lambda *a, **k: None)
     asked: list = []
 
-    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None):
+    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None, **more):
         asked.append((want, since))
         return inbox[-1] if want == "reset" and inbox else None
 
@@ -20631,7 +20707,7 @@ def _fake_inbox(monkeypatch, inbox):
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
     monkeypatch.setattr(pipeline, "_another_employers_mail", lambda *a, **k: None)
 
-    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None):
+    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None, **more):
         got = [m for m in inbox if m[2] >= since - look_back and (before is None or m[2] < before)]
         m = max(got, key=lambda m: m[2]) if got else None
         return pipeline.mailbox.Found("code", m[1], m[0], m[2]) if m else None

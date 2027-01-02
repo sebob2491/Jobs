@@ -20,6 +20,7 @@ pytestmark = pytest.mark.skipif(not browser_available(), reason="no browser")
 @pytest.fixture
 def fresh(job_apply_home):
     config.profile_path().write_text(config.TEMPLATE_PROFILE.read_text(encoding="utf-8"), encoding="utf-8")
+    (job_apply_home / "resume.pdf").unlink()  # (the template names its own folder's resume: none there yet)
     return job_apply_home
 
 

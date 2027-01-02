@@ -119,13 +119,16 @@ PATHS = {
     # an attestation (settings.accept_notices); an at-will sentence may stand beside the application's own
     # information certified true (the second review of 0.3.170)
     "attestation: a certification's box": (lambda c: _attests("checkbox", _and(CERTIFY, c)), ATTESTED - {"at-will"}),
-    "attestation: a privacy agreement's box": (lambda c: _attests("checkbox", _and(PRIVACY, c)), ATTESTATION),
+    # (and, by itself, one is taken with the terms it stands with: the owner's call, Jan 1 2027, test_at_will)
+    "attestation: a privacy agreement's box": (lambda c: _attests("checkbox", _and(PRIVACY, c)),
+                                               ATTESTATION - {"at-will"}),
     "attestation: a lone choice": (lambda c: _attests("radio_group", CONSENT, [_and("I agree", c)]), ATTESTATION),
     "attestation: a group's tick": (
-        lambda c: _attests("checkbox_group", "Consents", [_and("I accept the privacy notice", c)]), ATTESTATION),
+        lambda c: _attests("checkbox_group", "Consents", [_and("I accept the privacy notice", c)]),
+        ATTESTATION - {"at-will"}),
     "attestation: a group's own label": (
         lambda c: _attests("checkbox_group", _and("Consents", c), ["I accept the privacy notice"]),
-        frozenset({"arbitration", "waiver", "at-will"})),
+        frozenset({"arbitration", "waiver"})),
     # a Create Account's own boxes (settings.manage_accounts)
     "a Create Account's terms box": (lambda c: bool(pipeline._terms_boxes(_box(_and(TERMS_BOX, c)))), BOX),
     "an email-first site's agreement box": (lambda c: bool(pipeline._consent_boxes(_box(_and(TERMS_BOX, c)))), BOX),
@@ -522,7 +525,9 @@ def test_each_path_still_refuses_every_word_of_the_lists_it_read_before(path):
                 if path.startswith("attestation: a certification") and name == "_NOT_TERMS":
                     read = re.sub(r"\baffiliat\w*|\boffers? of employment", "", word, flags=re.I)
                 if re.search(alternative, read, re.I | re.S):
-                    assert not agreed(word), (path, name, alternative, word)
+                    # (an at-will line alone is taken with an attestation: the owner's call, Jan 1 2027, test_at_will)
+                    if not (path.startswith("attestation") and word in ("at-will", "at will")):
+                        assert not agreed(word), (path, name, alternative, word)
 
 
 # The weekly mutation pass's first sample (scripts/mutation_pass.py, Oct 18): words of a kind's list no test read as

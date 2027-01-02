@@ -207,10 +207,10 @@ for (const o of l.querySelectorAll('li')) o.onclick = () => {
 
 
 @pytest.mark.parametrize("had, turns_down, taken", [
-    ("", "true", False), ("<div data-automation-id=selectedItem>Arizona</div>", "false", False), ("", "false", True)])
+    ("", "true", False), ("<div data-automation-id=selectedItem>Arizona</div>", "false", True), ("", "false", True)])
 def test_a_choice_a_prompt_takes_off_again_is_no_answer(srv, had, turns_down, taken):
-    """A Workday prompt that shows the pill picked and turns it down 100 ms later, and one that held the choice, where
-    the click unticks it, are read as not taken; one that keeps it, as taken."""
+    """A Workday prompt that shows the pill picked and turns it down 100 ms later is read as not taken; one that
+    keeps it, and one that held the choice already, which a click would untick and so isn't pressed, as taken."""
     async def go():
         page = await srv.browser.page()
         await page.set_content(PROMPT.replace("HAD", had).replace("TURNS_DOWN", turns_down))

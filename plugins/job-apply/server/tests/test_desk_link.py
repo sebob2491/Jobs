@@ -430,7 +430,11 @@ def test_practice_mode_in_claude_alone_is_said_not_to_be_the_desks(srv, job_appl
 
 def test_a_desk_run_from_a_program_doesnt_print_its_address(running, tmp_path):
     """Its address holds the key, and what reads this may be Claude's."""
-    said = (tmp_path / "desk.log").read_text(encoding="utf-8")
+    for _ in range(100):  # (said a moment after it answers)
+        said = (tmp_path / "desk.log").read_text(encoding="utf-8")
+        if "The Job Desk is running." in said:
+            break
+        time.sleep(0.1)
     assert "The Job Desk is running." in said and running[1] not in said and "?t=" not in said
 
 

@@ -18,6 +18,7 @@ pytestmark = pytest.mark.skipif(not browser_available(), reason="no Playwright C
 @pytest.fixture
 def fresh(job_apply_home):
     """A profile as a first run has it: the plugin's template, and nothing of the person's in it."""
+    (job_apply_home / "resume.pdf").unlink()  # (the template names its own folder's resume: none there yet)
     config.profile_path().write_text(config.TEMPLATE_PROFILE.read_text(encoding="utf-8"), encoding="utf-8")
     return job_apply_home
 
@@ -756,6 +757,7 @@ def test_phoenix_is_not_claimed_when_only_a_las_vegas_list_is_ticked(srv, fresh)
 
 # ------------------------------------------------------------------ what the page and the tools say
 def test_the_hourly_path_says_a_resume_gone_missing_but_not_one_never_given(srv, job_apply_home):
+    (job_apply_home / "resume.pdf").unlink()
     config.profile_path().write_text(config.TEMPLATE_PROFILE.read_text(encoding="utf-8"), encoding="utf-8")
     desk = Desk(srv)
     desk.setup_path = "hourly"

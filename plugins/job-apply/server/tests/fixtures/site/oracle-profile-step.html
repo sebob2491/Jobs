@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Produce Clerk - Apply</title>
+<style>.button span { text-transform: uppercase } label { display: block; margin-top: 8px }</style></head>
+<body>
+<!-- Oracle Recruiting Cloud's application with its profile step, made up: 1. Contact Information; 2. "Education /
+     Experience / Licenses / Skills", with no box at all, each section one Add button, its markup after the Add buttons
+     of tests/fixtures/live/pipeline-onsemi.html and its words as a grocer's step 3 of 4 showed them; 3. a review page
+     with Submit. Its words (the query, or the tab's sessionStorage "opts"): "kept" the site holds one entry of each
+     already (read from the resume), "late" it draws them a second after the step, "other" the Adds are a volunteer's
+     and a job alert's, "needs" a box the profile lacks is required in the job's form, "refuses" its save is refused,
+     "strange" Add opens something else, "nosave" the form has no save of its own, "silent" a save adds nothing and
+     says nothing.
+     What a press of Add opens is a GUESS (no such form has been seen): boxes in the section itself, under the class the
+     real page's own templates name (profile-item-inline), with Cancel and Save. Every press is counted in
+     sessionStorage ("presses"), and what was saved is kept there ("items"). -->
+<h1>Produce Clerk application, step <span id="at"></span> of 3</h1>
+<div id="section"></div>
+<div id="error" role="alert"></div>
+<div id="buttons"></div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const inPath = /\/section\/(\d+)/.exec(location.pathname);
+  if (location.search) sessionStorage.setItem('opts', location.search.slice(1));
+  const has = (w) => (sessionStorage.getItem('opts') || '').split(/[=&,]/).includes(w);
+  let n = inPath ? Number(inPath[1]) : 1;
+  const store = (k, v) => sessionStorage.setItem(k, JSON.stringify(v));
+  const read = (k, d) => JSON.parse(sessionStorage.getItem(k) || JSON.stringify(d));
+  if (!sessionStorage.getItem('items')) store('items', has('kept') || has('late')
+    ? { education: [{ t: 'Somewhere Academy', s: 'Diploma' }], experience: [{ t: 'Helper', s: 'Old Mill Bakery' }] }
+    : { education: [], experience: [] });
+  const go = (to) => { if (inPath) location.href = location.pathname.replace(/\d+$/, to); else { n = to; draw(); } };
+  const count = (k) => { const p = read('presses', {}); p[k] = (p[k] || 0) + 1; store('presses', p); };
+  const MONTHS = 'January February March April May June July August September October November December'.split(' ');
+  const text = (id, label, req) => `<div class="input-row"><label for="${id}" class="input-row__label">${label}</label>`
+    + `<input id="${id}" type="text" class="input-row__control" ${req ? 'aria-required="true"' : ''}></div>`;
+  const month = (id, label, req) => `<div class="input-row"><label for="${id}-m">${label} Month</label><select id="${id}-m" `
+    + `${req ? 'aria-required="true"' : ''}><option value="">Month</option>${MONTHS.map((m) => `<option>${m}</option>`).join('')}</select></div>`
+    + text(`${id}-y`, `${label} Year`, req);
+  const FORMS = {
+    education: () => text('school', 'School', true) + `<div class="input-row"><label for="degree">Degree</label>`
+      + `<select id="degree"><option value="">Select</option><option>High School Diploma</option><option>Bachelor's Degree</option>`
+      + `<option>Master's Degree</option></select></div>` + text('major', 'Major') + month('est', 'Start Date') + month('een', 'End Date'),
+    experience: () => text('employer', 'Employer Name', true) + text('title', 'Job Title', true) + month('st', 'Start Date', true)
+      + `<div class="input-row"><input type="checkbox" id="now"><label for="now">Current Job</label></div>` + month('en', 'End Date', true)
+      + (has('needs') ? text('boss', 'Supervisor Name', true) : ''),
+  };
+  const BLOCKS = [['education', 'Education', 'Add Education', 106], ['experience', 'Experience', 'Add Experience', 129],
+                  ['license', 'Licenses and Certificates', 'Add License', 110], ['skill', 'Skills', 'Add Skill', 115]];
+  const tile = (i) => `<div class="profile-item-tile"><strong>${i.t}</strong><div>${i.s}</div><div>${i.d || ''}</div>`
+    + `<button type="button" aria-label="Edit ${i.t}">Edit</button></div>`;
+  let open = '';
+  function blocks(late) {
+    const items = read('items', {});
+    $('section').innerHTML = BLOCKS.map(([k, title, add, qa]) => {
+      if (has('other') && k === 'experience') [title, add] = ['Volunteer Experience', 'Add Volunteer Experience'];
+      if (has('other') && k === 'education') [title, add] = ['Job Alerts', 'Add Job Alert'];
+      const form = open === k && FORMS[k] ? `<div class="profile-item-inline" id="form">${FORMS[k]()}<div id="bad" role="alert"></div>`
+        + `<button type="button" id="cancel" class="button"><span>Cancel</span></button>`
+        + (has('nosave') ? '' : `<button type="button" id="save" class="button"><span>Save</span></button>`) + `</div>` : '';
+      return `<div class="apply-flow-block apply-flow-block--tile-profile-items"><h2 class="apply-flow-block__title"><span>${title}</span></h2>`
+        + `<p class="apply-flow-block__instructions">Please provide details about your ${title.toLowerCase()}.</p>`
+        + `<div aria-label="${title} " class="apply-flow-block__form-list" role="region"><div class="profile-item-container">`
+        + (late ? '' : (items[k] || []).map(tile).join('')) + form
+        + (open === k ? '' : `<div class="profile-add-item"><button class="button apply-flow-profile-item-tile__new-tile" data-qa="add${qa}" `
+          + `data-k="${k}" type="button"><span class="button__label">${add}</span></button></div>`) + '</div></div></div>';
+    }).join('');
+    for (const b of document.querySelectorAll('[data-k]')) b.onclick = () => {
+      count(b.dataset.k);
+      if (has('strange')) { $('section').insertAdjacentHTML('beforeend', '<div role="dialog"><h2>Search for your profile</h2><label for="q">Find me</label><input id="q"></div>'); return; }
+      open = b.dataset.k; setTimeout(blocks, 200);
+    };
+    if ($('cancel')) $('cancel').onclick = () => { count('cancel'); open = ''; blocks(); };
+    if ($('now')) $('now').onchange = (e) => { for (const id of ['en-m', 'en-y']) { $(id).disabled = e.target.checked; $(id).removeAttribute('aria-required'); } };
+    if ($('save')) $('save').onclick = () => {
+      count('save');
+      const v = (id) => ($(id) ? $(id).value : '');
+      const empty = [...$('form').querySelectorAll('[aria-required="true"]')].filter((e) => !e.value && !e.disabled);
+      if (empty.length || has('refuses')) { $('bad').textContent = has('refuses') ? 'This entry could not be saved.' : 'Fill in the required boxes.'; return; }
+      if (has('silent')) { open = ''; blocks(); return; }
+      const all = read('items', {}), on = (id) => (v(`${id}-y`) ? `${v(`${id}-m`)} ${v(`${id}-y`)}` : '');
+      all[open].push(open === 'experience'
+        ? { t: v('title'), s: v('employer'), d: `${on('st')} - ${$('now').checked ? 'Present' : on('en')}` }
+        : { t: v('school'), s: [v('degree'), v('major')].filter(Boolean).join(', '), d: [on('est'), on('een')].filter(Boolean).join(' - ') });
+      store('items', all); open = ''; setTimeout(blocks, 200);
+    };
+  }
+  function draw() {
+    $('at').textContent = n;
+    $('error').textContent = '';
+    if (n === 1) $('section').innerHTML = '<h2>Contact Information</h2>' + text('fn', 'First Name', true) + text('ln', 'Last Name', true) + text('em', 'Email Address', true);
+    if (n === 2) { blocks(has('late')); if (has('late')) setTimeout(blocks, 1000); }
+    if (n === 3) $('section').innerHTML = '<h2>Review</h2><p>Check your application, Sam Rivera, then send it.</p>';
+    $('buttons').innerHTML = (n > 1 ? '<button type="button" id="back" class="button"><span>Back</span></button>' : '')
+      + (n < 3 ? '<button type="button" id="next" class="button"><span>Next</span></button>' : '<button type="button" id="submit" class="button">Submit</button>');
+    if ($('back')) $('back').onclick = () => go(n - 1);
+    if ($('next')) $('next').onclick = () => {
+      if (n === 1 && ['fn', 'ln', 'em'].some((id) => !$(id).value)) { $('error').textContent = 'Fill in the required boxes.'; return; }
+      go(n + 1);
+    };
+    if ($('submit')) $('submit').onclick = () => {
+      localStorage.setItem('sent', Number(localStorage.getItem('sent') || 0) + 1);
+      document.body.innerHTML = '<h1>Thank you for applying</h1><p>Your application has been submitted.</p>';
+    };
+  }
+  draw();
+</script>
+</body></html>

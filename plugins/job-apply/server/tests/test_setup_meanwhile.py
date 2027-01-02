@@ -31,6 +31,7 @@ CITIZEN = {"authorized_to_work": True, "requires_sponsorship": False, "us_citize
 
 @pytest.fixture
 def fresh(job_apply_home):
+    (job_apply_home / "resume.pdf").unlink()  # (the template names its own folder's resume: none there yet)
     config.profile_path().write_text(config.TEMPLATE_PROFILE.read_text(encoding="utf-8"), encoding="utf-8")
     return job_apply_home
 
