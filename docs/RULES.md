@@ -382,7 +382,9 @@ a shorter line elsewhere, or not having been read.
   experience: coursework is not a degree. Where the profile supports the answer, the desk
   answers by itself (as automatic as possible: the owner's call, Oct 21; e.g. "Can you provide
   proof of U.S. citizenship?" from `us_citizen`); it asks only what the profile can't say, and
-  never overstates.
+  never overstates. A box whose own sentence says what to enter for a No ('If no, please enter "N/A"'), directly under
+  a question answered No from the profile or the person, gets that "N/A" (`autofill._na_after_a_no`); never under the
+  desk's own No to a sign-up.
   - The person's own name, phone, email and address never go into a box the page says is someone else's
     (`formjs.WHOSE_JS`, which gives the box that part's name as its section). Two things say so, and nothing else does:
     - a heading, a legend or a bold or plain line whose name, before any note on it, is one of a short list

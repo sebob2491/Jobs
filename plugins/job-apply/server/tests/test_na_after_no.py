@@ -1,0 +1,38 @@
+"""'If yes, please list the name and position of the relative. If no, please enter "N/A".' right under a yes/no
+question answered No was asked of the person."""
+
+import pytest
+
+from job_apply.autofill import plan_autofill
+from job_apply.config import Profile
+
+ASKS = 'If yes, please list the name and position of the relative. If no, please enter "N/A".'
+PROF = Profile({"answers": [{"match": "relative who works here", "answer": "No"}]})
+
+
+def box(label=ASKS, **more):
+    return {"id": "2", "kind": "text", "label": label, "value": "", "required": True, **more}
+
+
+def above(value="", label="Do you have a relative who works here?"):
+    return {"id": "1", "kind": "radio_group", "label": label, "options": ["Yes", "No"], "value": value,
+            "required": True}
+
+
+def put(fields, prof=PROF):
+    return {x["id"]: x["value"] for x in plan_autofill(fields, prof)["to_fill"]}.get("2")
+
+
+@pytest.mark.parametrize("shown", ["", "No"])
+def test_the_box_says_what_to_enter_for_the_no_above(shown):
+    assert put([above(shown), box()]) == "N/A"
+
+
+@pytest.mark.parametrize("fields", [
+    [above("Yes"), box()],
+    [above("No", "Is a relative of yours employed by a competitor of ours?"), box()],  # (nobody's No)
+    [above(), box("If yes, please list the relative's name.")],
+    [above(), {"id": "3", "kind": "text", "label": "Nickname", "value": ""}, box()],  # (not directly above)
+])
+def test_nowhere_else(fields):
+    assert put(fields) != "N/A"

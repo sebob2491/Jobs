@@ -8655,6 +8655,7 @@ def plan_autofill(fields: list[dict], prof: Profile, job: dict | None = None, ov
     _phone_of_another_kind(fields, to_fill, needs_input, prof, job, file_inputs)
     _declined_by_box(fields, to_fill, needs_input)
     _none_above(fields, to_fill, needs_input)
+    _na_after_a_no(fields, to_fill, needs_input, prof, job, file_inputs)
     needs_input.sort(key=lambda f: not f.get("required"))
     # (and the boxes it leaves empty on purpose, neither filled nor asked: a current job's end date, a box that reads
     # the resume beside the one that attaches it; the desk's check for required boxes left empty passes them by)
@@ -8664,6 +8665,34 @@ def plan_autofill(fields: list[dict], prof: Profile, job: dict | None = None, ov
     return {"to_fill": to_fill, "needs_input": needs_input, "already_filled": already,
             **({"judged": judged} if judged else {}), **({"presets": presets} if presets else {}),
             **({"skipped": skipped} if skipped else {})}
+
+
+# A follow-up's own words for what to enter where the answer above is No: 'If no, please enter "N/A".'
+_IF_NO_ENTER = re.compile(
+    r"\bif (?:no|not|the answer is no|you answered no)\b\s*,?\s*(?:please )?(?:enter|put|type|write|indicate|state)"
+    r"\s+[\"'\u201c\u2018]?\s*(?:n\s*/\s*a\b|not applicable\b)", re.I)
+
+
+def _na_after_a_no(fields: list[dict], to_fill: list[dict], needs_input: list[dict], prof: Profile,
+                   job: dict | None, file_inputs: int) -> None:
+    """A box that says itself what to enter for No ("If no, please enter N/A"), directly under a question answered No
+    from the profile or the person: "N/A". Never where the No is the desk's own (a sign-up's)."""
+    filled = {x["id"]: x for x in to_fill}
+    for above, f in zip(fields, fields[1:]):
+        if f.get("kind") not in ("text", "textarea") or f.get("disabled") or f.get("readonly") or f.get("signs") \
+                or not is_empty_value(f.get("value")) \
+                or not _IF_NO_ENTER.search(f"{f.get('label') or ''} {f.get('sublabel') or ''}"):
+            continue
+        if (put := filled.get(above["id"])) is not None:
+            if put.get("rule") == SIGN_UP_DECLINED or polarity(put.get("value")) is not False:
+                continue
+        else:  # (on the page already: a No the profile, or the person, would give it)
+            ans = resolve_field(above, prof, job, file_inputs)
+            if polarity(above.get("value")) is not False or ans is None or polarity(ans.value) is not False:
+                continue
+        needs_input[:] = [x for x in needs_input if x.get("id") != f["id"]]
+        to_fill[:] = [x for x in to_fill if x["id"] != f["id"]]
+        to_fill.append({"id": f["id"], "label": f.get("label", ""), "value": "N/A", "rule": "not_applicable"})
 
 
 class _Planned(NamedTuple):
