@@ -338,23 +338,6 @@ def test_an_app_password_with_odd_characters_is_said_to_be_wrong(imap):
         mailbox.search("sam@example.com", "p\u00e4sswort", time.time(), {"ti.com"}, "code")
 
 
-def test_codes_of_several_applications_are_taken_in_turn_and_never_one_used_up(imap):
-    """`split`: the newest from before the next application began waiting, else the first since; `spent`: used ones."""
-    now = time.time()
-    imap.messages = [(now - age, _message("no-reply@jobs.example.com", "Code", f"Your verification code is {code}."))
-                     for age, code in ((50, "111111"), (40, "121212"), (20, "222222"), (10, "333333"))]
-    used: set[str] = set()
-
-    def found():
-        got = mailbox.search("me@example.com", "pw", now - 60, {"example.com"}, "code", split=now - 30,
-                             spent=lambda sender, code, received: code in used)
-        return got.value if got else None
-
-    for code in ("121212", "111111", "222222", "333333", None):
-        assert found() == code
-        used.add(str(code))
-
-
 def test_mail_from_before_the_wait_can_be_left_out(imap):
     """With another job already waiting on the same sender, mail from just before this one's
     wait began is that job's: no looking back."""

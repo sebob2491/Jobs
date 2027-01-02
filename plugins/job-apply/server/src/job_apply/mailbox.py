@@ -418,25 +418,21 @@ def _code_in(subject: str, texts: list[str]) -> str | None:
 
 def search(address: str, password: str, since: float, allowed: set[str], want: str,
            allowed_link: Callable[[str], bool] = lambda url: False, before: float | None = None,
-           look_back: float = LOOK_BACK, others: Callable[[str, str], bool] | None = None,
-         split: float | None = None, spent: Callable[[str, str, float], bool] | None = None) -> Found | None:
+           look_back: float = LOOK_BACK, others: Callable[[str, str], bool] | None = None) -> Found | None:
     """The newest code (want="code"), confirmation link (want="link") or password reset link
     (want="reset") from an allowed
     sender that arrived after `since` (a time.time()) less `look_back`, and before `before`
     when given (mail after then is another waiting job's), and not one `others` says is another job's (from its
-    sender's domain and its subject). With `split` (when another application of the same employer began waiting on
-    its own), the newest from before then, else the first since (by_turn); never one `spent` says is used up (by its
-    sender's domain, its value and when it came). Read-only: nothing is marked read.
+    sender's domain and its subject). Read-only: nothing is marked read.
     The inbox first; its Spam folder only when the inbox has none."""
     box, host = connect(address, password)
     try:
         args = (since, allowed, want, allowed_link, before, look_back)
-        found = _scan(box, "INBOX", *args, others=others, split=split, spent=spent)
+        found = _scan(box, "INBOX", *args, others=others)
         if found is None:
             try:
                 junk = junk_folder(box)
-                found = _scan(box, quoted(junk), *args, signed_only=True, others=others,
-                              split=split, spent=spent) if junk else None
+                found = _scan(box, quoted(junk), *args, signed_only=True, others=others) if junk else None
             except imaplib.IMAP4.error:  # a Spam folder that won't open: the inbox's answer (none) stands
                 found = None
             if found is not None:
@@ -463,8 +459,7 @@ def signed_by_sender(head: email.message.Message) -> bool:
 
 def _scan(box: imaplib.IMAP4, folder: str, since: float, allowed: set[str], want: str,
           allowed_link: Callable[[str], bool], before: float | None, look_back: float,
-          signed_only: bool = False, others: Callable[[str, str], bool] | None = None,
-          split: float | None = None, spent: Callable[[str, str, float], bool] | None = None) -> Found | None:
+          signed_only: bool = False, others: Callable[[str, str], bool] | None = None) -> Found | None:
     """search's answer from one folder. `signed_only` (the Spam folder, where mail that only claims a
     sender ends up): only mail the mail service found really sent from its sender's domain (DMARC, or
     DKIM signed by that domain, in its Authentication-Results)."""
@@ -484,7 +479,7 @@ def _scan(box: imaplib.IMAP4, folder: str, since: float, allowed: set[str], want
             continue
         if in_window(sender, str(head.get("Subject") or ""), received, since, allowed, before, look_back, others):
             wanted.append((received, mid, sender))
-    for received, mid, sender in sorted(wanted, key=lambda w: by_turn(w[0], split)):
+    for received, mid, sender in sorted(wanted, key=lambda w: w[0], reverse=True):  # newest first
         _, parts = box.fetch(mid, "(BODY.PEEK[])")  # type: ignore[arg-type]  # imaplib takes bytes too
         raw = next((p for p in parts if isinstance(p, tuple)), None)
         if raw is None:
@@ -495,7 +490,7 @@ def _scan(box: imaplib.IMAP4, folder: str, since: float, allowed: set[str], want
             value = found_in(want, str(msg.get("Subject") or ""), texts, links, allowed_link)
         except Exception:  # a malformed message: the next one
             continue
-        if value and not (spent is not None and spent(_found_from(sender), value, received)):
+        if value:
             return Found(want, value, _found_from(sender), received)
     return None
 
@@ -509,12 +504,6 @@ def _domain(sender: str) -> str:
 def _found_from(sender: str) -> str:
     """A From header's address's domain as Found keeps it (for the log, and _MAIL_TAKEN's key): as written."""
     return email.utils.parseaddr(sender)[1].rsplit("@", 1)[-1]
-
-
-def by_turn(received: float, split: float | None) -> tuple[int, float]:
-    """The order messages are tried in: the newest first; with `split`, those from before it (the newest first), then
-    those since, the first to come first."""
-    return (0, -received) if split is None or received < split else (1, received)
 
 
 def in_window(sender: str, subject: str, received: float, since: float, allowed: set[str], before: float | None,
@@ -550,17 +539,16 @@ class Mail:
 
 def pick(mails: list[Mail], since: float, allowed: set[str], want: str,
          allowed_link: Callable[[str], bool] = lambda url: False, before: float | None = None,
-         look_back: float = LOOK_BACK, others: Callable[[str, str], bool] | None = None,
-         split: float | None = None, spent: Callable[[str, str, float], bool] | None = None) -> Found | None:
+         look_back: float = LOOK_BACK, others: Callable[[str, str], bool] | None = None) -> Found | None:
     """search's answer from messages read elsewhere (the Gmail connector's, handed to the desk by Claude): the newest
     code, link or reset that passes the very checks search makes (in_window, then found_in), or None."""
     wanted = [m for m in mails if in_window(m.sender, m.subject, m.received, since, allowed, before, look_back, others)]
-    for m in sorted(wanted, key=lambda m: by_turn(m.received, split)):
+    for m in sorted(wanted, key=lambda m: m.received, reverse=True):  # newest first
         try:
             value = found_in(want, m.subject, m.texts, m.links, allowed_link)
         except Exception:  # an odd message: the next one
             continue
-        if value and not (spent is not None and spent(_found_from(m.sender), value, m.received)):
+        if value:
             return Found(want, value, _found_from(m.sender), m.received)
     return None
 
