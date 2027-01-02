@@ -530,7 +530,11 @@ class MailMixin:
         if want == "code":
             # a code another employer's job asked for after this one, from a shared sender, and not typed: what comes
             # from then on may be that one's, though it was skipped or has gone on since
-            later += [e["since"] for e in self._owed() if e["job"] != run.job_id and e["since"] > since
+            # (and from a moment before that step was seen: an Apply that led straight to a code's page had it sent as
+            # the page loaded, and the earlier job took it: the last look at 0.4.115)
+            later = [at - pipeline.CODE_SENT_BEFORE for at in later]
+            later += [e["since"] - pipeline.CODE_SENT_BEFORE for e in self._owed()
+                      if e["job"] != run.job_id and e["since"] > since
                       and not _same_name(e["company"], run.company or "")
                       and self._codes_meet(set(e["senders"]), senders)]
             # one that waited before it and had its code turned down has what comes from that refusal on

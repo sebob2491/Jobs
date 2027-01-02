@@ -9305,7 +9305,10 @@ def test_a_refresh_the_site_asked_for_midway_is_no_circle(srv, monkeypatch, job_
 
     r = run(go())
     assert "round in a circle" not in r.reason, (r.status, r.reason, r.log)
-    assert r.status == "ready" and r.url.endswith("review.html"), (r.status, r.reason, r.log)
+    # (at the review page; this fixture's My Experience takes no jobs, which is said)
+    assert r.code == "not_ready" and r.reason.startswith("Not ready yet: your 2 jobs aren't on this form"), (
+        r.status, r.reason, r.log)
+    assert r.url.endswith("review.html"), (r.url, r.log)
     assert sum("asked for the page to be refreshed" in line for line in r.log) == 1, r.log
 
 
@@ -13857,7 +13860,8 @@ def test_an_emailed_code_is_read_only_from_its_own_mail_and_its_own_site(srv, mo
 
     earlier, later = run(go())
     assert asked[later.paused_at][:2] == (None, pipeline.SHARED_LOOK_BACK)  # a few seconds, not two minutes
-    assert asked[earlier.paused_at][:2] == (later.paused_at, pipeline.mailbox.LOOK_BACK)
+    assert asked[earlier.paused_at][:2] == (
+        later.paused_at - pipeline.CODE_SENT_BEFORE, pipeline.mailbox.LOOK_BACK)
     own_link = asked[later.paused_at][2]
     assert own_link("https://careers.acme-fab.example/activate?t=1")
     assert own_link("https://jobs.acme-fab.example/confirm?t=1")  # the employer's own site
@@ -14539,7 +14543,7 @@ def test_a_window_searched_up_to_another_jobs_wait_isnt_closed_once_that_job_sto
         return ask, first, given, ask.public()["query"]
 
     ask, first, given, renewed = run(go())
-    assert first.endswith(f" before:{int(now - 150)}"), first
+    assert first.endswith(f" before:{int(now - 150 - pipeline.CODE_SENT_BEFORE)}"), first
     assert not given[0] and not ask.closed, given
     assert renewed.endswith(f" before:{int(now - 100 - pipeline.STEP_CLOCK_SKEW)}"), renewed
 
@@ -14668,8 +14672,8 @@ def test_mail_from_gmail_the_inbox_would_pass_over_is_never_used_and_the_request
 @pytest.mark.parametrize("at_once", [1, 2])
 def test_two_jobs_whose_codes_come_from_one_sender_each_get_their_own(srv, monkeypatch, at_once):
     """Two jobs whose sites email their codes from one address (two Oracle sites), filled one at a time or two at once:
-    each code from the inbox goes into its own job's form, never the other's. Filled at once, the second job's code
-    step waits until the first's code is in."""
+    each code from the inbox goes into its own job's form, never the other's. Both on their code's page at once, a
+    code that doesn't say whose it is goes into neither (the review of 0.4.115): theirs to enter."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "MAIL_POLL_SECONDS", 0)
     monkeypatch.setattr(pipeline, "HANDS_ON_IDLE", 600)
@@ -14709,6 +14713,10 @@ def test_two_jobs_whose_codes_come_from_one_sender_each_get_their_own(srv, monke
         applier.start()
         try:
             runs = [applier.enqueue(j) for j in jobs]
+            if at_once == 2:
+                await until(lambda: len(sent) == 2, timeout=60, about=lambda: sent)
+                await asyncio.sleep(3)
+                return runs
             for r in runs:
                 await until(lambda r=r: r.job_id in took, timeout=60, about=state(r))  # (its code put in, and noted)
                 assert "entered the code from your email (sent from oraclecloud.com)" in r.log, r.log
@@ -14717,6 +14725,12 @@ def test_two_jobs_whose_codes_come_from_one_sender_each_get_their_own(srv, monke
             await applier.stop()
 
     runs = run(go())
+    if at_once == 2:
+        for job_id in jobs:  # (its own, or none)
+            assert pipeline._MAIL_TAKEN.get(("oraclecloud.com", "123456", sent[job_id]), job_id) == job_id, (
+                pipeline._MAIL_TAKEN, sent)
+        assert all(r.job_id in took or (r.status, r.need) == ("needs_you", "email_code") for r in runs), took
+        return
     for r in runs:
         assert pipeline._MAIL_TAKEN.get(("oraclecloud.com", "123456", sent[r.job_id])) == r.job_id, \
             (pipeline._MAIL_TAKEN, sent)
@@ -19672,7 +19686,7 @@ def test_a_job_systems_tenant_and_an_employers_own_site_each_take_one_job_at_a_t
 def test_a_wait_on_an_emailed_code_holds_another_jobs_sign_in_until_its_code_is_in(srv, monkeypatch):
     """The inbox is one: a code meant for one job is never another's. While one job waits on its emailed code, a job
     filled alongside it, whose mail comes from the same address, comes
-    to its sign-in and waits there (nothing pressed, nothing emailed), and goes on once the
+    to its sign-in and goes back to the queue (nothing pressed, nothing emailed, its tab closed), and goes on once the
     code from the inbox is in."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "MAIL_POLL_SECONDS", 0)
@@ -19705,15 +19719,15 @@ def test_a_wait_on_an_emailed_code_holds_another_jobs_sign_in_until_its_code_is_
 
     async def go():
         # (its sign-in page comes once the other job is waiting on its code)
-        holds = {b_url: lambda: waiting["id"] in applier.runs and applier.runs[waiting["id"]].need == "email_code"}
+        holds = {b_url: lambda: any(p[:2] == (waiting["id"], "email_code") for p in paused)}
         await _serve_slowly(srv, {b_url: _SIGN_IN.format("Other Litho")}, [], 0.5, holds)
         applier.start()
         try:
             a, b = applier.enqueue(waiting["id"]), applier.enqueue(signing_in["id"])
             await until(lambda: a.status == "needs_you" and a.need == "email_code", about=state(a))
-            await until(lambda: any(line.startswith("waiting: ") for line in b.log), about=state(b))
+            await until(lambda: b.status == "queued" and b.mail_seen, about=state(b))
             await asyncio.sleep(1.5)
-            held = (b.status, b.need)
+            held = (b.status, b.need, b.page)
             sent["yet"] = True  # the code comes
             await until(lambda: b.status == "needs_you", timeout=30, about=state(b))
             return a, b, held
@@ -19721,10 +19735,9 @@ def test_a_wait_on_an_emailed_code_holds_another_jobs_sign_in_until_its_code_is_
             await applier.stop()
 
     a, b, held = run(go())
-    assert held == ("running", ""), held
+    assert held == ("queued", "", None), held
     assert "entered the code from your email (sent from careers.example.com)" in a.log, a.log
-    assert b.need == "sign_in" and ("waiting: another job is signing in or waiting on an email; this one carries on "
-                                    "after that") in b.log, b.log
+    assert b.need == "sign_in" and sum("back in the queue" in line for line in b.log) == 1, b.log
     b_paused = [p for p in paused if p[0] == signing_in["id"]]
     assert b_paused and all(code_in for _, _, code_in in b_paused), paused
 
