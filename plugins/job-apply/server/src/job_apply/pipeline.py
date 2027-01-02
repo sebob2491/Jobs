@@ -2845,15 +2845,22 @@ def _phone_retries(data: dict[str, Any], prof: config.Profile, theirs: Collectio
     return out
 
 
+# A box of these words is never asked for being marked wrong: a signature, an agreement, or a search of the site
+_SIGNS_OR_SEARCHES = re.compile(r"\bsignature\b|\binitials\b|arbitrat|\bwaiv|\bagree|^search\b|"
+                                r"\bsearch (?:jobs|careers|openings|(?:this |our |the )?site)\b|^keywords?\b", re.I)
+
+
 def _wrong_filled(data: dict[str, Any], asked: Collection[str]) -> list[dict[str, Any]]:
     """The application's boxes that show an answer the page marks wrong, as a card's questions (beside `asked`, the ids
-    it asks already): never a file, a lone tick box, a password, an ID number or a secret."""
+    it asks already): never a file, a lone tick box, a password, an ID number or a secret, a box that signs or agrees
+    to something, or the site's search box."""
     out = []
     for f in _application_boxes(data):
         label = clean_label(f.get("label") or "")
         if (not f.get("invalid") or str(f.get("id")) in asked or is_empty_value(f.get("value")) or not label
                 or f.get("kind") in ("file", "password", "checkbox") or f.get("aside") or f.get("disabled")
-                or f.get("readonly") or f.get("secret") or _ID_NUMBER.search(label) or _KEPT_OUT.search(norm(label))):
+                or f.get("readonly") or f.get("secret") or _ID_NUMBER.search(label) or _KEPT_OUT.search(norm(label))
+                or f.get("signs") or _SIGNS_OR_SEARCHES.search(label) or yes_agrees(f)):
             continue
         out.append({**asked_with(f, _QUESTION_KEYS), "required": True, "error": "the page doesn't take what's in it"})
     return out

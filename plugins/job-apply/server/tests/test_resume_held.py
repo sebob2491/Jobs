@@ -45,3 +45,37 @@ def test_the_card_says_it_came_from_an_earlier_visit(srv, monkeypatch, uploaded)
     said = [look.said() for look in over.looks.values()]
     assert (SAID.replace("\u2019", "'") in said) is not uploaded, said
     assert over.resume_in and not any("none went in" in line for line in said), said
+
+
+def _looks(srv, monkeypatch, then):
+    """A page looked over with its resume box empty, then `then(run)`, then the same page holding one."""
+    page = {"words": "Experience Upload Resume"}
+
+    async def words(most):
+        return page["words"]
+
+    async def none(*a):
+        return []
+
+    monkeypatch.setattr(srv.browser, "all_words", words)
+    monkeypatch.setattr(srv.browser, "steps_bar", none)
+    monkeypatch.setattr(srv.browser, "still_there", none)
+    applier = Applier(srv)
+    job = srv.add_job(url=fixture_url("site/hangs.html"), title="Technician", company="Example Market")["job"]
+
+    async def go():
+        r = applier.enqueue(job["id"])
+        await applier._look_over(r, dict(DATA, url=r.url, actions=[]))
+        then(r)
+        page["words"] = "Experience Upload Resume resume.pdf REMOVE RESUME"
+        await applier._look_over(r, dict(DATA, url=r.url))
+        return [look.code for look in r.went_in.over.looks.values()]
+
+    return run(go())
+
+
+def test_one_the_person_attached_is_not_said_to_be_from_an_earlier_visit(srv, monkeypatch):
+    def theirs(r):
+        r.hands_on = True
+
+    assert "earlier_resume" not in _looks(srv, monkeypatch, theirs)

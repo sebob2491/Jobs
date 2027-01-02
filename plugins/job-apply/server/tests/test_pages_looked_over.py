@@ -155,7 +155,8 @@ def test_a_cover_letter_put_in_is_no_resume(srv, monkeypatch, tmp_path):
     monkeypatch.setattr(config.Profile, "load", staticmethod(with_letter))
     r, sent = goes_through(srv, "covers")
     assert [a["value"] for a in r.went_in.answers.values() if a["kind"] == "file"] == ["letter.pdf"], r.log
-    assert r.status == "ready" and sent is None and "it holds a resume from an earlier visit" in " ".join(r.look_at), r.look_at
+    assert r.status == "ready" and sent is None, r.look_at
+    assert "it holds a resume from an earlier visit" in " ".join(r.look_at), r.look_at
 
 
 def test_a_starred_question_beside_its_choices_is_asked_before_it_goes(srv):

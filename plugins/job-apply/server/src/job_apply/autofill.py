@@ -1248,18 +1248,43 @@ def canonical_country(country: Any) -> str:
     return n
 
 
+# A choice of a list of country codes: its dial code first or last, and a country's name (letters) or nothing
+_CODE_CHOICE = re.compile(r"(?:\(?\+\s?\d{1,4}\)?[\s:-]*(?P<after>[^\d+]*)|"
+                          r"(?P<before>[^\d+]*?)[\s:-]*\(?\+\s?\d{1,4}\)?)")
+_PHONE_KIND = re.compile(r"\b(?:home|work|mobile|cell\w*|phone|fax|office|business|primary|other|pager|landline)\b",
+                         re.I)
+
+
 def _a_code_list(field: dict) -> bool:
-    """A list of phones' country codes: on its "Country code" placeholder, or every choice one with its dial code."""
+    """A list of phones' country codes: on its "Country code" placeholder, or every choice a country's name with its
+    code or a bare code ("Home +1" is neither), where any names a country at all one the desk knows."""
     options = [str(o) for o in field.get("options") or [] if not is_empty_value(o)]
     return bool(re.fullmatch(r"(?:country|dial(?:l?ing)?|calling) code", str(field.get("value") or "").strip(), re.I)) \
-        or bool(options) and all(re.search(r"\+\s?\d", o) for o in options)
+        or bool(options) and _codes_of_countries(options)
+
+
+def _codes_of_countries(options: list[str]) -> bool:
+    found = [_CODE_CHOICE.fullmatch(o.strip()) for o in options]
+    names = [norm(m["after"] or m["before"] or "") for m in found if m]
+    if len(names) < len(options) or any(_PHONE_KIND.search(n) for n in names):
+        return False
+    said = [n for n in names if len(n) > 2]  # ("+1 CA": a country's two letters)
+    return not said or any(n in _US_NAMES or _OTHER_COUNTRIES.search(n) for n in said)
 
 
 def _phone_code(prof: Profile, job: dict) -> str | None:
     # Workday-style pickers list "United States of America (+1)", "Canada (+1)", ...
-    code = prof.get("personal.phone_country_code", "+1")
+    # Asked, never guessed: where the profile names no country and no code (or only a code several countries share),
+    # or the saved phone's own "+44" isn't the code
+    saved = str(prof.get("personal.phone_country_code") or "").strip()
     country = prof.get("personal.address.country", "")
-    return f"{canonical_country(country)} ({code})" if country else code
+    digits = re.sub(r"\D", "", saved or "+1")
+    written = str(prof.get("personal.phone") or "").strip()
+    if written.startswith("+") and not re.sub(r"\D", "", written).startswith(digits):
+        return None
+    if not country:
+        return saved if saved and digits not in _SHARED_CODES else None
+    return f"{canonical_country(country)} ({saved or '+1'})"
 
 
 # The words an employer's name may end in that don't make it another employer's ("Intel Corporation" is Intel's)
@@ -7264,7 +7289,7 @@ def _own_website(value: Any, options: list[str], job: dict) -> str | None:
         bare = re.sub(r"(?: (?:inc|incorporated|corp|corporation|co|company|llc|ltd|plc))+$", "",
                       re.sub(r"^the ", "", norm(job.get("company"))))
         initials = "".join(w[0] for w in bare.split() if w not in {"of", "and", "the"})
-        if len(initials) >= 2 and initials not in _NOT_INITIALS:
+        if len(initials) >= 3 and initials not in _NOT_INITIALS:
             sites = [o for o in options
                      if re.fullmatch(rf"(?:the )?{initials} (?:web ?site|careers? (?:site|page|web ?site))", norm(o))]
     if not sites:  # no website among them, but the employer itself (ASML's "ASML", nightly live check Oct 11)
@@ -7273,9 +7298,9 @@ def _own_website(value: Any, options: list[str], job: dict) -> str | None:
     return sites[0] if len(sites) == 1 else None
 
 
-# Two letters that are a word or a place's short form too: never read as an employer's initials
-_NOT_INITIALS = {"ad", "ai", "az", "bc", "ca", "co", "dc", "go", "hr", "it", "my", "no", "ny", "on", "or", "pr", "tv",
-                 "uk", "us"}
+# Three letters that are a job board's short form or a word too: never read as an employer's initials (and two letters
+# are never read so: "LI", "CB", "ZR" and "GD" are job boards, "IN" a word)
+_NOT_INITIALS = {"zip", "job", "web", "gov", "usa"}
 
 
 # Employers' first words that are everyday or places' words too: an answer that has one doesn't name the employer
@@ -7404,13 +7429,14 @@ def keeps_the_pick(prof: Profile, label: str, box: dict) -> bool:
 
 
 def heard_as_saved(prof: Profile, label: str, shown: str, job: dict | None) -> bool:
-    """Is what a how-did-you-hear box shows what the desk itself would pick, from this one choice, for the person's
-    saved answer (their general one, or one they picked before)?"""
+    """Is what a how-did-you-hear box shows the very choice of the person's saved answer (their general one, or one
+    they picked before), or the employer's own website where that's the answer? Never a choice that only holds its
+    words ("Former employee referral" for "Employee referral", "LinkedIn Recruiter" for "LinkedIn")."""
     general = _general_heard(prof)
     if not general or not _asks_how_heard(label, listed=True):
         return False
-    return choose_option(general, [shown]) is not None or _own_website(general, [shown], job or {}) is not None \
-        or picked_before(heard_wordings(prof, label, job), [shown], job or {}, general) is not None
+    return any(norm(shown) == norm(said) for said in [general, *heard_wordings(prof, label, job)]) \
+        or _own_website(general, [shown], job or {}) is not None
 
 
 def heard_wordings(prof: Profile, label: str, job: dict | None) -> list[str]:
@@ -8674,9 +8700,10 @@ _IF_NO_ENTER = re.compile(
 
 
 # What a sentence of a bare follow-up begins with, and all that its sentence for a No may say
+_IF_NOT = re.compile(r"if (?:no|not|the answer is no|you answered no)\b", re.I)
 _IF_SENTENCE = re.compile(r"if (?:yes|so|no|not|the answer is (?:yes|no)|you answered (?:yes|no))\b", re.I)
-_NA_ALONE = re.compile(_IF_NO_ENTER.pattern + r"[\s\"'\u201d\u2019)]*(?:(?:here|in (?:this|the) (?:box|field|space))\s*)?",
-                       re.I)
+_NA_ALONE = re.compile(_IF_NO_ENTER.pattern
+                       + r"[\s\"'\u201d\u2019)]*(?:(?:here|in (?:this|the) (?:box|field|space))\s*)?", re.I)
 # What no "N/A" of the desk's is typed under: words that sign, waive or agree
 _NEVER_NA = re.compile(r"\bsign(?:s|ed|ing|ature)?\b|\binitials?\b|waiv|arbitrat|\bagree|consent|acknowledg|"
                        r"\bcertif|\battest", re.I)
@@ -8690,8 +8717,7 @@ def _asks_nothing_of_its_own(f: dict) -> bool:
     if (_NEVER_NA.search(words) or _ID_NUMBER.search(words) or _asks_an_id(words) or _never_for_them(words)):
         return False
     said = [s for part in re.split(r"[.?!;]+", words) if (s := part.strip(" *\"'\u201c\u201d\u2018\u2019()"))]
-    return bool(said) and all(_IF_SENTENCE.match(s) and (not re.match(r"if (?:no|not|the answer is no|you answered no)\b",
-                                                                      s, re.I) or _NA_ALONE.fullmatch(s))
+    return bool(said) and all(_IF_SENTENCE.match(s) and (not _IF_NOT.match(s) or _NA_ALONE.fullmatch(s))
                               for s in said)
 
 

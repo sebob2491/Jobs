@@ -234,6 +234,7 @@ class LookedOver:
     resume_named: bool = False  # a page named a resume's file
     by_heading: str = ""  # a resume box one of its pages had only as a heading, by its label (_by_its_heading)
     resume_put: bool = False  # the desk put this job's resume in itself (the site may say it holds one ever after)
+    no_resume: set[str] = field(default_factory=set)  # the pages that showed a resume box with nothing in it
     # What the resume the desk put in was made of, where it's one the desk made (render.made_of); "" for one of theirs
     made_of: str = ""
 
@@ -241,6 +242,7 @@ class LookedOver:
         """The same, for the application opened afresh: what was found stands until that page is looked at again. A site
         that kept the draft goes on from the step it had reached, and never shows the ones before."""
         self.just_opened, self.went_on = True, None
+        self.no_resume.clear()
         self.afresh = list(self.steps)
         self.seen.clear()
         self.came.clear()
@@ -431,6 +433,7 @@ class SendingMixin:
                     over.resume_must = over.resume_must or not wants and resume_must(data)
                     over.resume_asked, over.resume_in = True, over.resume_in or wants
                     if not wants:
+                        over.no_resume.add(step)
                         over.resume_step = pipeline._page_name(data)
             elif page == "account":  # (what the desk ticked there goes by the account's rules: as the page came)
                 came = []
@@ -454,6 +457,9 @@ class SendingMixin:
                 held = None if over.resume_put else held_resume(data, text)
                 if held and any(held in str(value) for value, _, _ in over.hand.values()):
                     held = None
+                # (none there before, and the person has been in the tab since: they attached it themselves)
+                if held is not None and step in over.no_resume and (run.hands_on or run.in_their_hands):
+                    held, over.resume_in = None, True
                 words += [Look("resume", "Resume", file, page=name) for file in other_files(
                               text, own_files(prof, job), str(prof.full_name).split())
                           if file != held and not any(file in value for value in shown)]

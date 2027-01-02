@@ -448,7 +448,7 @@ a shorter line elsewhere, or not having been read.
     without its mark, an exact choice of it under its own pattern counts as it. So does one written into `answers.yaml` by hand (`how did you hear`: no question, employer or mark, and no pattern the desk makes; `autofill._hand_written_heard`). An own-site pick is kept as "[employer] …" and read as this employer's site only under a general
     answer of the company's site. A newer pick never replaces or drops another employer's, or an unmarked one: they
     stay in the entry's `earlier`, each listed on Your answers with its own Change and Forget. A site is the
-    employer's only by its whole name, alias or initials and website words, with nothing left over
+    employer's only by its whole name, alias or initials (three or more) and website words, with nothing left over
     (`autofill.is_own_site`). "Any shift" ticks a list's Weekend only after a Yes to working weekends and no No to open
     availability, and asks where one choice is wanted;
   - a job's number and a bare follow-up ("If yes, please explain") are for that application alone, never kept;
