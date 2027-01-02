@@ -983,6 +983,39 @@ EXTRACT_JS = r"""
   const starMark = (m) => STAR_ALONE.test(m.textContent || '') && visible(m)
     && !NOT_REQUIRED_CLASS.test(typeof m.className === 'string' ? m.className : '')
     && !/required|mandatory|indicates?|denotes?/i.test((m.parentElement && m.parentElement.textContent) || '');
+  // Whether that star in wrapper n is this box's own: one star, no words after it but the box's own label (a footnote's,
+  // a legend's), none in a choice's label, and nothing in n that may be another's (a button, a list, a heading) but
+  // SuccessFactors' arrow of this very list. Where it can't be told, it isn't: the box is read as if no star stood there
+  const ownStar = (n, m, el, label) => {
+    if (/optional/i.test(label || '')) return false;
+    const stars = (x) => ((x.textContent || '').match(/[*✱＊∗]/g) || []).length;
+    const words = (t) => /[\p{L}\p{N}]/u.test(t || '');
+    if (stars(m) !== 1 || stars(m.parentElement) !== 1) return false;
+    const choice = m.closest('label');
+    if (choice && choice.control && /^(checkbox|radio)$/.test(choice.control.type)) return false;
+    const theList = (x) => {
+      const list = x.closest('.sfCascadingPicklist, .paginatedPicklistContainer');
+      return !!list && list.contains(el);
+    };
+    if ([...n.querySelectorAll('button, [aria-haspopup], h1, h2, h3, h4, h5, h6')]
+      .some((x) => x !== el && !el.contains(x) && !x.contains(el) && !theList(x))) return false;
+    // (a star alone in wrappers of its own is read by what follows those: a legend split in two)
+    let node = m;
+    while (node.parentElement !== n && !node.parentElement.contains(el) && !words(node.parentElement.textContent)) {
+      node = node.parentElement;
+    }
+    if (node !== m && /required|mandatory|indicates?|denotes?/i.test(node.parentElement.textContent || '')
+        && !node.parentElement.contains(el)) return false;
+    for (let after = node.nextSibling; after; after = after.nextSibling) {
+      const one = after.nodeType === 1;
+      if (one && (after === el || after.contains(el) || !visible(after))) continue;
+      const t = clean(after.textContent || '');
+      if (after.nodeType === 8 || !words(t) || (label && clean(label).includes(t))) continue;
+      const own = !one ? null : after.matches('label') ? after : after.querySelector('label');
+      if (!own || (own.control && own.control !== el)) return false;
+    }
+    return true;
+  };
   const isRequired = (el, label) => {
     // (and SAP's Gigya screen sets: data-required, their star a label of its own beside the question's, Edwards
     // Vacuum's "Make my profile visible to:", run 61)
@@ -1012,7 +1045,7 @@ EXTRACT_JS = r"""
           || m.matches('abbr[title*="equired" i]')))) return true;
       // (a star in an element of its own, whatever its class: "requiredStar", or none)
       if ([...n.querySelectorAll('span, sup, em, b, i, strong, abbr, div')]
-        .some((m) => !m.contains(el) && !m.children.length && starMark(m))) return true;
+        .some((m) => !m.contains(el) && !m.children.length && starMark(m) && ownStar(n, m, el, label))) return true;
     }
     // Taleo's questionnaire: "1. Are you over the age of 18? . Required" (Kforce's, live, Oct 2026)
     if (/[?.:]\s*\.?\s*required\s*$/i.test(label || '')) return true;
@@ -1177,9 +1210,15 @@ EXTRACT_JS = r"""
       if (others.length) break;
       const copy = n.cloneNode(true);
       copy.querySelectorAll('label, legend, input, [role="listbox"], [role="option"], [aria-live]').forEach((x) => x.remove());
-      // (the box's required mark beside it is no choice: "*", "(required)")
-      const t = clean((copy.textContent || '').replace(/[*✱＊∗]+|\(required\)/gi, ' '));
-      if (t && t.length < 120 && !/^required$/i.test(t)) return t;
+      // (the box's required mark beside it is no choice: "*" or "(required)" in an element of its own, before or after
+      // all else there; never one within words, "A*", nor a choice that says "Required")
+      const walk = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT), said = [];
+      while (walk.nextNode()) if (walk.currentNode.data.trim()) said.push(walk.currentNode);
+      const mark = (x) => !!x && x.parentNode !== copy && /^\s*(?:[*✱＊∗]+|\(required\))\s*$/i.test(x.parentNode.textContent);
+      while (mark(said[0])) said.shift().data = '';
+      while (mark(said[said.length - 1])) said.pop().data = '';
+      const t = clean(copy.textContent);
+      if (t && t.length < 120) return t;
     }
     return '';
   };
@@ -2208,10 +2247,11 @@ EXTRACT_JS = r"""
     if (form ? formAside.get(form) : sideBox(el)) f.aside = true;
   }
   // A chat's own input box (a hiring chatbot's, or a helper's in a corner): the desk never types into it, and it is
-  // none of the application's boxes. Never a question about chats: its whole label is the box's name
-  const CHAT_BOX = /^\W*(?:chat ?bot\b.{0,30}\b(?:input|message)\b.*|chat (?:user )?(?:input|message)(?: (?:box|field|area))?(?: with send button)?\W*)$/i;
+  // none of the application's boxes. Never a question about chats: its whole label is the box's name, with no ":" or
+  // "?", and a required box is the application's
+  const CHAT_BOX = /^\s*chat(?: ?bot)? (?:user )?(?:input|message)(?: (?:box|field|area))?(?: with send button)?\s*$/i;
   for (const f of fields) {
-    if ((f.kind === 'text' || f.kind === 'textarea') && CHAT_BOX.test(f.label || '')) f.aside = f.chat = true;
+    if ((f.kind === 'text' || f.kind === 'textarea') && !f.required && CHAT_BOX.test(f.label || '')) f.aside = f.chat = true;
   }
   // Which <form> each box and button is in: its index among this document's forms, left out for one in none. What
   // ties an email box to its own form's button, never to another form's beside it in the same frame (a job alerts
