@@ -470,6 +470,8 @@ def _slots_said(files: list[dict[str, Any]], last: bool, folder: Path | None = N
     gone_said = (f" (the {'file' if len(gone) == 1 else 'files'} your profile names for "
                  + " and ".join(f"your {config.EXTRA_DOCUMENTS[s]}" for s in gone)
                  + f" {'is' if len(gone) == 1 else 'are'}n't there)" if gone else "")
+    if any(config.anothers_file(p) for s in gone for p in prof.document_paths(s)):
+        gone_said = f" ({config.ANOTHERS})"
     them = "it" if len(files) == 1 else "them"
     add = (f"{them} in Settings, under Resume and documents, or attach {them} in the desk's browser window")
     return (f"{wanted}{gone_said}{why}. Add {add}, then press Carry on." if last

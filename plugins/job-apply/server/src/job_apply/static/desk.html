@@ -2176,6 +2176,10 @@ const profileField = (k) => {
   const doc = /^documents\.(cover_letter|transcripts|references|certificates) \(file not found: (.*)\)$/.exec(k);
   if (doc) return `your ${{cover_letter: "cover letter", transcripts: "transcripts", references: "reference list", certificates: "certificates"}[doc[1]]} `
     + `file (nothing is at ${doc[2]})`;
+  // one in another desk's folder (config.ANOTHERS): said as such, never as a path
+  const theirs = /^documents\.(resume|cover_letter|transcripts|references|certificates) \((that file is in .*)\)$/.exec(k);
+  if (theirs) return `your ${{resume: "resume", cover_letter: "cover letter", transcripts: "transcripts",
+    references: "reference list", certificates: "certificates"}[theirs[1]]} file (${theirs[2]})`;
   // (what to ask Claude for it, after a colon: only with Claude beside the desk, C7)
   const ask = (what) => state && state.standalone ? "" : `: ask Claude to "${what}"`;
   const undated = /^work_history dates: (.*)$/.exec(k);

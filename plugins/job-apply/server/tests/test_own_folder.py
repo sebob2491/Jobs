@@ -7,7 +7,7 @@ import pytest
 import yaml
 from conftest import run
 
-from job_apply import config, letters
+from job_apply import config, doctor, letters, pipeline
 from job_apply.autofill import resolve_field
 
 TEMPLATES = "~/.job-apply/resume.pdf"  # the template's own line before a new folder's named its own
@@ -79,14 +79,46 @@ def test_another_path_into_the_firsts_folder_is_missing_and_said_never_swapped(t
         [line] = [g for g in prof.profile_gaps() if g.startswith(f"documents.{slot} ")]
     else:
         [line] = [m for m in prof.missing_required() if m.startswith("documents.resume ")]
-    assert "file not found" in line and "x.pdf" in line
+    assert line == f"documents.{slot} (that file is in another desk's folder: pick it again)"
 
 
 def test_a_third_folders_resume_is_never_swapped_for_the_firsts(top, monkeypatch):
     made(top / ".job-apply-backup", b"%PDF-1.4 a backup", resume="~/.job-apply-backup/resume.pdf")
     made(top / ".job-apply", b"%PDF-1.4 the first's", resume="~/.job-apply-backup/resume.pdf")
     assert config.Profile.load().document_files("resume") == []
-    assert [m for m in config.Profile.load().missing_required() if "documents.resume (file not found" in m]
+    assert f"documents.resume ({config.ANOTHERS})" in config.Profile.load().missing_required()
+
+
+@pytest.mark.parametrize("desk, named", [
+    ("~/Sam", "~/Alex/resume.pdf"),  # a second desk whose profile was copied from another, both kept elsewhere
+    ("~/.job-apply", "~/Alex/resume.pdf"),  # the usual desk naming another's
+    ("~", "~/.job-apply/./resume.pdf"),  # a desk folder that holds the other one
+    ("~", "{top}/.job-apply/resume.pdf"),
+])
+def test_another_desks_file_wherever_that_desk_is_kept(top, monkeypatch, desk, named):
+    alex = made(top / "Alex", b"%PDF-1.4 alex's", resume="~/Alex/resume.pdf")
+    (alex / "applications").mkdir()
+    (top / ".job-apply" / "applications").mkdir()
+    monkeypatch.setenv("JOB_APPLY_HOME", desk)
+    made(config.home(), resume=named.replace("{top}", top.as_posix()))
+    assert config.Profile.load().document_files("resume") == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a link takes rights Windows may not give")
+def test_the_desks_own_folder_is_its_own_through_a_link(top, monkeypatch):
+    real = made(top / "Synced" / "jobs", b"%PDF-1.4 mine", resume=TEMPLATES)
+    (real / "applications").mkdir()
+    (top / ".job-apply").rename(top / "was")
+    (top / ".job-apply").symlink_to(real)
+    monkeypatch.setenv("JOB_APPLY_HOME", str(real))
+    assert config.Profile.load().document_files("resume") == [top / ".job-apply" / "resume.pdf"]
+
+
+def test_a_folder_that_is_no_desk_is_used_as_named(top, monkeypatch):
+    (top / "Documents" / "applications").mkdir(parents=True)  # (no profile.yaml: the person's own folder)
+    (top / "Documents" / "cv.pdf").write_bytes(b"%PDF-1.4 mine")
+    made(top / ".job-apply", resume="~/Documents/cv.pdf")
+    assert config.Profile.load().document_files("resume") == [top / "Documents" / "cv.pdf"]
 
 
 def test_however_the_first_folders_file_is_written(top, sam, monkeypatch):
@@ -259,3 +291,20 @@ def test_the_firsts_file_is_never_uploaded(srv, top, sam):
     assert not done["ok"]  # (still the first's, though sam has one by that name)
     [done] = run(srv.browser.fill([{"id": field["id"], "value": TEMPLATES}]))
     assert done["ok"] and run(run(srv.browser.page()).evaluate(sent)) == "%PDF-1.4 sam's"
+
+
+def test_another_desks_file_is_said_in_words_never_as_a_path(srv, top, sam):
+    made(sam, resume=str(top / ".job-apply" / "resume.pdf"),
+         transcripts=str(top / ".job-apply" / "t.pdf"), cover_letter="~/gone.pdf")
+    prof = config.Profile.load()
+    said = [m for m in prof.missing_required() + prof.profile_gaps() if m.startswith("documents.")]
+    words = "that file is in another desk's folder: pick it again"
+    assert f"documents.resume ({words})" in said and f"documents.transcripts ({words})" in said
+    assert "not in this folder" not in "".join(said)
+    assert [m for m in said if m.startswith("documents.cover_letter (file not found: ")]  # (an ordinary gone file)
+    assert words in pipeline._slots_said([{"label": "Unofficial Transcript", "kind": "file"}], last=True)
+    assert words in doctor.check_resume(prof).fix.lower()
+    run(srv.browser.goto((config.PLUGIN_ROOT / "server/src/job_apply/static/desk.html").as_uri()))
+    page = run(srv.browser.page())
+    for slot, mine in (("resume", "your resume file"), ("transcripts", "your transcripts file")):
+        assert run(page.evaluate("k => profileField(k)", f"documents.{slot} ({words})")) == f"{mine} ({words})"

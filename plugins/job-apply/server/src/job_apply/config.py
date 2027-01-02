@@ -199,29 +199,46 @@ def _desk_folders() -> list[Path]:
     return found
 
 
+# A path _never_anothers refused is a name under this one, in the desk's own folder, with no file at it; said in words
+_REFUSED = "not in this folder"
+ANOTHERS = "that file is in another desk's folder: pick it again"
+
+
+def anothers_file(path: Path) -> bool:
+    """Is `path` what expand() gives for a file in another desk's folder?"""
+    return _inside(path, home() / _REFUSED) is not None
+
+
+def file_gone(slot: str, path: Path) -> str:
+    """The profile's line for documents.<slot> whose file isn't there (desk.html's profileField puts it into words)."""
+    return f"documents.{slot} ({ANOTHERS if anothers_file(path) else f'file not found: {path}'})"
+
+
 def _never_anothers(path: Path, template: bool) -> Path:
-    """`path`, but never a file in another person's desk folder here. A profile made from the template names
+    """`path`, but never a file in another person's desk folder: one here (~/.job-apply...), or any folder above it
+    that holds a profile.yaml and an applications folder. A profile made from the template names
     ~/.job-apply/resume.pdf, which in a second person's folder (kept anywhere) is the first one's resume: that line
     alone (`template`) is read as this folder's own resume.pdf. Any other path into another's folder, and an own one
     that only links there, is a name with no file at it, so the desk says it isn't there rather than use another
     file."""
     own = home()
-    ours = _spellings(own)
     others = [each for each in _desk_folders() if not _same(each, own)]
+    theirs = [f for each in others for f in _spellings(each)]
 
     def anothers(where: Path) -> PurePath | None:
         for spelled in _spellings(where):
-            if any(_inside(spelled, folder) is not None for folder in ours):
-                continue
-            for folder in (f for each in others for f in _spellings(each)):
-                if (within := _inside(spelled, folder)) is not None:
-                    return within
+            for folder in spelled.parents:  # (the nearest first: this desk's own ends the walk)
+                if _same(folder, own):
+                    break
+                if any(_inside(folder, each) == Path() for each in theirs) \
+                        or (folder / "profile.yaml").is_file() and (folder / "applications").is_dir():
+                    return _inside(spelled, folder)
         return None
 
     if template and any(_same(each, _usual_home()) for each in others):
         path = own / "resume.pdf"
-    within = anothers(path) if others else None
-    return path if within is None else own / "not in this folder" / within
+    within = anothers(path)
+    return path if within is None else own / _REFUSED / within
 
 
 def own_file(url: str) -> bool:
@@ -849,7 +866,7 @@ class Profile:
         missing = [k for k in required if self.get(k) is None]
         resume = expand(self.get("documents.resume"))
         if resume and not resume.exists():
-            missing.append(f"documents.resume (file not found: {resume})")
+            missing.append(file_gone("resume", resume))
         return missing
 
     def profile_gaps(self) -> list[str]:
@@ -880,8 +897,8 @@ class Profile:
             gaps.append("history: " + ", ".join(unsaid))
         # (and a transcript, reference list or certificate it names that isn't there: never uploaded, so said. One it
         # doesn't name isn't: most forms never ask, and the desk says the slot where one does)
-        gaps += [f"documents.{slot} (file not found: {path})" for slot, path in self.missing_documents()]
-        gaps += [f"documents.cover_letter (file not found: {path})"
+        gaps += [file_gone(slot, path) for slot, path in self.missing_documents()]
+        gaps += [file_gone("cover_letter", path)
                  for path in self.document_paths("cover_letter") if not path.is_file()]
         return gaps
 

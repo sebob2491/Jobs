@@ -32,8 +32,9 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     practice mode's lock on a send in `browser_lock.py`, and the person's own keys and presses in a page about to be
     sent in `browser_hands.py`;
   - `config.py`: paths, the profile, settings and secrets (and `live_test_identity`). `expand` never gives a file in
-    another person's desk folder here (`~/.job-apply...` with a profile): from any other folder the template's own
-    resume line alone is read as that folder's `resume.pdf`; every other such path is missing, and said so;
+    another person's desk folder (`~/.job-apply...` with a profile, or any folder above the file with a `profile.yaml`
+    and an `applications` folder): from any other folder the template's own resume line alone is read as that folder's
+    `resume.pdf`; every other such path is missing, and said as "in another desk's folder", never as a path;
   - `systems.py`: the job systems' names, domains, password domains and mail domains, one table (standard library only,
     nothing a person writes reaches it); `ats.py`, `pipeline.PASSWORD_SITES`, `mailbox.ATS_MAIL_DOMAINS`,
     `config.DESK_PASSWORDS` and `desk.SYSTEM_NAMES` are views of it;
@@ -106,9 +107,9 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     log of a word of it) into the setup window's empty boxes; what it isn't sure of stays empty, and it never says
     whether a degree was finished;
   - `doctor.py`: the setup check (`job-apply-doctor`, the `doctor` tool);
-  - `startup.py`: "Start the Job Desk when I sign in" (Windows, the installed copy: the person's own Run key; another
-    folder than the usual one has a value of its own, whose command names it with `--folder`, and uninstalling takes
-    those away too);
+  - `startup.py`: "Start the Job Desk when I sign in" (Windows, the installed copy: the person's own Run key; a folder that a
+    plain command wouldn't start (not the account's own `JOB_APPLY_HOME`, or with none set the usual folder) has a value
+    of its own, whose command names it with `--folder`);
   - `updates.py`: whether a newer version is out, and the desk's Update button (the installed copy's download, checksum
     and installer; the plugin copy's two `claude` commands);
   - `datapack.py`: the list updates between versions (the `data-pack` Release; `scripts/data_pack.py` builds it,
