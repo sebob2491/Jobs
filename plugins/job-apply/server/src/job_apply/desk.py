@@ -39,7 +39,8 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import (agreements, autofill, autopilot, config, datapack, employers, employment, from_before, hand_over, history, indeed,
+from . import (agreements, autofill, autopilot, config, datapack, employers, employment, from_before,
+               hand_over, history, indeed,
                letters, mailbox, never_reached, outcomes, pay, phone, picks, places, profile_setup, report,
                resume_local, same_job, similar, startup, vault, window, workplace)
 from . import desk_link

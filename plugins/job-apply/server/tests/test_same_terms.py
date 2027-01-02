@@ -32,7 +32,7 @@ NEVER = {
 
 
 def drive(srv, company="Example Fab", page="site/oracle-terms-box.html", agree=False, **query):
-    """A job driven to its stop; with `agree`, then the person's Yes on its card with the choice ticked, and driven on."""
+    """A job driven to its stop; with `agree`, then the person's Yes on its card with the choice ticked, and on."""
     url = fixture_url(page) + ("?" + urllib.parse.urlencode(query) if query else "")
     job = srv.add_job(url=url, title="Technician", company=company)["job"]
     desk = Desk(srv)

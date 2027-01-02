@@ -1,5 +1,5 @@
-""""Agree to these same terms next time": the terms a person read on a job's card and asked the desk to agree to again at
-the same employer's site, where every word of them is the same (docs/RULES.md, Notices and attestations).
+""""Agree to these same terms next time": the terms a person read on a job's card and asked the desk to agree to
+again at the same employer's site, where every word of them is the same (docs/RULES.md, Notices and attestations).
 
 agreements.json, in the person's job-apply folder, theirs alone. Each entry holds only:
   {"place": the employer's place (learned.place_key), "sha": sha256 of the box's label and all its terms' words,
@@ -79,7 +79,7 @@ def read_whole(label: str, terms: str) -> bool:
 def held_by(label: str, terms: str, fields: Collection[dict[str, Any]] = ()) -> str:
     """The line that keeps these terms the person's every time, or "": arbitration, a jury or class waiver, a release
     from liability or of claims, a non-compete, pay cut or taken back (and never.py's other terms of the job), a name
-    typed or drawn to sign, a sign-up to texts, calls or marketing. A release of information about the person is none."""
+    typed or drawn to sign, a sign-up to texts, calls or marketing. A release of information is none."""
     for f in fields:
         name = clean_label(f.get("label") or "")
         if f.get("kind") not in ("checkbox", "radio_group") and (rc._SIGNATURE.search(name) or rc._SIGNS.search(name)):

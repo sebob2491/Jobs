@@ -46,7 +46,8 @@ from .browser_lock import LockMixin
 from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin, own_click
 from .browser_uploads import AGAIN, NotShown, UploadsMixin
-from .formjs import (ACTED_JS, ALL_WORDS_JS, BOX_TERMS_JS, CAPTCHA_OVER_JS, CARDS_TOUCHED_JS, STILL_THERE_JS, CHALLENGE_JS,
+from .formjs import (ACTED_JS, ALL_WORDS_JS, BOX_TERMS_JS, CAPTCHA_OVER_JS, CARDS_TOUCHED_JS, STILL_THERE_JS,
+                     CHALLENGE_JS,
                      CHOICE_ON_JS, CLICK_AS_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
                      LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, PRESS_ONCE_JS, PRESS_ONLY_AS_JS, QUIET_JS,
                      SITE_WORDS_JS, STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS, TOUCH_MARK_JS,

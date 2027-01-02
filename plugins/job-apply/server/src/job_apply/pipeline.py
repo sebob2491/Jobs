@@ -39,7 +39,8 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator,
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
-from . import (agreements, autofill, config, formseen, from_before, history, mailbox, never_reached, report, similar, tally, vault)
+from . import (agreements, autofill, config, formseen, from_before, history, mailbox, never_reached, report,
+               similar, tally, vault)
 from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
 from .systems import SYSTEMS
@@ -70,7 +71,8 @@ from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress,
                                SendingMixin, _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit,
                                lines_said, looks_said, step_numbers, own_press, things_said)
-from .review_check import (_ACCOUNT_BOX as ACCOUNT_BOX_SAID, _NAMES_TERMS, A_CLAUSE, ABOUT_WHOLE, MAY_SEND_SAYS, Look, Put, at_will_alone, box_agrees,
+from .review_check import (_ACCOUNT_BOX as ACCOUNT_BOX_SAID, _NAMES_TERMS, A_CLAUSE, ABOUT_WHOLE,
+                           MAY_SEND_SAYS, Look, Put, at_will_alone, box_agrees,
                            from_the_box_before, goes_on_by, going_on_agrees, going_on_said, names_agreement,
                            only_at_will_above, signatures_in, takes_it_for_them,
                            waiver_above, window_agrees, words_above, yes_agrees, _shows)
