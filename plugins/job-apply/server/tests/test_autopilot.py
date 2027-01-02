@@ -23,6 +23,7 @@ from job_apply import autofill, config, desk_link, desk_open, history, pipeline,
 from job_apply import desk as desk_module
 from job_apply.browser import SubmitBlocked
 from job_apply.desk import Desk
+from job_apply.limited import server_of
 from job_apply.pipeline import Applier, Run
 from job_apply.review_check import Look
 from job_apply.tracker import Tracker, pressed_by, week_key
@@ -4006,3 +4007,10 @@ def test_no_new_job_is_taken_on_a_server_that_said_too_many_requests(auto, monke
     monkeypatch.setattr(auto.applier, "server_held", lambda url: "acme" in url, raising=False)
     run(auto.autopilot.tick())
     assert taken(auto) == ["Beta Fab"]
+
+
+def test_openings_left_out_for_a_server_that_said_429_are_said(auto):
+    auto.applier.limits.met(server_of(auto.listings[0]["url"]), time.time() - 1)
+    run(auto.autopilot.tick())
+    held = [s for s in auto.autopilot.skipped() if s["code"] == "server_limit"]
+    assert taken(auto) != ["Acme Fab", "Beta Fab"] and held and "too many requests" in held[0]["words"], held

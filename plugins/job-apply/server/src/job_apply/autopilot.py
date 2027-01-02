@@ -487,8 +487,10 @@ class Autopilot:
             self._write(record)
             return
         # (none on a server left alone after "too many requests": not taken, so not counted)
-        rows = [r for r in state["listings"]
-                if not self.desk.applier.server_held(str(r.get("apply_url") or r.get("url") or ""))]
+        rows, held = [], []
+        for r in state["listings"]:
+            url = str(r.get("apply_url") or r.get("url") or "")
+            (held if self.desk.applier.server_held(url) else rows).append(r)
         record["found"] = len(rows)
         # (from here the desk's loop is let go between the pieces, so the page and its buttons answer while it picks;
         # Desk.apply and why_not ask again of each job what may have changed meanwhile)
@@ -515,6 +517,11 @@ class Autopilot:
         chosen, skipped = picks.for_autopilot(rows, state["settings"], state["profile"]["degree"], rules)
         record["skipped"] = [{"title": s.title, "company": s.company, "url": s.url, "code": s.code}
                              for s in skipped[:SKIPPED_MOST]]
+        # (said, as a shared server's last hold leaves many employers out for days)
+        record["skipped"] += [{**{name: str(r.get(name) or "") for name in ("title", "company", "url")},
+                               "code": "server_limit"}
+                              for r in picks.recommended(held, state["settings"], state["profile"]["degree"])
+                              ][:SKIPPED_MOST]
         record["hidden"] = _hidden(rows, state["settings"], state["profile"]["degree"])
         self._write(record)
         await asyncio.sleep(BREATH)

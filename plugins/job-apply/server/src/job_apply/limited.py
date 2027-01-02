@@ -1,6 +1,7 @@
 """A server that answers "too many requests": how long its other jobs are left alone (pipeline.Applier holds them by
 it). After the first such answer HOLDS[0]; one job's try after it that meets it again HOLDS[1], then HOLDS[2]; after
-that no try by itself, the person's press only. A page that loads normally ends it. Kept over a restart in FILE."""
+that no try by itself, the person's press only, for LAPSES. A page that loads normally ends it. Kept over a restart in
+FILE."""
 from __future__ import annotations
 
 import json
@@ -17,6 +18,7 @@ from . import config
 FILE = "limited-sites.json"
 HOLDS = (30 * 60, 2 * 3600, 6 * 3600)
 FORGOTTEN = 24 * 3600  # a hold ended this long ago says nothing of the next answer
+LAPSES = 7 * 24 * 3600  # the last step, which nothing ends by itself, is forgotten this long after that answer
 READ_MOST = 64 * 1024
 KEPT_MOST = 100
 # Workday's tenants share numbered servers, and two of them met the limit 75 seconds apart on one real desk: the
@@ -66,7 +68,8 @@ class Limits:
                 del self._all()[server]
                 return None
             entry["until"] = min(entry["until"], time.time() + HOLDS[-1])
-        if entry and entry["step"] < len(HOLDS) and time.time() - entry["until"] > FORGOTTEN:
+        if entry and (time.time() - entry["at"] > LAPSES if entry["step"] >= len(HOLDS)
+                      else time.time() - entry["until"] > FORGOTTEN):
             return None
         return entry
 

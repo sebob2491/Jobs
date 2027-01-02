@@ -338,10 +338,15 @@ def test_two_desks_dont_write_over_each_others_holds(srv, job_apply_home):
 class _Switched(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.hits.append(self.path)
-        body = (b"<html><body><h1>429 Too Many Requests</h1></body></html>" if self.server.status == 429 else
-                b"<html><body><h1>Technician</h1><form><label>Favourite colour <input required></label>"
+        status = self.server.status
+        body = (b"<html><body><h1>429 Too Many Requests</h1></body></html>" if status == 429 else
+                b"<html><body><h1>Technician</h1><form><label>Favourite colour <input id=c required></label>"
+                b"<label>Best tool <input id=t required></label>"
                 b"<button type=submit>Submit application</button></form></body></html>")
-        self.send_response(self.server.status)
+        if status == "api":  # (the page loads, and its own calls are still refused)
+            status = 429 if self.path == "/api" else 200
+            body = b"<html><body><h1>Technician</h1><script>fetch('/api')</script></body></html>"
+        self.send_response(status)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -449,3 +454,140 @@ def test_a_server_that_redirects_elsewhere_is_released_in_a_real_browser(srv, mo
         site.shutdown()
         site.server_close()
     assert entry is None, (entry, one.status, one.reason)
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+@pytest.mark.parametrize("how", ["reloaded", "another_step", "another_site", "answered_since", "email_twice",
+                                 "sent_since", "pressed_before"])
+def test_carry_on_after_a_limit_never_loads_over_what_the_person_did(srv, monkeypatch, how):
+    monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    site = ThreadingHTTPServer(("127.0.0.1", 0), _Switched)
+    site.status, site.hits = 429, []
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    at = f"http://127.0.0.1:{site.server_address[1]}"
+    job = _job(srv, at + "/job/1")
+    applier = Applier(srv)
+
+    async def carry_on(one):
+        passes = applier._began
+        applier.resume(job)
+        await until(lambda: applier._began > passes and one.status not in ("queued", "running")
+                    and not applier._slots, about=lambda: (one.status, one.reason))
+
+    async def typed(page):
+        await page.fill("#c", "typed by me")
+        await page.fill("#t", "saw")
+
+    async def go():
+        applier.start()
+        try:
+            one = applier.enqueue(job)
+            await until(lambda: one.status not in ("queued", "running") and not applier._slots,
+                        about=lambda: (one.status, one.reason))
+            page = one.page
+            site.status = 200
+            if how in ("email_twice", "sent_since", "pressed_before"):
+                if how == "email_twice":
+                    one.email_step = True
+                elif how == "sent_since":
+                    one.maybe_sent = "Continue"
+                else:
+                    one.pressed_before = True
+                before = len(site.hits)
+                for _ in range(2):
+                    await carry_on(one)
+                    one.email_step = False  # (as a later pass's first lap does)
+                    assert (one.need, one.code) == ("server_limit", "server_limit"), (one.status, one.reason)
+                    assert "Reload the page" in one.reason and site.hits[before:] == [], (one.reason, site.hits)
+                return
+            if how == "reloaded":
+                await page.reload()
+            elif how == "another_step":
+                await page.goto(at + "/job/1?draft=2")
+            elif how == "another_site":
+                await page.goto(at.replace("127.0.0.1", "localhost") + "/other")
+            else:  # answered_since: the first Carry on loads it afresh; a later one is over what they typed
+                await carry_on(one)
+                assert one.status == "needs_you", (one.status, one.reason)
+                page = one.page
+            await typed(page)
+            before = len(site.hits)
+            await carry_on(one)
+            assert await page.input_value("#c") == "typed by me", (how, one.reason)
+            assert site.hits[before:] == [], (how, site.hits[before:], one.reason)
+        finally:
+            await applier.stop()
+
+    try:
+        run(go())
+    finally:
+        site.shutdown()
+        site.server_close()
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_a_page_that_loads_but_whose_calls_are_still_refused_meets_the_limit_again(srv, monkeypatch):
+    monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    site = ThreadingHTTPServer(("127.0.0.1", 0), _Switched)
+    site.status, site.hits = 429, []
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    job = _job(srv, f"http://127.0.0.1:{site.server_address[1]}/job/1")
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            one = applier.enqueue(job)
+            await until(lambda: one.status not in ("queued", "running") and not applier._slots,
+                        about=lambda: (one.status, one.reason))
+            site.status, passes = "api", applier._began
+            applier.resume(job)
+            await until(lambda: applier._began > passes and one.status not in ("queued", "running")
+                        and not applier._slots, about=lambda: (one.status, one.reason))
+            return one, applier.limits.get("127.0.0.1")
+        finally:
+            await applier.stop()
+
+    try:
+        one, entry = run(go())
+    finally:
+        site.shutdown()
+        site.server_close()
+    assert entry is not None and one.limited and one.code == "server_limit", (entry, one.code, one.reason)
+
+
+def test_the_last_step_lapses_after_a_week(srv, monkeypatch):
+    clock = _Clock(monkeypatch)
+    applier = Applier(srv)
+    _to_the_last_step(srv, applier, clock)
+    clock.at += 5 * 24 * 3600
+    assert applier.server_held(FAB)
+    clock.at += 3 * 24 * 3600
+    assert not applier.server_held(FAB)
+
+
+@pytest.mark.parametrize("by_you", [False, True])
+def test_a_restarts_jobs_all_left_to_the_person_end_the_restarts_pause(srv, monkeypatch, job_apply_home, by_you):
+    clock = _Clock(monkeypatch)
+    first = Applier(srv, keep_queue=True)
+    first.restore()
+    _to_the_last_step(srv, first, clock)
+    first._save_queue()
+    applier = Applier(srv, keep_queue=True)
+    applier._queue_owner = True
+    applier._restore_queue()
+    if by_you:
+        applier.pause_queue()
+    applier._site_holds_said()
+    for r in list(applier.runs.values()):
+        if r.status == "queued":
+            applier._left_to_the_person(r)
+    assert not applier.tasks and applier.paused is by_you, (applier.tasks, applier.paused)
+
+
+def test_what_may_have_gone_is_kept_as_the_limit_is_met(srv):
+    applier = Applier(srv)
+    first, = _queued(srv, applier, FAB)
+    applier.runs[first].email_step = True
+    r = _pass_ends(applier, first, FAB, 429)
+    assert r.limited and r.limit_sent
