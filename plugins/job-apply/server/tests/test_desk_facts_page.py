@@ -186,6 +186,23 @@ def test_the_window_before_apply_asks_the_four_most_asked_and_apply_keeps_them_a
     assert _kept() == {seen["want"][0]: "No"} and seen["second"] == 0, seen
 
 
+def test_the_window_before_apply_never_asks_the_cards_own_questions(srv, job_apply_home):
+    """With every other choice answered, the window asks none of those the card alone asks (a ladder, a felony), nor
+    counts them among the ones left."""
+    for q in _preflight_desk(srv, "https://boards.greenhouse.io/example/jobs/1", "greenhouse").state()["bank"]:
+        if q["kind"] == "choice" and not q.get("card_only") and q.get("answer") in (None, ""):
+            config.save_bank_answer(q["id"], q["choices"][0])
+
+    async def body(page, desk, posts):
+        assert {"climb_ladder", "felony"} <= set(_open_choices(desk))
+        return {"ids": await page.evaluate(ASKS), "left": desk.questions_left(),
+                "said": await page.inner_text("#preflight")}
+
+    seen = _applying(srv, body)
+    assert seen["ids"] == [] and seen["left"] and f"Answer {seen['left']} common question" in seen["said"], seen
+    assert "ladder" not in seen["said"] and "felony" not in seen["said"], seen
+
+
 @pytest.mark.parametrize("key", ["Enter", "Escape"])
 def test_enter_and_escape_in_the_window_never_apply_nor_keep_an_answer(srv, job_apply_home, key):
     async def body(page, desk, posts):

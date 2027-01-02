@@ -3218,10 +3218,12 @@ class Desk:
         return ""
 
     def questions_left(self) -> int:
-        """The Common questions card's questions not answered yet: the bank's and the profile's yes/no facts."""
+        """The Common questions card's questions not answered yet that Apply speaks of: the bank's, but for
+        those only the card asks, and the profile's yes/no facts."""
         try:
             prof = config.Profile.load()
-            bank = sum(1 for q in autofill.common_questions(prof) if q.get("answer") in (None, ""))
+            bank = sum(1 for q in autofill.not_the_cards_own(autofill.common_questions(prof))
+                       if q.get("answer") in (None, ""))
             return bank + sum(1 for f in config.profile_facts(prof) if f["answer"] is None)
         except ValueError:  # a profile that doesn't read: the queue says so itself
             return 0
@@ -3608,6 +3610,10 @@ class Desk:
                            "with the same choices.")
                 if not why and agrees_to({**card_box, "words_before": words}, value):
                     why = "an agreement like this is yours to give each time."
+                if not why and autofill.no_only_entry(label) and autofill.polarity(str(value)) is not False:
+                    why = "a Yes to this is asked each time."
+                    with contextlib.suppress(ValueError):  # (an answers file that can't be read: nothing goes in then)
+                        config.forget_records()  # (a No kept before is no longer what they say)
                 if why:
                     # (a job's number, a bare follow-up, an identity number: never given again from memory, so never
                     # kept, nor listed on the Your answers page as if it were)

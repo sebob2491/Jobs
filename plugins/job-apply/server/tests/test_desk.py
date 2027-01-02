@@ -1100,6 +1100,26 @@ def test_the_desk_page_says_account_handling_is_on_until_the_profile_says(srv, j
     assert "To keep doing these yourself, turn off Make my accounts in Settings, under Applying." in page
 
 
+@pytest.mark.parametrize("said, kept", [("Yes", False), ("No", True)])
+def test_a_records_yes_on_a_card_is_for_that_application_alone(srv, job_apply_home, said, kept):
+    """The common question promises that a felony's Yes is asked each time: a card's Remember kept it all the same."""
+    from job_apply.pipeline import Run, question_key
+
+    label = "Have you ever been convicted of a felony?"
+    job = srv.add_job(url="https://example.com/a", title="FSE", company="Example Fab")["job"]
+    desk = Desk(srv)
+    desk.applier.runs[job["id"]] = Run(job["id"], "FSE", "Example Fab", status="needs_you", need="questions")
+    if said == "Yes":  # (and what was kept before is no longer what they say)
+        config.save_answer(f"{label} (Required)", "No")
+        config.save_bank_answer("felony", "No")
+    config.save_answer("Are you willing to relocate?", "No")
+    note = desk.answer(job["id"], [{"label": label, "value": said, "remember": True}])
+    assert len(config.saved_answers()) == (2 if kept else 1)
+    assert any(a.get("question") == label for a in config.saved_answers()) is kept
+    assert ("asked each time" in str(note)) is not kept
+    assert (desk.applier.runs[job["id"]].once == {question_key(label): "Yes"}) is not kept
+
+
 def test_two_boxes_with_one_label_keep_their_own_answers(srv, job_apply_home):
     """Workday's Month and Year boxes are both "Date": the card sends each box's own answer
     ("section | label | sub-label"), which is used for this application only, never remembered
