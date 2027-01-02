@@ -148,7 +148,7 @@ a shorter line elsewhere, or not having been read.
   (`Applier._put_away_tabs`) only where it stopped on questions its card answers and the card says nothing to do in the
   tab (fill it there, reload it), its stop's page is saved, nothing was done in it for 10 minutes, it is the job's only
   tab, every frame of it was listened to and heard nothing, and it is as the desk left it; never a page with a Submit, a
-  review or a password, or one found hung; never a job that may have gone in, or whose email, account or password reset
+  review or a password, or one found hung or slow to answer just then; never a job that may have gone in, or whose email, account or password reset
   may have, whose site said it had too many requests, or with terms ticked from memory; never one the person touched, one
   in front of its window at that moment, one with a question to be filled in the tab, holding the queue, watched, queued
   or under way, or whose tab another job shares. With a visible browser the window is asked which tab it shows only for

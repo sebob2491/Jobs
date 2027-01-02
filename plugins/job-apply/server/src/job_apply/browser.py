@@ -184,7 +184,8 @@ def _by_ja_id(element_id: str) -> str:
 # The page's own blur and focus handlers hear nothing while in_front asks (it takes the keyboard away and gives it
 # back): held at the window, first in line, until the function this returns is called; by itself after 10 seconds, for
 # a page that answered too late for anyone to call it
-HOLD_FOCUS_JS = """() => {
+HOLD_FOCUS_JS = """(until) => {
+  if (Date.now() > until) return () => {};  // (come too late, nobody waits to let go of it: it holds nothing)
   const names = ['blur', 'focus', 'focusin', 'focusout'];
   const hold = (e) => e.stopImmediatePropagation();
   for (const n of names) window.addEventListener(n, hold, true);
@@ -201,6 +202,10 @@ class _Hung(Exception):
 # the tab the reads are of (set as the tools' tab is taken), and the tabs a read of got no answer from
 _READING: contextvars.ContextVar[Any] = contextvars.ContextVar("job_apply_reading", default=None)
 _HUNG_TABS: weakref.WeakSet = weakref.WeakSet()
+# Tabs that didn't answer in time as the desk looked whether to put them away, and when: not looked at for that again
+# for SLOW_TAB_REST seconds (a note of its own: one only slow is no hung tab, whose every read is cut short)
+_SLOW_TABS: weakref.WeakKeyDictionary[Any, float] = weakref.WeakKeyDictionary()
+SLOW_TAB_REST = 600
 
 
 def _quiet(task: asyncio.Future) -> None:
@@ -1973,7 +1978,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 if got.get("exceptionDetails") or (got.get("result") or {}).get("value") is not False:
                     return False
         except _Hung:
-            _HUNG_TABS.add(tab)  # (noted, so the next look doesn't wait on it again)
+            _SLOW_TABS[tab] = time.monotonic()  # (noted, so the next look doesn't wait on it again)
             return False
         except Exception:
             return False
@@ -1981,14 +1986,15 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
 
     def found_hung(self, tab: Any) -> bool:
         """Did the tab's own page answer nothing the last time it was read for a whole READ_TIMEOUT (_bounded)?"""
-        return tab in _HUNG_TABS
+        return tab in _HUNG_TABS or time.monotonic() - _SLOW_TABS.get(tab, -SLOW_TAB_REST) < SLOW_TAB_REST
 
     async def one_window(self, tab: Page) -> bool:
         """Surely every tab of the browser stands in this tab's window (in_front knows only the window with the
         keyboard: another window shows a tab of its own). False where any window can't be read."""
         try:
             windows = set()
-            for page in [tab, *(t for t in tab.context.pages if t is not tab and not t.is_closed())]:
+            for page in [tab, *(t for t in tab.context.pages if t is not tab and not t.is_closed()
+                                 and t not in self._crashed)]:
                 session = await _bounded(self._devtools(page), TOUCH_WAIT)
                 try:
                     got = await _bounded(session.send("Browser.getWindowForTarget"), TOUCH_WAIT)
@@ -2016,7 +2022,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 tab.once("close", lambda _: self._focus_sessions.pop(tab, None))
             try:
                 for frame in tab.frames:
-                    held.append(await _bounded(frame.evaluate_handle(HOLD_FOCUS_JS), TOUCH_WAIT))
+                    until = (time.time() + 0.8 * TOUCH_WAIT) * 1000
+                    held.append(await _bounded(frame.evaluate_handle(HOLD_FOCUS_JS, until), TOUCH_WAIT))
                 try:
                     await _bounded(session.send("Emulation.setFocusEmulationEnabled", {"enabled": False}), TOUCH_WAIT)
                     return await _bounded(tab.evaluate("document.hasFocus()"), TOUCH_WAIT) is not False
@@ -2027,7 +2034,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     with contextlib.suppress(Exception):
                         await _bounded(off.evaluate("(off) => off()"), TOUCH_WAIT)
         except _Hung:
-            _HUNG_TABS.add(tab)
+            _SLOW_TABS[tab] = time.monotonic()
             return None
         except Exception:
             return None

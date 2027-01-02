@@ -707,3 +707,65 @@ def test_ticks_not_sent_yet_show_as_the_card_is_drawn_again(srv):
             return await tick.is_checked(), await page.locator("#needs [data-several]").first.input_value()
 
     assert run(go()) == (True, '["Days"]')
+
+
+BUSY = "(ms) => { setTimeout(() => { const until = Date.now() + ms; while (Date.now() < until) {} }, 30); }"
+
+
+def test_a_tab_only_slow_once_is_no_hung_tab_and_is_looked_at_again(srv, monkeypatch):
+    _soon(monkeypatch, kept=0)
+    applier = Applier(srv)
+
+    async def go():
+        r = await _stopped(srv, applier, 1)
+        tab = r.page
+        await tab.evaluate(BUSY, 1600)
+        await asyncio.sleep(0.1)
+        await applier._put_away_tabs()
+        noted, hung, kept = srv.browser.found_hung(tab), tab in browser_module._HUNG_TABS, r.page is tab
+        await asyncio.sleep(1.6)
+        monkeypatch.setattr(browser_module, "SLOW_TAB_REST", 0, raising=False)
+        await applier._put_away_tabs()
+        return noted, hung, kept, r.page is None
+
+    assert run(go()) == (True, False, True, True)
+
+
+def test_a_hold_that_comes_late_holds_nothing(srv, monkeypatch):
+    _headed(monkeypatch, screen=False)
+
+    async def go():
+        tab = await srv.browser.new_tab()
+        await tab.set_content(HEARD)
+        await tab.evaluate(BUSY, 1600)
+        await asyncio.sleep(0.1)
+        said = await srv.browser.in_front(tab)
+        await asyncio.sleep(1.6)
+        await tab.evaluate(HEAR)
+        box = tab.locator("#shift")
+        await box.focus()
+        await box.blur()
+        return said, await tab.evaluate("() => heard.length > 0")
+
+    assert run(go()) == (None, True)
+
+
+@pytest.mark.parametrize("value, shown, sent", [
+    ('["Days"]', [True, False], '["Days"]'), ('["Days", "Gone"]', [True, False], '["Days"]'),
+    ('["Gone"]', [False, False], ""), ("Days", [False, False], "")], ids=["same", "one-gone", "gone", "typed"])
+def test_what_was_given_goes_back_only_to_choices_still_there(srv, value, shown, sent):
+    asked = [{"id": "1", "label": "Which shifts?", "kind": "select", "required": True, "multiple": True,
+              "options": ["Days", "Nights"]}]
+    desk, _ = _stopped_desk(srv, {"Aa Fab": dict(status="needs_you", need="questions", questions=asked)})
+
+    async def go():
+        async with _desk_page(desk) as (page, _calls):
+            await page.wait_for_selector("#needs [data-several]", state="attached")
+            return await page.evaluate("""(value) => {
+                const box = document.querySelector("#needs [data-several]"), form = box.closest("form[data-answer]");
+                typedBack(document.querySelector("#needs"),
+                          [{job: form.dataset.answer, name: "data-q", said: box.getAttribute("data-q"), value}]);
+                return [tickBoxes(box).map((t) => t.checked), box.value];
+            }""", value)
+
+    assert run(go()) == [shown, sent]

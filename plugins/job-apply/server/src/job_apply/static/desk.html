@@ -2331,7 +2331,7 @@ function typedBack(el, typed) {
     if (!box) continue;
     if (box.type === "checkbox") box.checked = was.checked;
     else if (!box.value) box.value = was.value;
-    if (box.dataset.several !== undefined) for (const t of tickBoxes(box)) t.checked = answerOf(box).includes(t.value);
+    if (box.dataset.several !== undefined) tickAgain(box);
     if (was.touched) box.dataset.touched = was.touched;
   }
 }
@@ -3530,6 +3530,15 @@ document.addEventListener("change", (e) => {
 // What a card's box gives: its words, or, for a question that takes several, the list of what is ticked
 const answerOf = (el) => el.dataset.several !== undefined && el.value ? JSON.parse(el.value) : el.value;
 const tickBoxes = (el) => [...el.closest(".q").querySelectorAll("[data-tick]")];
+// (a several-choice question's ticks, from the value put back in it: only the choices it still has)
+function tickAgain(box) {
+  let said = [];
+  try { said = [].concat(JSON.parse(box.value || "[]")); } catch { /* (typed before it had choices) */ }
+  const ticks = tickBoxes(box);
+  for (const t of ticks) t.checked = said.includes(t.value);
+  const kept = ticks.filter((t) => t.checked).map((t) => t.value);
+  box.value = kept.length ? JSON.stringify(kept) : "";
+}
 document.addEventListener("change", (e) => {
   if (e.target.dataset?.tick === undefined) return;
   const box = e.target.closest(".q").querySelector("[data-several]");
@@ -6421,7 +6430,7 @@ function renderSheet(needs) {
     const was = typed.get(row.key), box = el.querySelector("[data-q]"), keep = el.querySelector("[data-remember]");
     if (was && box && !box.value && was.value) {
       box.value = was.value;
-      if (box.dataset.several !== undefined) for (const t of tickBoxes(box)) t.checked = answerOf(box).includes(t.value);
+      if (box.dataset.several !== undefined) tickAgain(box);
     }
     if (was && keep && was.keep !== null && keep.checked !== was.keep) keep.checked = was.keep;
   }
