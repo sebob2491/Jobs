@@ -35,6 +35,7 @@ DRAFT = {"first_name": "Sam", "last_name": "Rivera", "email": "sam.rivera@exampl
 @pytest.fixture
 def template_home(job_apply_home):
     """A profile as setup starts it: the plugin's template, comments and all, and nothing of the person's in it."""
+    (job_apply_home / "resume.pdf").unlink()  # (the template names its own folder's resume: none there yet)
     config.profile_path().write_text(config.TEMPLATE_PROFILE.read_text(encoding="utf-8"), encoding="utf-8")
     return job_apply_home
 
