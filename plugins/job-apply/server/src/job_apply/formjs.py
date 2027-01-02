@@ -2876,7 +2876,8 @@ BOX_TERMS_JS = r"""
       if (unread(x, true)) missing = true;
       if (x.matches('input:not([type=hidden]), select, textarea') && (within
         || !(x.matches('[type=button], [type=submit], [type=reset]') && CLOSE.test(x.value)))) missing = true;
-      if (within && x.matches('script, style')) missing = true;
+      // (any picture too: the text's sum has neither it nor its words)
+      if (within && x.matches('script, style, img, svg, [role=img]')) missing = true;
       if (x.matches(LINKS) && (opensByScript(x) || /^\s*javascript:/i.test(href(x)) && away(x) || !within)) missing = true;
       if (within && x.matches('a[href]'))
         to.push(typeof x.href === 'string' ? x.href : new URL(href(x), document.baseURI).href);

@@ -59,6 +59,8 @@ UNREAD = {
     "embed": win(TERMS + "<embed src='t.pdf' type='application/pdf'>"),
     "frame": win(TERMS + "<iframe srcdoc='<p>Words.</p>'></iframe>"),
     "picture": win(TERMS + "<img src=t.png width=300 height=200>"),
+    "a logo that says what it is": win("<img src=l.png alt='Example Market' width=80 height=40>" + TERMS),
+    "a small drawing": win("<svg width=16 height=16><path d='M0 0'/></svg>" + TERMS),
     "a picture with words for it, larger than a logo": win(TERMS + "<img src=t.png alt='Page 2' width=700 height=900>"),
     "a picture of no known size": win(TERMS + "<img src=t.png alt=''>"),
     "a background picture": win(TERMS + "<div style='background-image:url(t.png);height:90px'></div>"),
@@ -98,8 +100,6 @@ def test_what_cannot_be_read_leaves_the_box_to_the_person(srv, what):
 READ = {
     "the label is the whole of it": page(),
     "a window": win(),
-    "a logo that says what it is": win("<img src=l.png alt='Example Market' width=80 height=40>" + TERMS),
-    "a small drawing": win("<svg width=16 height=16><path d='M0 0'/></svg>" + TERMS),
     "an anchor and a mail address": win(TERMS + "<a href='#s2'>Section 2</a> <a href='mailto:p@example.com'>write</a>"),
     "frames, pictures and links outside it": page(
         "<iframe srcdoc='<p>w</p>'></iframe><img src=t.png width=300 height=200>"
