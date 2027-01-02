@@ -32,6 +32,22 @@
     document.getElementById('hiring').hidden = false;
     document.getElementById('words').textContent = 'I consent';
   }
+  // ?label=bare|home: another wording; ?also=...: something more than the account on the page
+  const q = new URLSearchParams(location.search);
+  const words = document.getElementById('words');
+  if (q.get('label') === 'bare') words.textContent = 'I consent';
+  if (q.get('label') === 'home') words.textContent = 'I agree to creating a candidate home account';
+  const add = (where, html) => where.insertAdjacentHTML(where === words ? 'afterend' : 'beforebegin', html);
+  const folded = (text) => add(document.getElementById('done'), '<details><summary>More</summary><p>' + text + '</p></details>');
+  const above = (text) => add(document.getElementById('done'), '<p>' + text + '</p>');
+  ({
+    below: () => add(words, '<p>By ticking this box you also agree to receive job alerts and marketing emails.</p>'),
+    texts: () => folded('By checking the box you agree to receive text messages and marketing.'),
+    arbitration: () => folded('By creating an account you agree to binding arbitration and waive a jury trial.'),
+    share: () => above('We share your information with our affiliates and third parties for marketing. By checking the box you agree to this.'),
+    drug: () => above('A drug test is required. I consent to drug and alcohol testing as a condition of employment.'),
+    link: () => add(words, '<a href="terms.html">Terms and Conditions</a>'),
+  }[q.get('also')] || (() => {}))();
   document.getElementById('create').addEventListener('submit', (e) => {
     e.preventDefault();
     const box = document.getElementById('input-7');

@@ -1775,6 +1775,54 @@ _MAKE_ONE_TO = re.compile(r"\s*create (?:your|an|a new) account to\b", re.I)
 _MADE_SIGNS_UP = PRECISE | {FUTURE_ROLES, EMAILS}
 
 
+# A Create Account box that consents to making the account and nothing else, by its whole words ("I consent to give
+# information and creation of the account with my email and password", "I agree to creating a candidate home account":
+# a Workday's). A word more, and it isn't one
+ACCOUNT_ITSELF = re.compile(r"\W*(?:yes,? )?i (?:consent|agree) to "
+                            r"(?:(?:giv\w*|provid\w*) (?:my |the )?information and (?:the )?)?"
+                            r"(?:the )?creat(?:ion|ing|e) (?:of )?(?:the |an? |my )?(?:candidate (?:home )?)?account"
+                            r"(?: with my e-?mail(?: address)? and password)?\W*", re.I)
+# The words of making an account: its boxes, its password's rules, its buttons. A line with any other word is about
+# something else (a list of what's allowed, never of what isn't: what's shared, sent, tested or agreed to needs a word
+# that isn't here)
+_ACCOUNT_WORDS = frozenset((
+    "a account address agree already alphabetic an and apply at be been candidate character "
+    "characters choose confirm consent contain create created creating creation digit digits e eight "
+    "email enter finish for forgot give has have home i in include information is least letter "
+    "letters long lowercase mail minimum must my name needs new now number numbers numeric of one "
+    "page password please re required requirements sign special symbol the this to up uppercase user "
+    "username verify welcome when with you your yes").split())
+# A Create Account page's other lines that say nothing of what's agreed to, each whole: the steps bar, the way back
+_ACCOUNT_PAGE = re.compile(r"\W*(?:(?:current |completed )?step \d+ of \d+|my information|my experience|"
+                           r"application questions|voluntary disclosures|self[- ]identify|review|back to job posting|"
+                           r"skip to main content|english|search for jobs)\W*", re.I)
+# What a sentence says where it asks for agreement, or says what's done with the person's details
+_ASKS = re.compile(r"\b(?:agree\w*|consent\w*|acknowledg\w*|certif\w*|authori[sz]\w*|accept\w*|terms|conditions|"
+                   r"privacy|polic(?:y|ies)|notices?|shar(?:e[sd]?|ing)|sell\w*|disclos\w*|box|"
+                   r"by (?:checking|ticking|clicking|creating|signing|registering|submitting))\b", re.I)
+
+
+def only_the_account(words: str, apart: Collection[str], names: Collection[str], strict: bool) -> bool:
+    """Is what a page says about a consent to making the account no more than that? `strict` (a bare "I consent",
+    which says nothing of its own): every line of the page and of what is `apart` (folded, framed, unopened) is about
+    making the account, and it says so. Otherwise (a box whose own words say it: ACCOUNT_ITSELF) every sentence that
+    asks for agreement, or says what's done with their details, is. `names`: the job's title and the employer's name,
+    a line of their own."""
+    if not words.strip():
+        return False
+    said = {norm(name) for name in names if name}
+    found = False
+    for s in _sentences("\n".join([words, *apart])):
+        mine = set(re.findall(r"[^\W\d_]+", s.lower()))
+        found = found or "account" in mine
+        if mine <= _ACCOUNT_WORDS or _ACCOUNT_PAGE.fullmatch(s) or norm(s) in said:
+            continue
+        # (a cookie banner keeps its own rule)
+        if strict or _ASKS.search(s) and not re.search(r"\bcookies?\b", s, re.I):
+            return False
+    return found or not strict
+
+
 def _making_it_signs_up(above: str) -> str:
     """The words above an account box that say making the account signs the person up for what the desk never agrees
     to (job alerts, a talent community, a newsletter): what follows "By creating this account ..." down to the box, its
@@ -1814,6 +1862,7 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
     label = clean_label(box.get("label") or "")
     chosen = box.get("value") if isinstance(box.get("value"), (str, list)) else ""
     refers = bool(_TO_IT.search(f"{label} {chosen}") or _SAYS_ONLY_YES.fullmatch(label)
+                  or ACCOUNT_ITSELF.fullmatch(label)  # (the page says what making the account takes in)
                   or re.search(r"\bnotice\b|\bprivacy\b", label, re.I) and _AGREES.search(label))
     before = _boxes_before(text, at, others)
     takes_all = bool(re.search(r"\b(?:above|foregoing|preceding|terms)\b", label, re.I)

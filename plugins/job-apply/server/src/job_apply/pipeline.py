@@ -71,10 +71,31 @@ from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress,
                                SendingMixin, _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit,
                                lines_said, looks_said, step_numbers, own_press, things_said)
-from .review_check import (_NAMES_TERMS, A_CLAUSE, ABOUT_WHOLE, MAY_SEND_SAYS, Look, Put, at_will_alone, box_agrees,
-                           from_the_box_before, goes_on_by, going_on_agrees, going_on_said, names_agreement,
-                           only_at_will_above, signatures_in, takes_it_for_them,
-                           waiver_above, window_agrees, words_above, yes_agrees, _shows)
+from .review_check import (
+    ABOUT_WHOLE,
+    ACCOUNT_ITSELF,
+    A_CLAUSE,
+    MAY_SEND_SAYS,
+    _NAMES_TERMS,
+    Look,
+    Put,
+    _shows,
+    at_will_alone,
+    box_agrees,
+    from_the_box_before,
+    goes_on_by,
+    going_on_agrees,
+    going_on_said,
+    names_agreement,
+    only_at_will_above,
+    only_the_account,
+    signatures_in,
+    takes_it_for_them,
+    waiver_above,
+    window_agrees,
+    words_above,
+    yes_agrees,
+)
 
 # ---------------------------------------------------------- timings and limits
 LOOK_AGAIN_MOST = 2  # looks again at a step whose filled boxes the page emptied (Applier._still_filled)
@@ -868,6 +889,8 @@ def _more_than_terms(label: str) -> str | None:
     """What a Create Account's terms box agrees to, by its own words, that's never agreed to for the person
     (_never_for_them, _BOX_KINDS: a terms box says no more than its terms), less how long its agreement lasts or a
     privacy notice received (_LASTS). None when it's no more than the terms."""
+    if ACCOUNT_ITSELF.fullmatch(label):  # (making the account, which manage_accounts allows: its "email" no sign-up's)
+        return None
     return _never_for_them(_LASTS.sub(" ", label), only=_BOX_KINDS)
 
 
@@ -10053,14 +10076,17 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
         await self._until(ACCOUNT_DRAW_WAIT, WAIT_STEP / 4 if elsewhere else WAIT_STEP, drawn)
 
-    async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False) -> list[dict[str, Any]]:
+    async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False,
+                          names: Collection[str] = ()) -> list[dict[str, Any]]:
         """A Create Account form's terms boxes, less a bare one ("I agree", "I consent") or one agreeing to "the
         documents above" (Air Liquide's) whose words just above it say what it agrees to and that's more than the
         site's terms: job alerts, a talent network, texts, marketing (the safety audit of Oct 12). Those are the
         person's (_terms_above); and so is any whose page has it agree to what the desk never agrees to, read as an
         application's own box is (review_check.box_agrees: a jury trial given up, or autodialed calls taken, in the
         words above "I agree to the Terms and Conditions"), or whose page can't be read. `in_window`: a box in a modal
-        window is read with that window's words alone (an email-first site's agreement step)."""
+        window is read with that window's words alone (an email-first site's agreement step). A consent to making the
+        account and nothing else, in its own words (ACCOUNT_ITSELF) or, for a bare one, the page's, needs
+        accept_notices too, and the page to say no more (only_the_account; `names`: the job's title and employer)."""
         if not boxes:
             return []
         kept = []
@@ -10073,9 +10099,25 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 continue
             window = await self.srv.browser.window_words(box["id"]) if in_window else None
             said = window if window is not None and len(window) < PAGE_WORDS else words
-            if _BARE_AGREE.match(label) or _READ_ABOVE.search(label) or _READ_UNDERSTOOD.match(label):
-                # (gone, or not read: not ticked; agreed to, or read and understood, anything else: the person's)
-                above = await self.srv.browser.words_before(box["id"]) or ""
+            bare = bool(_BARE_AGREE.match(label) or _READ_ABOVE.search(label) or _READ_UNDERSTOOD.match(label))
+            # (gone, or not read: not ticked; agreed to, or read and understood, anything else: the person's)
+            above = await self.srv.browser.words_before(box["id"]) or "" if bare else ""
+            account = (bool(ACCOUNT_ITSELF.fullmatch(label))
+                       or bool(_BARE_AGREE.match(label)) and not _terms_above(above))
+            if account:
+                if not (_may_accept_notices() and _may_manage_accounts()):
+                    continue
+                own_words = window if window is not None else ""
+                if window is None:
+                    with contextlib.suppress(Exception):
+                        own_words = await self.srv.browser.own_words(PAGE_WORDS)
+                if len(own_words) >= PAGE_WORDS or not only_the_account(own_words, apart, names, strict=bare):
+                    continue
+            if bare and account:
+                if box_agrees(said, others, now, apart):
+                    continue
+                above = words_above(said, now, AGREED_WORDS, apart)
+            elif bare:
                 if not _terms_above(above):
                     continue
                 # (from the last box above it, a bare "I agree" too; one of two boxes of the same words can't be told

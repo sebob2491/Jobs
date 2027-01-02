@@ -126,7 +126,8 @@ class AccountsMixin:
         @staticmethod
         async def _until(seconds: float, step: float, check: Callable[[], Awaitable[bool]]) -> bool: ...
 
-        async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False) -> list[dict[str, Any]]: ...
+        async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False,
+                              names: Collection[str] = ()) -> list[dict[str, Any]]: ...
 
         async def _box_page(self) -> tuple[str, dict[str, dict[str, Any]], Collection[str]]: ...
 
@@ -187,7 +188,7 @@ class AccountsMixin:
                 return False
             form, _ = await self._look(text=False)  # (as it is once accepted)
             data = pipeline._password_view(form)
-        terms = await self._said_terms(pipeline._terms_boxes(data))
+        terms = await self._said_terms(pipeline._terms_boxes(data), names=(run.title, run.company))
         boxes = terms + pipeline._new_candidate_boxes(data, run.company) + pipeline._other_positions_boxes(data)
         own = [a for a in data.get("actions") or [] if a.get("account_form") or a.get("in_account_form")
                or a.get("form_submit") and a.get("after_password")]
@@ -342,7 +343,8 @@ class AccountsMixin:
                              pipeline._security_asked(data) and not pipeline._security_answered(data))
         if pipeline._may_manage_accounts() and not run.account_finished and not captcha and not security and not why:
             now, _ = await self._look(text=False)
-            terms = await self._said_terms(pipeline._terms_boxes(pipeline._account_view(now)))
+            terms = await self._said_terms(pipeline._terms_boxes(pipeline._account_view(now)),
+                                           names=(run.title, run.company))
             boxes = terms + pipeline._other_positions_boxes(pipeline._account_view(now))
             pressable = None
             run.did("picked", boxes)
@@ -520,7 +522,7 @@ class AccountsMixin:
         if view == "consent":
             agrees = pipeline._consent_boxes(data)
             # (read with the words it answers to, as any account's terms box)
-            ticked = await self._said_terms(agrees, in_window=True)
+            ticked = await self._said_terms(agrees, in_window=True, names=(run.title, run.company))
             if len(ticked) < len(agrees):
                 other = next(f for f in agrees if str(f["id"]) not in {str(t["id"]) for t in ticked})
                 return await self._account_theirs(run, data, f"{pipeline._cap(site)} has no account for your email "

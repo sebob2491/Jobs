@@ -31,9 +31,61 @@ def _stopped(srv, monkeypatch, job_apply_home, url):
     return run(go())
 
 
-def test_a_consent_in_its_own_words_is_the_persons(srv, monkeypatch, job_apply_home):
-    r = _stopped(srv, monkeypatch, job_apply_home, fixture_url("site/create-account-consent.html"))
-    assert r.need == "sign_in" and not any(line.startswith("created your account") for line in r.log), r.log
+CONSENT = "site/create-account-consent.html"
+
+
+@pytest.mark.parametrize("query", ["", "?label=bare", "?label=home"])
+def test_a_consent_to_the_account_alone_is_ticked_and_said(srv, monkeypatch, job_apply_home, query):
+    r = _stopped(srv, monkeypatch, job_apply_home, fixture_url(CONSENT) + query)
+    assert any("after ticking \u201cI " in line for line in r.log), (r.reason, r.log)
+    assert any(line.startswith("created your account") for line in r.log), (r.reason, r.log)
+    assert any(a["what"] == "account box" for a in r.agreed), r.agreed
+
+
+def _ticks(srv, url, before=None):
+    """The account boxes of a page the desk would tick."""
+    applier = Applier(srv)
+
+    async def go():
+        await srv.browser.goto(url)
+        data = await srv.inspect_form(include_dropdown_options=False)
+        if before:
+            before()
+        return await applier._said_terms(pipeline._terms_boxes(data), names=("FSE", "Example Fab"))
+
+    return run(go())
+
+
+@pytest.mark.parametrize("label", ["", "bare", "home"])
+def test_a_consent_to_the_account_is_ticked_on_a_page_that_says_no_more(srv, job_apply_home, label):
+    manage_accounts(job_apply_home)
+    assert len(_ticks(srv, fixture_url(CONSENT) + f"?label={label}")) == 1
+
+
+@pytest.mark.parametrize("also", ["below", "texts", "arbitration", "share", "drug", "link"])
+@pytest.mark.parametrize("label", ["", "bare", "home"])
+def test_a_consent_on_a_page_that_says_more_is_the_persons(srv, job_apply_home, label, also):
+    manage_accounts(job_apply_home)
+    assert _ticks(srv, fixture_url(CONSENT) + f"?label={label}&also={also}") == []
+
+
+@pytest.mark.parametrize("label", ["", "bare", "home"])
+def test_a_consent_on_a_page_whose_words_cant_be_read_is_the_persons(srv, monkeypatch, job_apply_home, label):
+    manage_accounts(job_apply_home)
+
+    async def unread(max_chars):
+        raise RuntimeError("a frame whose words don't come")
+
+    assert _ticks(srv, fixture_url(CONSENT) + f"?label={label}",
+                  lambda: monkeypatch.setattr(srv.browser, "all_words", unread)) == []
+
+
+@pytest.mark.parametrize("setting", ["_may_accept_notices", "_may_manage_accounts"])
+@pytest.mark.parametrize("label", ["", "bare", "home"])
+def test_a_consent_to_the_account_needs_both_settings(srv, monkeypatch, job_apply_home, label, setting):
+    manage_accounts(job_apply_home)
+    monkeypatch.setattr(pipeline, setting, lambda: False)
+    assert _ticks(srv, fixture_url(CONSENT) + f"?label={label}") == []
 
 
 def test_the_card_says_only_what_is_near_a_bare_consent_and_not_unrelated_folded_parts(
