@@ -8,6 +8,7 @@ import json
 import re
 import threading
 import time
+from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode, urlparse
 
@@ -112,8 +113,10 @@ def test_a_phone_box_that_speaks_of_codes_isnt_an_emailed_codes():
 def _no_mail_taken():
     """Each test starts with no code from the inbox put in yet (the desk keeps them for its whole process)."""
     pipeline._MAIL_TAKEN.clear()
+    pipeline._CODES_REFUSED.clear()
     yield
     pipeline._MAIL_TAKEN.clear()
+    pipeline._CODES_REFUSED.clear()
 
 
 def test_what_a_page_flags_is_named():
@@ -1860,7 +1863,9 @@ def test_what_went_in_names_the_files_cuts_a_long_answer_short_and_says_what_was
     r = run(go())
     assert r.status == "ready", (r.status, r.reason, r.log)
     went = json.loads(json.dumps(r.public()))["went_in"]
-    assert went["files"] == [{"label": "Resume", "name": "resume.pdf"}], went["files"]
+    # (no name kept of the file the person picked: its day alone)
+    assert went["files"] == [{"label": "Resume", "name": "resume.pdf", "picked": "",
+                              "day": date.today().isoformat()}], went["files"]
     answers = {a["label"]: a["value"] for a in went["answers"]}
     assert answers["First Name"] == "Sam" and answers["Email"] == "sam.rivera@example.com", answers
     long = answers["Tell us about your equipment experience"]
@@ -2920,7 +2925,7 @@ def test_with_accept_notices_the_desk_agrees_to_an_ai_notice_and_an_attestation(
     assert went["agreed"][0] == f"agreed to Example Corp's notice “{NOTICE}”", went["agreed"]
     assert len(went["agreed"]) == 2 and went["agreed"][1].startswith("picked “I Agree” for “Terms and Conditions"), \
         went["agreed"]
-    assert went["files"] == [{"label": "Resume", "name": "resume.pdf"}], went["files"]
+    assert [(f["label"], f["name"]) for f in went["files"]] == [("Resume", "resume.pdf")], went["files"]
     assert {(a["label"], a["value"]) for a in went["answers"]} >= {("First name", "Sam"),
                                                                    ("Country of Residence", "United States")}, went
     # and each kept in the words its rules read (Run.agreed, for the live check's audit: T2), never shown
@@ -13785,12 +13790,13 @@ def test_an_emailed_code_is_read_only_from_its_own_mail_and_its_own_site(srv, mo
 
     async def go():
         await _serve(srv, pages, [])
-        runs = []
+        # (two employers: one employer's wait their turn, tests/test_inbox_turn.py)
+        runs, whose = [], ("Acme Fab", "Beta Litho")
         for i, paused in enumerate((now - 300, now)):
-            job = srv.add_job(url=f"{verify}?job={i}", title=f"FSE {i}", company="Acme Fab")["job"]
+            job = srv.add_job(url=f"{verify}?job={i}", title=f"FSE {i}", company=whose[i])["job"]
             tab = await srv.browser.new_tab()
             await tab.goto(verify)
-            r = Run(job["id"], f"FSE {i}", "Acme Fab", status="needs_you", need="email_code", page=tab, url=verify,
+            r = Run(job["id"], f"FSE {i}", whose[i], status="needs_you", need="email_code", page=tab, url=verify,
                     paused_at=paused, paused_host="careers.acme-fab.example")
             applier.runs[job["id"]] = r
             runs.append(r)
@@ -13831,12 +13837,13 @@ def test_a_code_put_in_for_one_job_is_never_put_in_for_another(srv, monkeypatch,
 
     async def go():
         await _serve(srv, pages, [])
-        runs = []
+        # (two employers: one employer's wait their turn, tests/test_inbox_turn.py)
+        runs, whose = [], ("Acme Fab", "Beta Litho")
         for i, paused in enumerate((now - 90, now)):
-            job = srv.add_job(url=f"{verify}?job={i}", title=f"FSE {i}", company="Acme Fab")["job"]
+            job = srv.add_job(url=f"{verify}?job={i}", title=f"FSE {i}", company=whose[i])["job"]
             tab = await srv.browser.new_tab()
             await tab.goto(verify)
-            r = Run(job["id"], f"FSE {i}", "Acme Fab", status="needs_you", need="email_code", page=tab, url=verify,
+            r = Run(job["id"], f"FSE {i}", whose[i], status="needs_you", need="email_code", page=tab, url=verify,
                     paused_at=paused, paused_host="careers.acme-fab.example")
             applier.runs[job["id"]] = r
             runs.append(r)
@@ -14231,9 +14238,9 @@ def test_gmail_mail_meets_the_shared_sender_split_between_jobs_waiting_on_one_se
 
     async def go():
         await _serve(srv, _GMAIL_PAGES, [])
-        earlier = await _gmail_job(srv, applier, paused_at=now - 300)
+        earlier = await _gmail_job(srv, applier, company="Alpha Etch", paused_at=now - 300)
         r = await _gmail_job(srv, applier, paused_at=now - 100)
-        later = await _gmail_job(srv, applier, paused_at=now)
+        later = await _gmail_job(srv, applier, company="Beta Litho", paused_at=now)
         r.others_mail = lambda domain, subject: "Other Litho" in subject  # (_another_employers_mail's answer)
         applier.claude_seen()
         await applier._check_mail(r)
@@ -14464,7 +14471,8 @@ def test_a_window_searched_up_to_another_jobs_wait_isnt_closed_once_that_job_sto
     async def go():
         await _serve(srv, _GMAIL_PAGES, [])
         r = await _gmail_job(srv, applier, paused_at=now - 200)
-        later = await _gmail_job(srv, applier, paused_at=now - 150)  # (waiting on the same senders, from later on)
+        # (another employer's, waiting on the same senders, from later on)
+        later = await _gmail_job(srv, applier, company="Beta Litho", paused_at=now - 150)
         for run_ in (r, later):
             run_.others_mail = None
         applier._inbox_takes.append((now - 100, _shared_sender_job(srv, applier)))  # (the step that closes it)

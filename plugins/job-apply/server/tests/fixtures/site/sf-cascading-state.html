@@ -1,0 +1,55 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Career Opportunities</title>
+<style>[role="option"] { padding: 2px 4px; cursor: pointer; }</style></head>
+<body>
+<h1>Career Opportunities: Technician</h1>
+<form id="f" novalidate>
+  <label for="fn">Legal First Name *</label><input id="fn" required>
+  <div class="sfCascadingPicklist"><div class="paginatedPicklistContainer">
+    <input type="text" id="state" role="combobox" aria-label="County / State" placeholder="No Selection"
+           aria-required="true" aria-expanded="false" aria-controls="14:_listSelect" autocomplete="off">
+    <button type="button" id="13:_selectButton" tabindex="-1" aria-label="County / State">&#9662;</button>
+  </div></div>
+  <button type="submit">Apply</button>
+</form>
+<script>
+  // The states of the country already picked come from the server: till they do (?ms, from the page's load) the list
+  // isn't in the page, and opening the box shows nothing
+  const came = Date.now() + Number(new URLSearchParams(location.search).get('ms') || 7000);
+  const box = document.getElementById('state');
+  let list = null;
+  // ?paged: it opens on other places, and lists a state only once its name is typed
+  const paged = new URLSearchParams(location.search).has('paged');
+  const states = ['Alaska', 'Arizona', 'Arkansas'];
+  const names = () => !paged ? ['No Selection', ...states]
+    : box.value ? states.filter((n) => n.toLowerCase().startsWith(box.value.toLowerCase()))
+    : ['No Selection', ...Array.from({ length: 30 }, (_, i) => `Place ${i}`)];
+  const close = () => { if (list) list.remove(); list = null; box.setAttribute('aria-expanded', 'false'); };
+  const open = () => {
+    if (Date.now() < came || list) return;
+    list = document.createElement('div');
+    list.id = '14:_listSelect';
+    list.setAttribute('role', 'listbox');
+    for (const name of names()) {
+      const o = document.createElement('div');
+      o.setAttribute('role', 'option');
+      o.textContent = name;
+      o.addEventListener('mousedown', (e) => e.preventDefault());
+      o.addEventListener('click', () => { box.value = name === 'No Selection' ? '' : name; close(); });
+      list.append(o);
+    }
+    box.parentElement.append(list);
+    box.setAttribute('aria-expanded', 'true');
+  };
+  // ?set=Alaska: the box is given a value while the desk waits for the list (by the person, or the site's script)
+  const set = new URLSearchParams(location.search).get('set');
+  if (set) setTimeout(() => { box.value = set; box.dispatchEvent(new Event('change', { bubbles: true })); }, 5500);
+  box.addEventListener('click', open);
+  box.addEventListener('blur', close);
+  if (paged) box.addEventListener('input', () => { close(); open(); });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  document.getElementById('f').addEventListener('submit', (e) => e.preventDefault());
+</script>
+</body>
+</html>

@@ -1676,6 +1676,7 @@ body.stopped > :not(#stopped) { display: none; }
                   <p class="s" id="set-resume-said">None yet.</p></div>
                 <div class="acts"><input type="file" id="set-resume-file" accept=".pdf,.docx" hidden>
                   <button class="btn" id="set-resume-make" data-act="make-resume" aria-describedby="set-resume-name set-resume-said" hidden>Make a simple one</button>
+                  <button class="btn" id="set-resume-open" data-act="open-resume" aria-describedby="set-resume-name set-resume-said" hidden>Open</button>
                   <button class="btn" id="set-resume" data-act="set-resume" aria-describedby="set-resume-name set-resume-said">Choose a file</button></div>
               </div>
               <div class="setrow">
@@ -1887,6 +1888,7 @@ body.stopped > :not(#stopped) { display: none; }
       <div class="cell"><label class="q"><span>Pick your resume, a PDF or Word (.docx) file, up to 10 MB</span>
         <input type="file" id="setup-file-first" accept=".pdf,.docx"></label></div>
       <p class="small" id="setup-first-now" role="status"></p>
+      <p class="pw-row" id="setup-first-open" hidden><button type="button" class="btn sm" data-act="open-resume">Open your resume</button></p>
       <div id="setup-read-first"></div>
     </section>
     <section data-step="2" hidden>
@@ -1917,6 +1919,7 @@ body.stopped > :not(#stopped) { display: none; }
       <div id="setup-more"></div>
       <h3 id="setup-resume-h">Your resume</h3>
       <p class="small" id="setup-resume-now"></p>
+      <p class="pw-row" id="setup-open" hidden><button type="button" class="btn sm" data-act="open-resume">Open your resume</button></p>
       <div class="cell"><label class="q"><span id="setup-file-says"></span>
         <input type="file" id="setup-file" accept=".pdf,.docx"></label></div>
       <div id="setup-read"></div>
@@ -2178,9 +2181,13 @@ const profileField = (k) => {
   const gone = /^documents\.resume \(file not found: (.*)\)$/.exec(k);
   if (gone) return `your resume file (nothing is at ${gone[1]})`;
   // a transcript, reference list or certificate the profile names, whose file isn't there (never uploaded)
-  const doc = /^documents\.(transcripts|references|certificates) \(file not found: (.*)\)$/.exec(k);
-  if (doc) return `your ${{transcripts: "transcripts", references: "reference list", certificates: "certificates"}[doc[1]]} `
+  const doc = /^documents\.(cover_letter|transcripts|references|certificates) \(file not found: (.*)\)$/.exec(k);
+  if (doc) return `your ${{cover_letter: "cover letter", transcripts: "transcripts", references: "reference list", certificates: "certificates"}[doc[1]]} `
     + `file (nothing is at ${doc[2]})`;
+  // one in another desk's folder (config.ANOTHERS): said as such, never as a path
+  const theirs = /^documents\.(resume|cover_letter|transcripts|references|certificates) \((that file is in .*)\)$/.exec(k);
+  if (theirs) return `your ${{resume: "resume", cover_letter: "cover letter", transcripts: "transcripts",
+    references: "reference list", certificates: "certificates"}[theirs[1]]} file (${theirs[2]})`;
   // (what to ask Claude for it, after a colon: only with Claude beside the desk, C7)
   const ask = (what) => state && state.standalone ? "" : `: ask Claude to "${what}"`;
   const undated = /^work_history dates: (.*)$/.exec(k);
@@ -2703,6 +2710,13 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 function dayWords(iso) {  // ("2026-10-11" as "Oct 11": by its digits, never through a time zone)
   const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(iso || ""));
   return m && MONTHS[Number(m[1]) - 1] ? `${MONTHS[Number(m[1]) - 1]} ${Number(m[2])}` : "";
+}
+// A resume as the person knows it ({name, day, how}): the name of the file they picked and the day; a copy from before
+// the name was kept, by its day alone
+function fileWords(f, whole) {
+  if (!f) return "";
+  const day = dayWords(f.day), how = f.how === "changed" ? "last changed" : "added";
+  return f.name ? f.name + (day ? `, ${how} ${day}` : "") : `${whole ? "Added" : "added"} ${day}`;
 }
 const learnedForgot = new Set(), learnedRunErr = new Map();  // (a card's press forgotten from it: its entry's id; why not)
 function learnedLine(r) {
@@ -3432,7 +3446,7 @@ function question(jobId, q, i, repeated = false, company = "") {
   // choice: its own tick, off until the person ticks it, never Remember's)
   const terms = (q.changed ? `<p class="small">These terms changed since you agreed to them on ${esc(q.changed)}.</p>` : "")
     + (q.held_line ? `<p class="small">Yours to agree to every time, with no “agree next time”, for this line: “${esc(q.held_line)}”</p>` : "")
-    + (q.next_time || q.held_line ? `<div class="terms" data-terms-for="${esc(q.label)}" hidden><div class="termstext" role="region" tabindex="0" aria-label="The terms"></div>${
+    + (q.next_time || q.held_line ? `<div class="terms" data-terms-for="${esc(q.id)}" hidden><div class="termstext" role="region" tabindex="0" aria-label="The terms"></div>${
       q.next_time ? `<label class="nexttime"><input type="checkbox" data-agree-next="${esc(q.label)}"> Agree to these same terms next time at ${esc(q.next_time)}</label>` : ""}</div>` : "");
   return `${slot}${terms}<label class="q"${q.employer_id ? ` data-optional-id="1"` : ""}><span>${where}${q.error ? ` <span class="small">(${esc(q.error)})</span>` : ""}</span>${about}${input}
     ${repeated || q.id_unsure || q.unnamed ? "" : noKeep ? `<input type="checkbox" data-remember="${esc(q.label)}" hidden>` : `<span class="remember"${here ? ` title="${esc(here)}"` : ""}><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}${
@@ -3499,8 +3513,13 @@ async function termsSync() {
     termsAsking.delete(job);
     const now = document.querySelector(`form[data-answer="${CSS.escape(job)}"]`);
     for (const t of now ? got : []) {
-      const slot = [...now.querySelectorAll("[data-terms-for]")].find((x) => x.dataset.termsFor === t.label);
-      if (slot) { slot.querySelector(".termstext").textContent = t.text; slot.hidden = false; }
+      const slot = [...now.querySelectorAll("[data-terms-for]")].find((x) => x.dataset.termsFor === t.id);
+      if (!slot) continue;
+      slot.querySelector(".termstext").textContent = t.text;
+      // (the choice is for the words shown here, and says which)
+      const next = slot.querySelector("[data-agree-next]");
+      if (next) { next.dataset.termsId = t.id; next.dataset.termsSha = t.sha; }
+      slot.hidden = false;
     }
   }
 }
@@ -4072,7 +4091,7 @@ async function handoffFill(panel) {
         });
       }
     }
-    if (got.resume) add(body, "p", `Your resume: ${got.resume}`);
+    if (got.resume) add(body, "p", `Your resume: ${fileWords(got.resume)}`);
   }
   panel.querySelector(".handoff-body")?.remove();
   panel.appendChild(body);
@@ -4215,7 +4234,8 @@ function wentFill(runs) {
       const ul = add(body, "ul");
       for (const line of lines) add(ul, "li", line);
     };
-    list("Files put up", (w.files || []).map((f) => `${f.label}: ${f.name}`));
+    list("Files put up", (w.files || []).map((f) => `${f.label}: ${f.name}`
+      + (f.day ? ` (${fileWords({name: f.picked, day: f.day})})` : "")));
     list("Agreed to for you", w.agreed || []);
     list("Account", w.accounts || []);
     // (a saved draft's answers the desk changed to the profile's: "<box>: <old> → <new>", to check before Submit)
@@ -6962,10 +6982,12 @@ function setupRestSaid() {
 // Screen 1, a first run's: the resume, read at once as it's picked, or "I don't have one"
 function renderSetupFirst() {
   const r = setupForm.resume || {}, picked = !!$("setup-file-first").files.length;  // (the box itself names one picked)
+  $("setup-first-open").hidden = !r.found;
   $("setup-first-now").innerHTML = setupWork.reading ? `<span class="spin"></span> Reading your resume…`
-    : esc([r.found && !picked ? `Your resume: ${setupResumeName()}.` : "", setupWork.resumeSaid || setupWork.resumeNext].filter(Boolean).join(" "));
+    : esc([r.found && !picked ? `Your resume: ${setupResumeWords()}.` : "", setupWork.resumeSaid || setupWork.resumeNext].filter(Boolean).join(" "));
   $("setup-read-first").innerHTML = setupReadAgain() + setupClaudeRead();
 }
+const setupResumeWords = () => fileWords((setupForm.resume || {}).file) || setupResumeName();
 const setupResumeName = () => String((setupForm.resume || {}).path || "").split(/[\\/]/).pop();
 // (a resume on file, not read in this window, and boxes it could still fill)
 const setupReadAgain = () => {
@@ -7231,8 +7253,9 @@ function renderSetupAbout() {
   }
   renderSetupEeo();
   renderSetupMore();
-  $("setup-resume-now").textContent = setupWork.reading ? "Reading your resume…" : [r.found ? `Your resume: ${setupResumeName()}.`
+  $("setup-resume-now").textContent = setupWork.reading ? "Reading your resume…" : [r.found ? `Your resume: ${setupResumeWords()}.`
     : setupWork.path === "hourly" ? "No resume yet." : "No resume yet. Applications need one.", setupWork.resumeSaid].filter(Boolean).join(" ");
+  $("setup-open").hidden = !r.found;
   $("setup-file-says").textContent = r.found ? "Use another file (PDF or Word)" : "Pick a PDF or Word (.docx) file, up to 10 MB";
   $("setup-read").innerHTML = setupReadAgain() + setupClaudeRead();
 }
@@ -8480,7 +8503,8 @@ function renderSettingsRows() {
   // Resume and documents: the files' names (never their paths), and the twins of the apply bar's Tailor my resume
   // and Cover letter, from the same state as theirs
   const docs = p.documents || {};
-  $("set-resume-said").textContent = docs.resume || "None yet.";
+  $("set-resume-said").textContent = fileWords(p.resume_file, true) || docs.resume || "None yet.";
+  if (!$("set-resume-open").dataset.saving) $("set-resume-open").hidden = !docs.resume;
   $("set-resume").textContent = docs.resume ? "Replace" : "Choose a file";
   $("set-resume-make").hidden = !p.can_make_resume;
   $("set-letter-file").textContent = docs.cover_letter || "";
@@ -9020,6 +9044,10 @@ document.addEventListener("click", (e) => {
   if (a === "pause" || a === "resume") act(() => api(`/api/queue/${a}`, {}));
   if (a === "ap-run") act(apRun);
   if (a === "ap-uncheck") act(() => api("/api/settings", {autopilot_checked: null}));
+  if (a === "open-resume") {  // (the resume's own file, in the person's program for it)
+    if (t.closest(".setrow")) saveRow(t, () => postEmpty("/api/open/resume"));
+    else act(() => postEmpty("/api/open/resume"));
+  }
   if (a === "open-home") saveRow(t, () => postEmpty("/api/open/home"));  // (the desk's own folder, and only it)
   if (a === "update-check") saveRow(t, () => api("/api/update/check", {}));  // (Check now: the server keeps its pace)
   if (a === "update-start") updateNow(t);
@@ -9218,7 +9246,8 @@ document.addEventListener("click", (e) => {
       label: el.dataset.q, value: el.value, similar: similarUsed.has(simKey(job, el.dataset.q)),
       remember: form.querySelector(`[data-remember="${CSS.escape(el.dataset.q)}"]`)?.checked ?? !el.dataset.q.includes(" | "),
       // (only where its terms are shown, and only by the person's own tick)
-      ...(form.querySelector(`[data-agree-next="${CSS.escape(el.dataset.q)}"]`)?.checked ? {agree_next: true} : {}),
+      ...((next) => next?.checked ? {agree_next: true, terms_id: next.dataset.termsId, terms_sha: next.dataset.termsSha} : {})(
+        form.querySelector(`[data-agree-next="${CSS.escape(el.dataset.q)}"]`)),
       optional: !!el.closest("[data-optional-id]"),
     }));
     // (an optional ID left empty goes too, with its Remember: on a questions card, left empty at this employer from

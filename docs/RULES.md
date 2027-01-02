@@ -201,20 +201,25 @@ a shorter line elsewhere, or not having been read.
     opened nor read: the box is taken by its label and the page's own words, as before; a page that can't be read whole
     leaves the box to the person.
   - Agree to these same terms next time (the owner's yes, Jan 1 2027): on the card of a required tick box left to the
-    person over its terms, where the desk read every word of them (the box's label, the page's words that belong to it,
-    frames and folded sections, and the windows its links open), the card shows them all and, apart from Remember, offers
-    that choice: off until the person ticks it, and never offered to or pressed by Claude's tools. Kept, in
-    `agreements.json`: a fingerprint (sha256) of the label and all those words (spaces and apostrophes evened out,
-    nothing else), the employer and site, the day and the label; never the terms. Next time, with `accept_notices`, the
-    desk ticks it only at that employer's site and only for the very same fingerprint, and says it was agreed to by the
-    person on that day. A word changed, a document it can't read (a link to another page, a frame in the window, a window
-    filled only once opened) or words of its own reading outside these leave it the person's, the card saying the terms
-    changed since that day. Never offered, and never ticked from one kept (looked at again at each use), where the words
-    hold arbitration, a jury or class waiver, a release from liability or of claims (a release of information about the
-    person is none), a non-compete, a name typed or drawn to sign, pay cut or taken back (with never.py's other terms of
-    the job), or a sign-up to texts, calls or marketing; the card quotes the line. A page line asking a phone number for
-    texts is another box's unless this box's words take it in. Create Account boxes are left out. Forget, on Your
-    answers, ends it at once. (`agreements.py`, `pipeline.Applier._same_terms`)
+    person over its terms, the card shows them all and, apart from Remember, offers that choice: off until the person
+    ticks it, and never offered to or pressed by Claude's tools. Offered, and a kept one used, only where every word
+    that could be agreed to was read: the box's label, every word of its form, drawn or folded away, the other ticks'
+    labels aside (the whole page's where a box or list of the page stands outside the form, or the label points below),
+    and the windows its links open. Anything else leaves the box the person's: a link to another page (in the label, by
+    the box, in the form or a window), a frame, an embed, a picture, a shadow root's words, words drawn by CSS, a window
+    filled only once opened, a clickable thing that names a document, or a document the label names that no link of it
+    opens (unless it says above or below). Kept, in `agreements.json`: a fingerprint (sha256) of the label and all those
+    words (spaces and apostrophes evened out, nothing else), the employer and site, the day and the label; never the
+    terms. A press keeps only the terms the card showed (their fingerprint goes with it). Next time, with
+    `accept_notices`, the desk ticks it only at that employer's site and only for the very same fingerprint, and says it
+    was agreed to by the person on that day; else the card says the terms changed since that day. Never offered, and
+    never ticked from one kept (looked at again at each use), where the words hold arbitration (by any name), a jury or
+    class waiver, a release from liability or of claims (a release of information about the person is none), a
+    non-compete, a name typed or drawn to sign, pay cut or taken back (with never.py's other terms of the job), a
+    sign-up to texts, calls or marketing, the person's details sold or shared with others, or inventions signed over,
+    asked as a question or said; the card quotes the line. A line asking a phone number for texts is another box's only
+    where it stands right beside a phone box and this box's words don't take it in. Create Account boxes are left out.
+    Forget, on Your answers, ends it at once. (`agreements.py`, `formjs.BOX_TERMS_JS`, `pipeline.Applier._same_terms`)
   - A name, signature or initials that would sign an agreement giving up a right (arbitration, a jury trial, a waiver),
     and the date beside them, are the person's to type (`review_check.signs_away`): no path of the desk's or Claude's
     tools fills, retypes or clears what the person typed, for the test identity too. A signature, initials or a whole name is held under
@@ -288,6 +293,17 @@ a shorter line elsewhere, or not having been read.
     request's query, never wider, never `in:anywhere`), and the desk applies the same checks to them as to
     the inbox's (`mailbox.pick`) and types the code itself; Claude never sends, deletes, labels or marks mail,
     and a password reset's email is never asked of it (resets stay with the app password: the owner's call, Oct 21);
+  - an employer's jobs waiting on emailed codes take turns, as a late code can't be told from the next job's by its
+    time. The first to wait is looked for first: its code is the newest from before the next one's mail began, else
+    the first after it, but nothing that came more than 3 minutes (`CODE_LATE`) after its own began once the next
+    one's had. Where the person's Carry on sent a held job past the wait, the earlier one claims nothing that came
+    after that job's began, and that job nothing until the earlier one's 3 minutes are over: what came between is
+    neither's, and is theirs to enter. A code the site turned down is never typed again; only one from after the desk
+    typed it is used for that job, and none while another of its employer's waits that has had no code yet or had its
+    own turned down: a new one can't be told from that job's then, and is theirs to enter (`_whose_new_code`). A wait
+    for a link or a password reset takes no turn. While a job waits, no other of its employer's takes a step that may
+    send a code, until the mail's window ends, its tab is lost, or 30 minutes by the clock (longer only while the person
+    is at work there);
   - never ask for a password in chat (the desk page holds them).
   - a site password is shown on the desk page only when the person presses Show or Copy there, on a desk opened on
     its own (never inside Claude); the inbox app password and the API key are never shown, and the password routes
@@ -383,9 +399,12 @@ a shorter line elsewhere, or not having been read.
     in a report, a note, a log line or the run history;
   - a job's number and a bare follow-up ("If yes, please explain") are for that application alone, never kept;
   - a Yes to something the desk never agrees to, and an answer that agrees to terms or a notice or certifies the
-    answers (`review_check.agrees_to`), is for that application alone: asked each time, never given from memory
-    (the one exception is a terms box the person asked the desk to agree to again, word for word the same: Notices and
-    attestations, Agree to these same terms next time);
+    answers (`review_check.agrees_to`), is for that application alone: asked each time, never given from memory (the
+    one exception is a terms box the person asked the desk to agree to again, word for word the same: Notices and
+    attestations, Agree to these same terms next time). But
+    the person's name typed under words that only certify the answers are true ("By typing my name, I certify ...") may
+    be remembered and given at other employers (the owner's decision, Jan 1 2027); one that signs arbitration, a waiver
+    or another right away is theirs to type (`signs_away`);
   - an identity number typed in (Social Security, passport, tax, alien registration, EAD, a licence number:
     `autofill._ID_NUMBER`) is for that application alone: never kept, never given from memory, filled as a secret
     (never in a saved page, the page's state or "What went in"); one an earlier version kept is hidden until Show.

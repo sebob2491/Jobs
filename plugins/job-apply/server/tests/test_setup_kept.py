@@ -25,6 +25,7 @@ SHOWS_ERROR = "!document.querySelector('#setup-error').hidden"
 
 @pytest.fixture
 def fresh(job_apply_home):
+    (job_apply_home / "resume.pdf").unlink()  # (the template names its own folder's resume: none there yet)
     config.profile_path().write_text(config.TEMPLATE_PROFILE.read_text(encoding="utf-8"), encoding="utf-8")
     return job_apply_home
 
@@ -89,8 +90,15 @@ async def _hold(page, path):
 
 
 async def _picked(page, box, file):
+    from playwright.async_api import TimeoutError as PlaywrightTimeout
     await page.set_input_files(box, file)
-    await page.wait_for_function("!setupWork.reading && setupWork.marks.size")
+    try:
+        await page.wait_for_function("!setupWork.reading && setupWork.marks.size")
+    except PlaywrightTimeout:
+        # (what the window shows by then: Windows' checks stopped here with nothing said)
+        raise AssertionError(await page.evaluate("""[setupWork.reading, setupWork.begun, setupWork.saved,
+            setupWork.resumeSaid, setupWork.resumeNext,
+            document.querySelector('#setup-error').textContent, document.hidden]""")) from None
 
 
 def _change(**personal):

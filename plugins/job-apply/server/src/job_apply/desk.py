@@ -907,6 +907,7 @@ class Desk:
             r("/api/answers/{action}", self.answers_change_view, methods=["POST"]),
             r("/api/mail/test", self.mail_test_view, methods=["POST"]),
             r("/api/open/home", self.open_home_view, methods=["POST"]),
+            r("/api/open/resume", self.open_resume_view, methods=["POST"]),
             r("/api/mail/wait", self.mail_wait_view),
             r("/api/open", self.open_view, methods=["POST"]),
             r("/api/quit", self.quit_view, methods=["POST"]),
@@ -2132,7 +2133,10 @@ class Desk:
             text = config.profile_path().read_text(encoding="utf-8")
         except OSError:
             return False
-        return re.search(r"^\s*resume:\s*~/\.job-apply/resume\.pdf\s*(#.*)?$", text, re.M) is not None
+        # (a second person's folder from before the template named its own: the usual one's line is there untouched)
+        lines = "|".join(re.escape(line) for line in (f"{config.USUAL_HOME}/resume.pdf",
+                                                         config.template_resume(config.home())))
+        return re.search(rf"^\s*resume:\s*(?:{lines})\s*(#.*)?$", text, re.M) is not None
 
     def _missing(self, prof: config.Profile) -> list[str]:
         """What the page's notices say the profile lacks: config's list, but for someone who set up for hourly work
@@ -2234,7 +2238,8 @@ class Desk:
         self._save_settings_quietly()
         # (and the profile's version, for the window's form to go on from: the one it had where the profile was
         # changed since it was made, so that its next save is refused as any stale one is)
-        out: dict[str, Any] = {"resume": {"path": str(saved), "found": True}, "version": version,
+        out: dict[str, Any] = {"resume": {"path": str(saved), "found": True,
+                                          "file": profile_setup.file_said(saved)}, "version": version,
                                "carried": self.carry_on_answered()}  # (the jobs that stopped for want of it)
         try:
             out["read"] = await asyncio.to_thread(profile_setup.read_here, saved, body.get("form"))
@@ -2476,7 +2481,7 @@ class Desk:
             return self._bad(e)
         run = self.applier.runs.get(job_id)
         shown = [] if run is None or run.status != "needs_you" else [
-            {"label": t["label"], "text": t["text"]} for q in run.questions
+            {"id": str(q.get("id")), "label": t["label"], "text": t["text"], "sha": t["sha"]} for q in run.questions
             if (t := run.terms.get(str(q.get("id")))) and (q.get("next_time") or q.get("held_line"))]
         return JSONResponse({"terms": shown}, headers={"Cache-Control": "no-store"})
 
@@ -2568,6 +2573,21 @@ class Desk:
         folder = config.ensure_home()
         if not await asyncio.to_thread(window.open_folder, folder):
             return JSONResponse({"error": "The folder couldn't be opened."}, status_code=502)
+        return JSONResponse({"opened": True})
+
+    async def open_resume_view(self, request: Request) -> Response:
+        """Your resume's Open: the one file the profile names as the resume, in the person's own program for it.
+        Nothing in the request is read: it names no path, and the answer doesn't either."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            path = next(iter(config.Profile.load().document_files("resume")), None)
+        except (ValueError, OSError) as e:
+            return self._bad(e)
+        if path is None:
+            return JSONResponse({"error": "Your resume's file isn't there any more. Pick it again."}, status_code=404)
+        if not await asyncio.to_thread(window.open_document, path):
+            return JSONResponse({"error": "The file couldn't be opened."}, status_code=502)
         return JSONResponse({"opened": True})
 
     async def bank_view(self, request: Request) -> Response:
@@ -3510,24 +3530,34 @@ class Desk:
         before = self._from_before(run)
         problem = self._take_answers(run, answers)
         self._changed_here(run, answers, before)
-        self._agree_next_time(run, answers)
+        problem = self._agree_next_time(run, answers) or problem
         self._go_on(run, {question_key(str(a.get("label") or "")) for a in answers
                           if a.get("value") not in (None, "")}, pressed=True)
         self.last_carried = self.carry_on_answered(but=job_id)  # (for answer_view's "carried")
         return problem
 
     @staticmethod
-    def _agree_next_time(run: Any, answers: list[dict[str, Any]]) -> None:
-        """The person's own press of "Agree to these same terms next time" on a card, with their Yes to the box: its
-        terms' fingerprint kept (agreements.py). Only from the page's card: no tool of Claude's sends it."""
+    def _agree_next_time(run: Any, answers: list[dict[str, Any]]) -> str | None:
+        """The person's own press of "Agree to these same terms next time" on a card, with their Yes to the box: the
+        fingerprint of the terms the card showed kept (agreements.py). Only from the page's card: no tool of Claude's
+        sends it. Returns a note where it couldn't be kept: the box has other terms now than were shown, or the file
+        couldn't be written."""
+        note = None
         for a in answers:
             if a.get("agree_next") is not True or str(a.get("value")) != "Yes":
                 continue
-            key = question_key(str(a.get("label") or ""))
-            for q in run.questions:
-                t = run.terms.get(str(q.get("id")))
-                if t and q.get("next_time") and key == question_key(q.get("label") or ""):
-                    agreements.add(t["place"], t["employer"], t["label"], t["sha"])
+            which = str(a.get("terms_id") or "")
+            t = run.terms.get(which)
+            if (not t or t["sha"] != a.get("terms_sha")
+                    or not any(str(q.get("id")) == which and q.get("next_time") for q in run.questions)):
+                note = ("I didn't keep “agree next time”: these aren't the terms the card showed. Read them "
+                        "again next time.")
+                continue
+            try:
+                agreements.add(t["place"], t["employer"], t["label"], t["sha"])
+            except (OSError, ValueError):
+                note = "I couldn't keep “agree next time” on this computer, so I'll ask you again next time."
+        return note
 
     def _from_before(self, run: Any) -> dict[str, str]:
         """The answers a card shows as answered from before, by their questions' keys."""
@@ -4289,6 +4319,8 @@ class Desk:
                         # the resume's and the usual cover letter's file names (never their paths): Settings' Resume
                         # and cover letters
                         "documents": document_names(prof),
+                        # (the resume's as the person knows it: the name of the file they picked, and the day)
+                        "resume_file": profile_setup.file_said(next(iter(prof.document_files("resume")), None)),
                         # (no resume there: may the desk make a simple one?)
                         "can_make_resume": not resume and not profile_problem and self._can_make(prof)},
             "settings": {"submit_mode": settings.submit_mode, "dry_run": settings.dry_run,
@@ -4867,7 +4899,8 @@ def handoff_details(prof: config.Profile, run: Any) -> dict[str, Any]:
     for name, rows in (("Work history", jobs), ("Education", schools), ("This application's answers", answers)):
         if rows:
             groups.append({"name": name, "rows": rows})
-    return {"groups": groups, "resume": document_names(prof).get("resume")}
+    return {"groups": groups,
+            "resume": profile_setup.file_said(next(iter(prof.document_files("resume")), None))}
 
 
 # What a row of "Your details to copy" is never about: a password, a PIN, an emailed or other code, a security question

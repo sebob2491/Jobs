@@ -64,6 +64,7 @@ companies:
     az_sites: Scottsdale (HQ), Phoenix
     confidence: high
     search: {oracle: {host: hctz.fa.us2.oraclecloud.com, site: CX_1001}}
+    mail_domains: [onsemi.com]  # its own site's; a code's mail from it not seen yet
   - name: NXP Semiconductors
     careers_url: https://nxp.wd3.myworkdayjobs.com/careers
     ats: workday

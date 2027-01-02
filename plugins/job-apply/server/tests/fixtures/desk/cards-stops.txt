@@ -639,6 +639,7 @@ Leave this empty to use ntfy.sh.
 ## panel-documents-h
 Your resume
 resume.pdf
+Open
 Replace
 Your usual cover letter
 Optional. It goes in where a site asks for one and no letter was written for the job.

@@ -35,6 +35,7 @@ DRAFT = {"first_name": "Sam", "last_name": "Rivera", "email": "sam.rivera@exampl
 @pytest.fixture
 def template_home(job_apply_home):
     """A profile as setup starts it: the plugin's template, comments and all, and nothing of the person's in it."""
+    (job_apply_home / "resume.pdf").unlink()  # (the template names its own folder's resume: none there yet)
     config.profile_path().write_text(config.TEMPLATE_PROFILE.read_text(encoding="utf-8"), encoding="utf-8")
     return job_apply_home
 
@@ -279,6 +280,8 @@ def test_the_resume_picked_on_the_page_is_saved_and_the_profile_points_at_it(srv
         assert config.expand(_data()["documents"]["resume"]) == template_home / "resume.pdf"
         assert "# default resume (PDF or DOCX)" in _text()
         form = (await c.get("/api/profile/form", headers=h)).json()
+        said = form["form"]["resume"].pop("file")
+        assert said["name"] == "My Resume.PDF" and said["how"] == "added"
         assert form["form"]["resume"] == {"path": str(template_home / "resume.pdf"), "found": True,
                                         "can_make": False, "made": False}
         assert form["can_read"] is False and KEY not in json.dumps(form)

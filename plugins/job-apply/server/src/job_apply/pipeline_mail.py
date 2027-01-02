@@ -10,6 +10,7 @@ the inbox's. Claude never types the code: the desk does."""
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import math
 import re
@@ -119,6 +120,13 @@ class MailMixin:
         _wake: asyncio.Event
 
         def _inbox_holder(self, run: Run) -> Run | None: ...
+        def _mail_first(self, run: Run) -> Run | None: ...
+        def _mail_mates(self, run: Run) -> list[Run]: ...
+        def _turned_down_code(self, run: Run) -> bool: ...
+        def _whose_new_code(self, run: Run) -> bool: ...
+        def _wants_code(self, r: Run) -> bool: ...
+        def _same_employer(self, one: Run, other: Run) -> bool: ...
+        def _reads_mail(self, run: Run) -> bool: ...
 
         def _hold_tools(self, job_id: int) -> tuple[Any, Any, Any]: ...
 
@@ -225,8 +233,10 @@ class MailMixin:
     async def _look_in_mail(self, run: Run, handed: MailAsk | None) -> None:
         """_check_mail's look. `handed`: the job's request, with the messages Claude handed back for it."""
         now = time.time()
-        if (run.mail_done or now - run.mail_checked < pipeline.MAIL_POLL_SECONDS and handed is None
+        if (now - run.mail_checked < pipeline.MAIL_POLL_SECONDS and handed is None
                 or pipeline._mail_waited(run) > pipeline.MAIL_WINDOW):
+            return
+        if run.mail_done and not await self._refused_since(run):
             return
         if self._inbox_holder(run) is not None:
             # another job under way may be bringing on an email of its own this moment, before its pause says from when
@@ -257,12 +267,25 @@ class MailMixin:
         gen = self._inbox_gen  # (a job taking the inbox while this look is under way: what it finds isn't used)
         logged = run.logged
         try:
-            data, _ = await self.srv.browser.peek(run.page)
+            data, text = await self.srv.browser.peek(run.page)
         except Exception as e:  # a tab mid-way through loading: looked at again next time
             run.mail_last = f"couldn't read its tab: {type(e).__name__}"
             run.mail_looked = time.time()  # (a look that failed is one tried: a reset's wait runs on, as on its own)
             return
         boxes = self._code_boxes(run, data)
+        self._note_refused(run, data, text)
+        want = "code" if boxes else "reset" if run.resetting else "link"
+        if want != "link" or run.code != "email_code":
+            run.mail_wants = want  # (a code's page with no box drawn just now still waits for its code)
+        if self._mail_first(run) is not None and self._reads_mail(run):
+            # an earlier application at this employer is looked for first: a code that comes late can't be told from
+            # this one's by its time. This one's window runs from its turn
+            self._drop_ask(run.job_id, "another application at its employer gets its code first")
+            run.mail_last = "not looked: another application at its employer gets its code first"
+            run.mail_held_at, run.mail_mate = run.mail_held_at or now, True
+            return
+        if run.mail_mate:
+            run.mail_mate, run.mail_turn_at = False, now
         senders = self._mail_senders(run)
         if login is None and not senders:  # (whose mail it would be isn't known: nothing to ask Claude for)
             self._drop_ask(run.job_id, "the desk can't tell who would send it")
@@ -289,7 +312,36 @@ class MailMixin:
         since = pipeline._mail_from(run)
         others = [pipeline._mail_from(r) for r in self.runs.values() if r is not run and r.status == "needs_you"
                   and r.need == "email_code" and mailbox.senders_meet(self._mail_senders(r), senders)]
-        later = [t for t in others if t > since]
+        # (but codes of one employer's applications go by turns (_mail_first): what comes late is still the earlier
+        # one's, for CODE_LATE. Of several codes, its own is the newest from before the next one's began, else the
+        # first since: `split`. A link or a reset's email takes no turn)
+        mates = self._mail_mates(run) if want == "code" else []
+        later = [pipeline._mail_from(r) for r in self.runs.values() if r is not run and r.status == "needs_you"
+                 and r.need == "email_code" and r not in mates and pipeline._mail_from(r) > since
+                 and mailbox.senders_meet(self._mail_senders(r), senders)
+                 and not (want == "code" and self._same_employer(r, run) and self._wants_code(r))]
+        following = [pipeline._mail_from(r) for r in mates
+                     if not r.cut_in and (r.paused_at, r.job_id) > (run.paused_at, run.job_id)]
+        floor = 0.0  # (nothing from before this is used)
+        if want == "code":
+            # one that waited before it and had its code turned down has what comes from that refusal on
+            later += [r.code_refused_at for r in mates if self._turned_down_code(r) and r.code_refused_at > since
+                      and (r.paused_at, r.job_id) < (run.paused_at, run.job_id)]
+            # one the person pressed past the wait: what comes after it began can't be told apart while an earlier
+            # one's code may still be late, so it is neither's, and left to the person
+            if run.cut_in:
+                floor = max([pipeline._mail_from(r) + pipeline.CODE_LATE for r in mates
+                             if not r.cut_in and not r.desk_code], default=0.0)
+            else:
+                later += [pipeline._mail_from(r) for r in mates if r.cut_in]
+            if self._turned_down_code(run):
+                if self._whose_new_code(run):
+                    self._drop_ask(run.job_id, "a new code can't be told from another application's")
+                    run.mail_last = "not looked: a new code can't be told from another application's at its employer"
+                    return
+                floor = max(floor, run.code_refused_at)  # (only a code from after the site's refusal)
+            elif following:
+                later.append(max(min(following), since + pipeline.CODE_LATE))
         # (a few seconds back still: the site sends the code as the button is pressed, a moment before
         # the desk notices and pauses)
         look_back = pipeline.SHARED_LOOK_BACK if any(t <= since for t in others) else mailbox.LOOK_BACK
@@ -297,9 +349,16 @@ class MailMixin:
         # began earlier. With an earlier job waiting on the same sender, mail between its step's start and that is
         # either job's (the other's Resend, pressed in its tab meanwhile): neither's, left for the person (the
         # re-checks of jobs at once)
-        want = "code" if boxes else "reset" if run.resetting else "link"
         # (a reset's email from when the desk asked for it: an older one is an earlier reset's, or the clocks apart)
         asked = run.reset_at if want == "reset" and run.reset_at else run.paused_at
+        more: dict[str, Any] = {}
+        if want == "code":
+            if floor > asked - look_back:
+                asked, look_back = floor, 0
+            if following:
+                more["split"] = min(following)
+            if mates or pipeline._CODES_REFUSED:
+                more["spent"] = functools.partial(pipeline._code_spent, run.job_id)
         try:
             if run.others_mail is False:  # (the lists read once a job, off the event loop)
                 job = self.srv.tracker().get(run.job_id, with_description=False) or {}
@@ -321,14 +380,14 @@ class MailMixin:
                     before = bound if before is None else min(before, bound)
             if login is not None:
                 found = await asyncio.to_thread(mailbox.search, *login, asked, senders, want, own_link, before,
-                                                look_back, others=others_mail)
+                                                look_back, others=others_mail, **more)
             elif handed is None:  # asked of Claude: read at a look after Claude hands its Gmail's messages back
                 self._ask_claude(run, want, senders, asked - look_back, before)
                 return
             else:  # the messages Claude read in Gmail for it, by the inbox's own checks (off the event loop, as those)
                 mails, handed.mails = handed.mails or [], None
                 found = await asyncio.to_thread(mailbox.pick, mails, asked, senders, want, own_link, before, look_back,
-                                                others=others_mail)
+                                                others=others_mail, **more)
                 # (the window, closed by that step, looked at whole by a search that ended there, a minute after it
                 # ended: nothing more can come in it, so asking again would only be Claude's turns for nothing)
                 if (found is None and bound is not None and handed.given_before is not None and handed.given_at
@@ -367,12 +426,46 @@ class MailMixin:
                          + f" ({len(boxes)} code box(es) on the page)")
         if found is None or run.status != "needs_you" or run.need != "email_code":
             return
+        if found.kind == "code":
+            run.code_said = frozenset(pipeline._sentences(text))
         try:
             await self._use_mail(run, found, asked)
         finally:
             if handed is not None:  # (what it came to, in the log's own words: never the code)
                 lines = run.log[-(run.logged - logged):] if run.logged > logged else []
                 handed.said = (run.mail_done, "; ".join(lines) if run.mail_done and lines else run.mail_last)
+
+    async def _refused_since(self, run: Run) -> bool:
+        """Did the site turn down the code the desk typed for this job (read from its tab, once it has had a moment to
+        answer)? Then the look goes on, for a newer one."""
+        if not run.desk_code or run.need != "email_code" or run.page is None or run.page.is_closed():
+            return False
+        if time.time() - run.desk_at < pipeline.CODE_ANSWER:
+            return False
+        run.mail_checked = time.time()
+        try:
+            data, text = await self.srv.browser.peek(run.page)
+        except Exception:  # (mid-way through loading: looked at again next time)
+            return False
+        return self._note_refused(run, data, text)
+
+    def _note_refused(self, run: Run, data: dict[str, Any], text: str) -> bool:
+        """A code the desk typed that its page now says isn't valid: noted, so neither this job nor another has it typed
+        again, and only a newer one is looked for here. Pressing Send New Code is the person's. True when it was."""
+        mark = run.desk_code
+        if (not mark or mark in pipeline._CODES_REFUSED or not self._code_boxes(run, data)
+                or not pipeline._code_refused(data, text, run.code_said)):
+            return False
+        now = time.time()
+        for old in [k for k, at in pipeline._CODES_REFUSED.items() if at < now - 86400]:
+            del pipeline._CODES_REFUSED[old]
+        pipeline._CODES_REFUSED[mark] = now
+        # (from when the desk typed it, not when this look was: a newer one may have come in between)
+        run.code_refused_at = (run.desk_at or now) - pipeline.CODE_CLOCK
+        run.mail_done = False
+        self._log(run, "the site turned down the code from your email, so the desk won't enter it again: press Send "
+                  "New Code there for another")
+        return True
 
     async def _use_mail(self, run: Run, found: mailbox.Found, asked: float) -> None:
         """A code or link found in the job's mail (its inbox's, or the Gmail messages Claude handed back): put in, or
@@ -386,6 +479,9 @@ class MailMixin:
         if mail and found.kind == "code" and pipeline._MAIL_TAKEN.get(mail, run.job_id) != run.job_id:
             # (the job it went to has it: this one's is to come)
             run.mail_last += "; not used: another job's, put in there already"
+            return
+        if found.kind == "code" and pipeline._code_mark(found.value) in pipeline._CODES_REFUSED:
+            run.mail_last += "; not used: the site turned that code down"
             return
         if found.kind == "reset" and pipeline._link_opened(found.value):
             # a reset's link works once: one opened already (for this job or another) sets nothing. The new one is
@@ -484,6 +580,9 @@ class MailMixin:
             if at <= run.paused_at or job_id == run.job_id:
                 continue
             other = self.runs.get(job_id)
+            if (other is not None and self._same_employer(other, run) and other.status == "needs_you"
+                    and other.need == "email_code" and self._wants_code(run) and self._wants_code(other)):
+                continue  # (it waits too: whose mail is whose goes by turns, _mail_first)
             if other is None or mailbox.senders_meet(self._mail_senders(other), senders):
                 return at
         return None

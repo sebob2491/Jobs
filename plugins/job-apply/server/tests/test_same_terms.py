@@ -10,7 +10,7 @@ import pytest
 from job_apply import agreements, config
 from job_apply.desk import Desk
 
-from conftest import fixture_url, person_browser
+from conftest import fixture_url, person_browser, site_keeps
 from test_pages_looked_over import quick, state, stored, until  # noqa: F401 (quick: a fixture)
 from test_pipeline import notice_settings, run as run_loop
 
@@ -40,9 +40,9 @@ def drive(srv, company="Example Fab", page="site/oracle-terms-box.html", agree=F
     applier.auto_submit = True
 
     async def go():
-        tab = await srv.browser.page()
-        await tab.goto(fixture_url("site/steps.html") + "?plan=words")
-        await tab.evaluate("localStorage.clear()")
+        await srv.browser.page()
+        # (the site starts each load with nothing sent: a file: page may never see another tab's clearing of it)
+        await site_keeps(srv, {"sent": "null"})
         applier.start()
         try:
             r = applier.enqueue(job["id"], submit=True)
@@ -52,7 +52,9 @@ def drive(srv, company="Example Fab", page="site/oracle-terms-box.html", agree=F
             read = {k: dict(v) for k, v in getattr(r, "terms", {}).items()}
             if agree:
                 label = asked[0]["label"]
-                desk.answer(job["id"], [{"label": label, "value": "Yes", "remember": False, "agree_next": True}])
+                desk.answer(job["id"], [{"label": label, "value": "Yes", "remember": False, "agree_next": True,
+                                         "terms_id": asked[0]["id"],
+                                         "terms_sha": read.get(asked[0]["id"], {}).get("sha", "")}])
                 await until(lambda: r.status == "submitted" and done(), about=state(r))
             return r, json.loads((await stored(r)).get("sent") or "null"), asked, read
         finally:

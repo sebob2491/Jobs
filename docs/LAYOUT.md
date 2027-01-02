@@ -31,7 +31,10 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     blocks are in `browser_tabs.py`, `browser_menus.py`, `browser_dates.py`, `browser_uploads.py`, `browser_blocks.py`,
     practice mode's lock on a send in `browser_lock.py`, and the person's own keys and presses in a page about to be
     sent in `browser_hands.py`;
-  - `config.py`: paths, the profile, settings and secrets (and `live_test_identity`);
+  - `config.py`: paths, the profile, settings and secrets (and `live_test_identity`). `expand` never gives a file in
+    another person's desk folder (`~/.job-apply...` with a profile, or any folder above the file with a `profile.yaml`
+    and an `applications` folder): from any other folder the template's own resume line alone is read as that folder's
+    `resume.pdf`; every other such path is missing, and said as "in another desk's folder", never as a path;
   - `systems.py`: the job systems' names, domains, password domains and mail domains, one table (standard library only,
     nothing a person writes reaches it); `ats.py`, `pipeline.PASSWORD_SITES`, `mailbox.ATS_MAIL_DOMAINS`,
     `config.DESK_PASSWORDS` and `desk.SYSTEM_NAMES` are views of it;
@@ -90,7 +93,9 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     (`_restore_job`, `_fill_again`, `_again_later`);
   - `mailbox.py`: emailed codes, and the confirmation and password-reset links (one message's checks, `pick`, shared
     with the messages Claude reads in Gmail for the desk's mail requests: `pipeline_mail.MailAsk`, `mail_requests`,
-    `give_mail`, and `mailwatch.py`, the `job-apply-wait-mail` watch Claude runs in the background);
+    `give_mail`, and `mailwatch.py`, the `job-apply-wait-mail` watch Claude runs in the background). Where one
+    employer's jobs wait on codes together they take turns (`Applier._mail_first`, `_mail_mates`), and which mail each
+    may claim is `pipeline_mail._look_in_mail`'s (docs/RULES.md, Passwords); a link's or a reset's wait takes no turn;
   - `tracker.py`: the SQLite tracker;
   - `never_reached.py`: applications recorded as sent that may never have reached the employer (a press versions before
     0.4.81 made on a posting's own page: Home's notice, "Apply again" and "It went in");
@@ -104,7 +109,9 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     log of a word of it) into the setup window's empty boxes; what it isn't sure of stays empty, and it never says
     whether a degree was finished;
   - `doctor.py`: the setup check (`job-apply-doctor`, the `doctor` tool);
-  - `startup.py`: "Start the Job Desk when I sign in" (Windows, the installed copy: the person's own Run key);
+  - `startup.py`: "Start the Job Desk when I sign in" (Windows, the installed copy: the person's own Run key; a folder that a
+    plain command wouldn't start (not the account's own `JOB_APPLY_HOME`, or with none set the usual folder) has a value
+    of its own, whose command names it with `--folder`);
   - `updates.py`: whether a newer version is out, and the desk's Update button (the installed copy's download, checksum
     and installer; the plugin copy's two `claude` commands);
   - `datapack.py`: the list updates between versions (the `data-pack` Release; `scripts/data_pack.py` builds it,
@@ -115,7 +122,8 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     asks each time; it fills, keeps and gives nothing;
   - `learned.py`: the step buttons learned from the person's presses (`learned.json`).
   - `agreements.py`: "Agree to these same terms next time" (`agreements.json`): a terms box's words assembled, their
-    fingerprint, and what keeps them the person's every time (RULES.md, Notices and attestations).
+    fingerprint, and what keeps them the person's every time (RULES.md, Notices and attestations). Fails closed: offered
+    only where `formjs.BOX_TERMS_JS` read every word.
   - `formseen.py`: hashes of the forms the desk got through at each employer (`formseen.json`), so a desk-side stop can say the
     form has changed since.
 - `data/companies.yaml` is the default employer list (`semiconductor-az`), and

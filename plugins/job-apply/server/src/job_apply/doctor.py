@@ -509,6 +509,9 @@ def check_resume(prof: config.Profile | None) -> Check:
     if named and named.is_file():
         return Check("resume", OK, "Your resume is there (the file your profile names)")
     copied = resume_in_home()
+    if named and config.anothers_file(named):
+        return Check("resume", PROBLEM, "The resume file your profile names is in another desk's folder",
+                     sentence(config.ANOTHERS))
     if named:
         if copied:
             return Check("resume", PROBLEM, f"The resume file your profile names isn't there, but {copied.name} is "

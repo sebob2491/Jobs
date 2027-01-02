@@ -34,6 +34,28 @@ _SIGN_BY_NAME = re.compile(
     r"\btyp(?:e|ed|ing) (?:in )?(?:your|my) (?:full |legal |full legal )?name\b|\bsign(?:ed|ing)? (?:here|below)\b|"
     r"\bsign(?:ed|ing)? (?:it |this )?by (?:typing|drawing|writing)\b|\bdraw\w* (?:your|my) signature\b|"
     r"\b(?:your|my) initials\b|\bsignature (?:line|box|pad|field|below)\b", re.I)
+# What never.py's reading can miss in a long document, each held whoever is spoken of: arbitration by another name, a
+# release, a typed name that signs, pay taken back, texts, marketing, details sold or shared, inventions signed over
+_ALSO_HELD = re.compile("|".join((
+    r"\barbitrat", r"\bneutral (?:decision[- ]maker|third party)\b", r"\bprivate (?:dispute|forum|judge)\b",
+    r"\bfinal and binding\b|\bbinding (?:decision|resolution)\b",
+    r"\b(?:not|never|instead of|rather than)\b[^.]{0,40}\b(?:in|to) (?:a )?court\b",
+    r"\bhold\w*\b[^.]{0,60}\bharmless\b", r"\bindemnif\w*", r"\b(?:will not|agree not to|covenant not to) sue\b",
+    r"\b(?:release|discharge)s?\b[^.]{0,80}\bfrom\b[^.]{0,40}\b(?:liabilit\w*|claims?|damages)\b",
+    r"\b(?:give up|giving up|waive\w*|release\w*|relinquish\w*)\b[^.]{0,60}\b(?:claims?|rights?|liabilit\w*)\b",
+    r"\b(?:typed|printed) name\b[^.]{0,80}\bsignature\b", r"\btyping (?:my|your) name\b",
+    r"\b(?:taken|deducted|withheld|come|comes) (?:out of|from) (?:my|your|the) "
+    r"(?:(?:final|last|first|next) )?(?:pay\w*|wages?|salary|checks?|earnings)\b",
+    r"\btexts?\b[^.]{0,40}\b(?:messag\w*|me|my|your|you)\b", r"\btext (?:messag\w*|alerts?)\b",
+    r"\bsms\b|\bauto[- ]?dial\w*|\bmessage and data rates\b|\bprerecorded\b",
+    r"\b(?:us\w+|receiv\w+|send\w*|contact\w*)\b[^.]{0,60}\b(?:marketing|promotion\w*|advertis\w*)\b",
+    r"\b(?:marketing|promotional) (?:purposes|e-?mails?|messages|calls|communications|materials|offers)\b",
+    r"\boffers\b[^.]{0,40}\bpartners\b",
+    r"\b(?:sell|sells|selling|sold|rent|rents|trade)\b[^.]{0,60}\b(?:information|data|details|it)\b",
+    r"\b(?:share|shares|sharing|disclose[sd]?|provide[sd]?|give[sn]?)\b[^.]{0,60}\b(?:information|data|details)\b"
+    r"[^.]{0,60}\b(?:third[- ]part\w+|partners|affiliates|advertisers|marketers|other (?:compan\w+|employers))\b",
+    r"\binventions?\b|\bintellectual property\b|\bassigns?\b[^.]{0,60}\bright, title\b|\bwork (?:made )?for hire\b",
+)), re.I)
 # A page line asking a phone number for texts: another box's, unless this box's own words take it in
 _FOR_TEXTS = re.compile(r"(?=.*\b(?:phone|mobile|cell)\b)(?=.*\b(?:text\w*|sms)\b)", re.I)
 _TAKES_IN = re.compile(r"\b(?:above|below|foregoing|preceding|following|text\w*|phone|sms)\b", re.I)
@@ -47,10 +69,23 @@ def fingerprint(label: str, terms: str) -> str:
     return hashlib.sha256(_evened(f"{label}\n{terms}").encode("utf-8", "surrogatepass")).hexdigest()
 
 
+_A_PHONE = re.compile(r"\b(?:phone|mobile|cell)\b", re.I)
+
+
+def _beside_no_phone(text: str, phones: Collection[str]) -> str:
+    """The text less a line asking a phone number for texts that stands right beside a phone box: that box's."""
+    lines = text.splitlines()
+    keep = [line for i, line in enumerate(lines)
+            if not (_FOR_TEXTS.match(line) and not rc._BY_THE_BOX.search(line) and not rc._IN_THEIR_NAME.search(line)
+                    and any(p in near for near in lines[max(i - 1, 0):i + 2] for p in phones))]
+    return "\n".join(keep)
+
+
 def terms_of(words: str, box: dict[str, Any], others: Collection[dict[str, Any]], apart: Collection[str],
-             windows: Collection[str]) -> str:
-    """All the words that belong to a box: the page's from the box before it down to it and on to the next box or the
-    page's buttons, the parts that can't be placed (frames, folded sections), and the windows its own links open."""
+             windows: Collection[str], form: str = "") -> str:
+    """All the words that belong to a box: every word of its form (`form`: formjs.BOX_TERMS_JS), the page's from the
+    box before it down to it and on to the next box or the page's buttons, the parts that can't be placed (frames,
+    folded sections), and the windows its own links open."""
     label = clean_label(box.get("label") or "")
     rest = [f for f in others if f.get("id") != box.get("id")]
     at = rc._box_at(words, box)
@@ -63,11 +98,16 @@ def terms_of(words: str, box: dict[str, Any], others: Collection[dict[str, Any]]
     below = rc._THE_BUTTONS.split(below, maxsplit=1)[0]
     page = f"{words[start:end]}\n{below}"
     if not _TAKES_IN.search(label):
-        page = "\n".join(line for line in page.splitlines()
-                         if not _FOR_TEXTS.match(line) or rc._BY_THE_BOX.search(line) or rc._IN_THEIR_NAME.search(line))
+        phones = [name for f in rest if f.get("kind") not in ("checkbox", "radio_group")
+                  and _A_PHONE.search(name := clean_label(f.get("label") or "")[:rc.CUT_MATCHES])]
+        page, form = _beside_no_phone(page, phones), _beside_no_phone(form, phones)
+    # (the page's lines the form's words don't have already)
+    had = _evened(form)
+    page = "\n".join(line for line in page.splitlines() if _evened(line) and _evened(line) not in had)
     mine = label[:rc.CUT_MATCHES]
-    beside = [p for p in apart if not isinstance(p, rc.Unopened) and (not mine or mine not in p)]
-    return "\n".join(x for x in [page.strip(), *beside, *windows] if x.strip())
+    beside = [p for p in apart if not isinstance(p, rc.Unopened) and (not mine or mine not in p)
+              and _evened(p) not in had]
+    return "\n".join(x for x in [form.strip(), page.strip(), *beside, *windows] if x.strip())
 
 
 def read_whole(label: str, terms: str) -> bool:
@@ -85,19 +125,24 @@ def held_by(label: str, terms: str, fields: Collection[dict[str, Any]] = ()) -> 
         if f.get("kind") not in ("checkbox", "radio_group") and (rc._SIGNATURE.search(name) or rc._SIGNS.search(name)):
             return name[:LINE]
     for s in rc._sentences(f"{clean_label(label)}\n{terms}"):
-        if s.rstrip().endswith("?"):
-            continue
         plain = rc._HARMLESS.sub(" ", rc._NO_WAIVER.sub(" ", rc._OF_THE_PLACE.sub(" ", rc._NOT_AGREEING.sub(" ", s))))
         kinds = rc._RIGHTS | rc._SIGN_UPS
         if rc._SENT_TO_THEM.search(plain) or rc._IN_THEIR_NAME.search(plain):
             kinds = kinds | {"marketing", rc.EMAILS}
-        if rc._never_for_them(plain, only=kinds) or OTHER_JOB_TERMS.search(plain) or _SIGN_BY_NAME.search(plain):
+        if (rc._never_for_them(plain, only=kinds) or OTHER_JOB_TERMS.search(plain) or _SIGN_BY_NAME.search(plain)
+                or _ALSO_HELD.search(plain)):
             return s[:LINE]
     return ""
 
 
 def _valid(e: Any) -> bool:
-    return isinstance(e, dict) and all(isinstance(e.get(k), str) and e[k] for k in _KEYS)
+    if not (isinstance(e, dict) and all(isinstance(e.get(k), str) and e[k] for k in _KEYS)):
+        return False
+    try:
+        datetime.date.fromisoformat(e["on"])
+    except ValueError:
+        return False
+    return True
 
 
 def _read() -> list[dict[str, str]]:
