@@ -195,7 +195,8 @@ a shorter line elsewhere, or not having been read.
     signs one stay the person's. It covers a terms box of an application, never a bare "I consent" on a Create Account
     form. This is what is done with a terms window that holds an at-will line: every sentence and heading of it is read,
     however long, and of its privacy notice only a sentence that says no more than that the employer keeps the person's
-    information confidential, that a consent to texts or calls may be withdrawn, or what it collects is passed over. A
+    information confidential or does not sell or share it, that a consent to texts or calls may be withdrawn, what it
+    collects, or that it will ask where a later change needs consent is passed over. A
     window without such a line is read as before. A window whose words aren't in the page until it is opened is neither
     opened nor read: the box is taken by its label and the page's own words, as before; a page that can't be read whole
     leaves the box to the person.

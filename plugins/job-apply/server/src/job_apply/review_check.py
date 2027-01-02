@@ -1560,11 +1560,17 @@ _REFERENCES_SAY = re.compile(
 _NOT_LIABLE = re.compile(
     r"\b(?:not|never|no)\b[^.;!?\n]{0,30}\b(?:liable|liability)\b|\bnot (?:be )?held responsible\b", re.I)
 # Lines of a terms window's privacy notice that hold no box, each a whole sentence of its own and no more: what the
-# employer keeps confidential, how a consent is taken back, what it collects (with no verb that changes anything)
+# employer keeps confidential, how a consent is taken back, what it collects (with no verb that changes anything), that
+# it sells and shares nothing, that it will ask where a later change needs consent
 _HARMLESS = re.compile(
     r"(?:^|(?<=[.!?]\s)|(?<=\n))[ \t]*(?:"
     r"(?:we|the company) (?:will )?(?:keep|hold|maintain|treat)s? your (?:personal )?(?:information|data|details) "
     r"(?:strictly )?confidential|"
+    r"if (?:(?!\b(?:text|call|e-?mail|messag|market)\w*)[^.;!?\n]){0,80}?\bchang\w*\b[^.;!?\n]{0,40}?\bconsent\b, "
+    r"we (?:will|shall) (?:ask for|seek|obtain|request|get) (?:it|your consent)(?: before [^.;!?\n]{0,40})?|"
+    r"we do not (?:sell|share)(?: or (?:sell|share))? your personal (?:information|data)"
+    r"(?:,? (?:and|or) (?:we )?(?:do not )?(?:sell|share) it)?"
+    r"(?: for (?:cross[- ]context )?(?:behaviou?ral )?(?:advertising|marketing))?|"
     r"you (?:may|can) (?:withdraw|revoke) your consent to (?:receive )?(?:text messages|texts|calls|emails?)"
     r"(?: at any time)?|"
     r"we (?:may )?(?:collect|process)(?:(?!\b(?:we|you|i|may|will|shall|can|must|agree\w*|reserve\w*|deduct\w*|"

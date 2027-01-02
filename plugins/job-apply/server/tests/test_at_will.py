@@ -360,9 +360,10 @@ def window(line="", where="middle"):
     src = (Path(__file__).parent / "fixtures/site/oracle-terms-box.html").read_text(encoding="utf-8")
     inside = src[src.index("<h2>Terms and Cond"):src.index('<button type="button">Agree')]
     lines = [x for x in (html.unescape(re.sub("<[^>]+>", "", one)).strip() for one in inside.splitlines()) if x]
-    at = lines.index("Applicant Privacy Notice") + 14 if where == "middle" else len(lines)
+    at = lines.index("Sensitive personal data") if where == "middle" else len(lines)
     lines[at:at] = [line]
-    assert len("\n".join(lines[:at])) > review_check.NEAR_AT_WILL * 3
+    before = "\n".join(lines[:at])
+    assert len(before) - before.index("at will") > review_check.NEAR_AT_WILL  # (past what a page's words are read)
     box = {"id": "t", "kind": "checkbox", "label": TERMS, "required": True}
     page = f"Job application form\nEmail Address *\n{TERMS}\nNEXT\n"
     words = "\n".join(lines)  # (the page's words have the window's after its own, as all_words does)
@@ -393,7 +394,9 @@ def test_the_whole_window_of_an_at_will_line_is_read(where, line):
 @pytest.mark.parametrize("where", ["middle", "end"])
 @pytest.mark.parametrize("line", [
     "We keep your information confidential.", "You may withdraw your consent to text messages at any time.",
-    "We collect job-related data, pay history, hours worked and changes to your position."])
+    "We collect job-related data, pay history, hours worked and changes to your position.",
+    "We do not sell your personal information, and we do not share it for marketing.",
+    "If a later change calls for your consent, we will ask for it before the change applies to you."])
 def test_a_harmless_line_of_its_privacy_notice_holds_nothing(where, line):
     assert window(line, where) == ""
 
