@@ -10791,7 +10791,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             states = [state for _, state in bar] if (bar := await self.srv.browser.steps_bar()) else []
             left = ([name for name, _ in bar[states.index("current") + 1:]] if "current" in states else
                     await self.srv.browser.steps_left(str(button["id"])) if button is not None else None)
-        names = [n for n in left or [] if not (_ONCE_SENT.match(n) or _SENDING_STEP.match(n) or _NOT_A_BOX_STEP.search(n))]
+        names = [n for n in left or []
+                 if not (_ONCE_SENT.match(n) or _SENDING_STEP.match(n) or _NOT_A_BOX_STEP.search(n))]
         return f"its own steps show \u201c{_short(names[0])}\u201d still to come" if names else ""
 
     def _call_ready(self, run: Run, data: dict[str, Any], sends: bool) -> None:

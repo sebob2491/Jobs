@@ -2846,7 +2846,8 @@ def resume_must(data: dict[str, Any]) -> bool:
     return any(len(w) <= 60 and _ADD_RESUME.search(w) and ("*" in w or "(required)" in w.lower()) for w in words)
 
 
-_FILE_NAMED = re.compile(r"[^\s/\\:\"\u201c]*(?:resume|r\u00e9sum\u00e9|cv)[^\s/\\:\"\u201d]*\.(?:pdf|docx?|rtf|odt|txt)\b", re.I)
+_FILE_NAMED = re.compile(r"[^\s/\\:\"\u201c]*(?:resume|r\u00e9sum\u00e9|cv)[^\s/\\:\"\u201d]*"
+                         r"\.(?:pdf|docx?|rtf|odt|txt)\b", re.I)
 
 
 def resume_named(text: str, mine: str) -> bool:
