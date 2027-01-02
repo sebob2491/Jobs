@@ -325,3 +325,13 @@ def test_a_list_that_knows_the_street_alone_gets_it(job_apply_home, srv, tmp_pat
     run(srv.browser.goto(page.as_uri()))
     run(srv.autofill())
     assert run(srv.browser.inspect())["fields"][0]["value"] == STREET
+
+
+@pytest.mark.parametrize("line", ["100 Example Blvd. Apt. 3033", "100 Example Blvd., Apt. 3033"])
+def test_a_full_stop_after_the_street_and_the_unit_splits_and_the_unit_goes_once(job_apply_home, line):
+    street, unit = "100 Example Blvd.", "Apt. 3033"
+    assert config.split_address(line) == (street, unit)
+    for prof in (_profile(line), _profile(line, unit), _profile(line, "3033")):
+        assert prof.home_address == (street, unit)
+        assert _filled([_box("a", "Street Address")], prof) == {"a": f"{street} {unit}"}
+        assert _filled([_box("a", "Address Line 1"), _box("b", "Address Line 2")], prof) == {"a": street, "b": unit}
