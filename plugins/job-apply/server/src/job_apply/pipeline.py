@@ -1827,7 +1827,7 @@ class Run:
     changed_since: str = ""  # its posting isn't what it was when they picked it (still_posted): what it now shows
     change_ok: bool = False  # ... and they pressed Carry on
     hands_on: bool = False  # the person pressed Resume on it: what they did in the browser is never reloaded away
-    lack_told: set[str] = field(default_factory=set)  # "resume", "work": said lacking on a not_ready card
+    lack_told: list[str] = field(default_factory=list)  # "resume", "work": said lacking on a not_ready card
     tab_touched: bool = False  # they did what its stop waited on in its tab, and the desk went on by itself
     # a taken job filled again (after a restart, or a closed browser) is held for the person's Submit: why
     # (_HELD_AGAIN_SAYS); and its one more try, when it's due, and whether it has had it
@@ -10724,7 +10724,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         lacking: list[str] = []
         # (what was said on a card the person has since gone on from isn't a stop again: they may have added it on a
         # step the desk doesn't see again; the thing to look at stays, which Submit for me and autopilot hold)
-        told = run.lack_told if run.hands_on else set()
+        told = run.lack_told if run.hands_on else []
         said_now: set[str] = set()
         if "no_resume" in codes and over.resume_must and not over.resume_named and "resume" not in told:
             said_now.add("resume")
@@ -10751,7 +10751,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             button = " ".join(str((its_submit(data) or {}).get("text") or "").split())
             lacking.append("the desk isn't sure this is the whole application: your name isn't on any page of it the "
                            f"desk saw, and \u201c{_short(button)}\u201d may send it")
-        run.lack_told |= said_now
+        run.lack_told = sorted(said_now.union(run.lack_told))
         await self._bring_forward(run)
         said = (_CHAT_SAYS if chat else
                 f"Not ready yet: {'; '.join(lacking)}. {what.rstrip(',')} in the desk's browser window, then press "
