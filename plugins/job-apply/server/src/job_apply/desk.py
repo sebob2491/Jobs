@@ -79,7 +79,8 @@ FOUND_KEEP = 5000  # the openings whose first-found time is kept (openings_found
 WHATS_NEW_MOST = 50  # the openings whats_new lists (it counts them all)
 # a job card's buttons that start something in the browser (a pass, a Submit, a round): refused while an update holds
 # the applier (Applier.updating)
-_STARTS = frozenset({"resume", "retry", "submit", "round", "usual_resume", "letter_ok", "letters_off", "apply_anyway",
+_STARTS = frozenset({"resume", "carry_same", "retry", "submit", "round", "usual_resume", "letter_ok", "letters_off",
+                     "apply_anyway",
                      "apply_again"})
 # The job actions that are the person's own presses for a job (Applier.touched counts each); not Show, a round's tab,
 # or the report, which open or read things and decide nothing
@@ -475,6 +476,8 @@ class Desk:
         self.troubleshoot = False
         # what suggested answers would ask (_similar_by), and when that was looked at (time.monotonic)
         self._similar_by_said: tuple[float, str | None] | None = None
+        # The terms each card's press agreed to ahead, by job: {job id: (place, fingerprint)}, for "Carry on those too"
+        self.agreed_terms: dict[int, tuple[str, str]] = {}
         self.last_carried: list[int] = []  # (the jobs the last card answer carried on: answer_view says them)
         # profile.yaml's settings.jobs_at_once as written when "Jobs at once" was chosen on the desk (_load)
         self._at_once_profile: Any = None
@@ -1618,6 +1621,14 @@ class Desk:
                 await a.hear(job_id)
                 await a.corrections(job_id)  # (what they changed in the browser, offered to remember: before the pass)
                 a.resume(job_id)
+            elif action == "carry_same":  # "Carry on those too": each as its own Carry on would
+                for other in self._same_box(job_id):
+                    a.attended(other)
+                    a.touched(other)
+                    await a.hear(other)
+                    await a.corrections(other)
+                    a.resume(other)
+                self.agreed_terms.pop(job_id, None)
             elif action == "remember":  # Yes or No to an offer to remember a fix made in the browser
                 return await self._remember_fix(job_id, await self._body(request))
             elif action == "retry":  # Try now, on a job waiting to be tried again after the site's error
@@ -3530,14 +3541,23 @@ class Desk:
         before = self._from_before(run)
         problem = self._take_answers(run, answers)
         self._changed_here(run, answers, before)
-        problem = self._agree_next_time(run, answers) or problem
+        problem = self._agree_next_time(run, answers, self.agreed_terms) or problem
         self._go_on(run, {question_key(str(a.get("label") or "")) for a in answers
                           if a.get("value") not in (None, "")}, pressed=True)
         self.last_carried = self.carry_on_answered(but=job_id)  # (for answer_view's "carried")
         return problem
 
+    def _same_box(self, job_id: int) -> list[int]:
+        """The other waiting jobs of this job's employer stopped on the very box the person just agreed to."""
+        agreed = self.agreed_terms.get(job_id)
+        return [other for other, run in self.applier.runs.items()
+                if other != job_id and run.status == "needs_you"
+                and any(q.get("next_time") and (t := run.terms.get(str(q.get("id"))))
+                        and (t["place"], t["sha"]) == agreed for q in run.questions)]
+
     @staticmethod
-    def _agree_next_time(run: Any, answers: list[dict[str, Any]]) -> str | None:
+    def _agree_next_time(run: Any, answers: list[dict[str, Any]],
+                         agreed: dict[int, tuple[str, str]] | None = None) -> str | None:
         """The person's own press of "Agree to these same terms next time" on a card, with their Yes to the box: the
         fingerprint of the terms the card showed kept (agreements.py). Only from the page's card: no tool of Claude's
         sends it. Returns a note where it couldn't be kept: the box has other terms now than were shown, or the file
@@ -3555,6 +3575,8 @@ class Desk:
                 continue
             try:
                 agreements.add(t["place"], t["employer"], t["label"], t["sha"])
+                if agreed is not None:
+                    agreed[run.job_id] = (t["place"], t["sha"])
             except (OSError, ValueError):
                 note = "I couldn't keep “agree next time” on this computer, so I'll ask you again next time."
         return note
@@ -4263,6 +4285,9 @@ class Desk:
         settings = prof.settings
         runs = {jid: r.public() for jid, r in self.applier.runs.items()}
         resume = bool(prof.document_files("resume"))
+        for agreed_job in self.agreed_terms:
+            if agreed_job in runs and (same := len(self._same_box(agreed_job))):
+                runs[agreed_job]["same_box"] = same
         for asked_job, mine in runs.items():
             stop = self.applier.runs[asked_job]
             if mine.get("status") == "needs_you" and (mine.get("questions") or stop.wants_resume):

@@ -2903,17 +2903,17 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 return None
             return str(said) if said else None
 
-    async def box_terms(self, element_id: str) -> tuple[list[str], str, bool]:
-        """The words of each window or part a box's own links open, every word of its form, and whether something that
-        could be agreed to
-        can't be read (formjs.BOX_TERMS_JS); a box that is gone or a page that can't be read counts as unreadable."""
+    async def box_terms(self, element_id: str) -> tuple[list[str], list[str], str, bool]:
+        """The window a box opens, the web pages it links to, the page's other words, and whether it's neither shape
+        or can't be read (formjs.BOX_TERMS_JS); a box that is gone or a page that can't be read counts as that."""
         async with self._lock:
             page = await self.page()
             try:
                 said = await self._locator(page, element_id).evaluate(BOX_TERMS_JS)
             except PlaywrightError:
-                return [], "", True
-            return [str(w) for w in said["windows"]], str(said["form"]), bool(said["missing"])
+                return [], [], "", True
+            return ([str(w) for w in said["windows"]], [str(w) for w in said["links"]], str(said["rest"]),
+                    bool(said["missing"]))
 
     async def words_before(self, element_id: str) -> str | None:
         """The words just before a box: the nearest text before it, its own label's aside, within the blocks around

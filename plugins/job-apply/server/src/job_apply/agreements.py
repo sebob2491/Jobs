@@ -2,7 +2,7 @@
 again at the same employer's site, where every word of them is the same (docs/RULES.md, Notices and attestations).
 
 agreements.json, in the person's job-apply folder, theirs alone. Each entry holds only:
-  {"place": the employer's place (learned.place_key), "sha": sha256 of the box's label and all its terms' words,
+  {"place": the employer's place (learned.place_key), "sha": sha256 of the box's label and its window's words and links,
    "employer": the employer's name as the tracker has it, "on": the day they agreed, "YYYY-MM-DD",
    "about": the box's label, cut short, to name it}
 Never the terms' words. Only the person's own press on the card adds one (desk.Desk._take_answers)."""
@@ -25,7 +25,6 @@ from .autofill import clean_label
 FILE = "agreements.json"
 MOST = 500
 ABOUT = 80  # characters of a box's label kept to name its terms
-TERMS_WORDS = 30  # fewer words than this beside the box's own are no terms read
 LINE = 300  # characters of the line that held the choice back, said on the card
 _KEYS = ("place", "sha", "employer", "on", "about")
 _LOCK = threading.Lock()
@@ -39,7 +38,7 @@ _SIGN_BY_NAME = re.compile(
 _ALSO_HELD = re.compile("|".join((
     r"\barbitrat", r"\bneutral (?:decision[- ]maker|third party)\b", r"\bprivate (?:dispute|forum|judge)\b",
     r"\bfinal and binding\b|\bbinding (?:decision|resolution)\b",
-    r"\b(?:not|never|instead of|rather than)\b[^.]{0,40}\b(?:in|to) (?:a )?court\b",
+    r"\b(?:not|never|instead of|rather than)\b[^.]{0,40}\b(?:in|to) (?:a )?court(?:room)?\b",
     r"\bhold\w*\b[^.]{0,60}\bharmless\b", r"\bindemnif\w*", r"\b(?:will not|agree not to|covenant not to) sue\b",
     r"\b(?:release|discharge)s?\b[^.]{0,80}\bfrom\b[^.]{0,40}\b(?:liabilit\w*|claims?|damages)\b",
     r"\b(?:give up|giving up|waive\w*|release\w*|relinquish\w*)\b[^.]{0,60}\b(?:claims?|rights?|liabilit\w*)\b",
@@ -55,10 +54,43 @@ _ALSO_HELD = re.compile("|".join((
     r"\b(?:share|shares|sharing|disclose[sd]?|provide[sd]?|give[sn]?)\b[^.]{0,60}\b(?:information|data|details)\b"
     r"[^.]{0,60}\b(?:third[- ]part\w+|partners|affiliates|advertisers|marketers|other (?:compan\w+|employers))\b",
     r"\binventions?\b|\bintellectual property\b|\bassigns?\b[^.]{0,60}\bright, title\b|\bwork (?:made )?for hire\b",
+    # Arbitration and class waivers by other names
+    r"\bimpartial (?:third party|decision[- ]maker)\b|\balternative dispute resolution\b|\bADR\b|\bJAMS\b|\bAAA\b",
+    r"\bAmerican Arbitration\b|\bdispute resolution (?:program|plan|process|procedure|policy)\b",
+    r"\bindividual (?:basis|capacity) only\b|\bonly (?:on an individual basis|in (?:my|their|your) individual)\b",
+    r"\bclaims?\b[^.]{0,80}\b(?:individual (?:basis|capacity)|joined|combined|consolidated)\b",
+    r"\b(?:class|collective|representative)\b[^.]{0,60}\b(?:not (?:permitted|allowed)|prohibited)\b",
+    r"\bnot (?:join|take part in|participate in)\b[^.]{0,60}\b(?:class|collective)\b",
+    # Releases in other words
+    r"\b(?:release|discharge)s?\b[^.]{0,120}\b(?:liability|claims|damages)\b|\babsolv\w*",
+    r"\bforever discharge|\bfree from (?:any |all )*liabilit\w*|\b(?:no|any) liability to me\b",
+    r"\bnot (?:be )?liable\b|\bno\b[^.]{0,60}\b(?:shall|will) be liable\b|\bautomatic (?:telephone )?dial",
+    r"\bnot hold\b[^.]{0,80}\bresponsible\b|\bmake no claim\b",
+    # A name that signs
+    r"\b(?:entering|enter|printing|print|typing) (?:in )?(?:your|my) (?:full |legal |first and last )?name\b",
+    r"\bsign and date\b|\bapplicant(?:'s)? signature\b|\bi sign\b|\bname\b[^.]{0,60}\bsignature\b",
+    r"\bsignature\b[^.]{0,60}\bname\b",
+    # Passed to other employers, or contacted about other jobs
+    r"(?=.*\b(?:application|r[e\u00e9]sum[e\u00e9]|profile|details|information)\b)(?=.*\b(?:shar\w+|pass\w*|send\w*|"
+    r"forward\w*|disclos\w+|provid\w+|made available|transfer\w*)\b).*\b(?:other (?:compan\w+|employers|businesses)|"
+    r"franchise\w+|business partners|companies in (?:our|the) group)\b",
+    r"\b(?:contact\w*|call\w*|reach\w*|e-?mail\w*)\b[^.]{0,80}\b(?:other|future|similar|new) "
+    r"(?:jobs?|openings?|positions?|opportunit\w+|roles?|vacanc\w+)\b",
+    r"\breceive\b[^.]{0,30}\bcalls\b|\bautomated calls\b",
+    # A background check's own authorization or disclosure
+    r"\b(?:investigative )?consumer (?:investigative )?report\w*|\bFair Credit Reporting\b|\bFCRA\b",
+    r"\bbackground (?:check|investigation|screening) (?:authori[sz]ation|disclosure|consent|release)\b",
+    r"\bI (?:hereby )?authori[sz]e\b[^.]{0,100}\bbackground (?:check|investigation|screen)",
 )), re.I)
-# A page line asking a phone number for texts: another box's, unless this box's own words take it in
-_FOR_TEXTS = re.compile(r"(?=.*\b(?:phone|mobile|cell)\b)(?=.*\b(?:text\w*|sms)\b)", re.I)
-_TAKES_IN = re.compile(r"\b(?:above|below|foregoing|preceding|following|text\w*|phone|sms)\b", re.I)
+# What the owner let the desk agree to again, once the person read it and pressed (Jan 2 2027); the card names each
+_COVERS = (
+    ("a drug screen", r"\bdrug (?:screen|test)\w*"),
+    ("a background check", r"\bbackground (?:check|investigation|screen)\w*"),
+    ("a medical exam", r"\bmedical exam\w*|\bphysical exam\w*"),
+    ("proof of identity", r"\b(?:proof of (?:your |my )?identity|(?:prove|proves|verify) (?:my|your) identity)\b"),
+    ("references", r"\breferences\b|\b(?:former|past|previous|prior) employers\b"),
+    ("an electronic signature", r"\belectronic(?:ally)?[- ]?sign\w*|\be-?signature\b"),
+)
 
 
 def _evened(words: str) -> str:
@@ -69,62 +101,81 @@ def fingerprint(label: str, terms: str) -> str:
     return hashlib.sha256(_evened(f"{label}\n{terms}").encode("utf-8", "surrogatepass")).hexdigest()
 
 
+def covers(terms: str) -> str:
+    """The card's line naming which of those the words hold, or ""."""
+    has = [name for name, pattern in _COVERS if re.search(pattern, terms, re.I)]
+    if not has:
+        return ""
+    listed = has[0] if len(has) == 1 else " and ".join(has) if len(has) == 2 else \
+        f"{', '.join(has[:-1])}, and {has[-1]}"
+    return f"These terms also cover {listed}."
+
+
+# A sentence that only denies selling, sharing or marketing
+_DENIED = re.compile(r"\b(?:(?:do|does|will|shall|have|has) (?:not|never)|don't|won't|never)\s+(?:\w+ly\s+)?"
+                     r"(?:(?:sell|sold|share|shared|rent|trade)\b(?: or (?:sell|share|rent|trade)\b)?|"
+                     r"use\b(?=[^.]*\b(?:marketing|advertis|promot)))", re.I)
+_NOT_ONLY = re.compile(r"\b(?:but|except|unless|other than|without|may|might|can|will|shall|must|agree\w*|consent\w*|"
+                       r"authori\w*|give|waiv\w*|releas\w*|i|text|call|send|e-?mail|contact|receive)\b", re.I)
+# Speaks of agreeing or a document: words outside the box and its window that stop the offer
+_SPEAKS = re.compile(
+    r"terms|condition|polic|notice|agreement|arbitrat|release|waiver|consent|privacy|disclosure|statement|handbook|"
+    r"\brules\b|code of|\b(?:agree\w*|accept\w*|acknowledg\w*|certif(?:y|ies)|attest\w*|authori[sz](?:e|es|ing)|"
+    r"waiv\w*|binding|bound|claims?|documents?)\b", re.I)
+_TEXTS = re.compile(r"\b(?:sms|text(?:s|ing)?|text messag\w*)\b", re.I)
 _A_PHONE = re.compile(r"\b(?:phone|mobile|cell)\b", re.I)
+_MORE_THAN_TEXTS = re.compile(r"\b(?:terms|above|below|foregoing|agreement|arbitrat\w*|waiv\w*|releas\w*|claims?)\b",
+                              re.I)
+_OF_THIS_BOX = re.compile(r"\bI\b|\b(?:box|click\w*|check(?:ing)?|tick\w*)\b", re.I)
+_A_NAME = re.compile(r"\W*(?:(?:your|my) )?(?:full |legal |full legal |printed |typed )name\W*", re.I)
+_A_DATE = re.compile(r"\W*(?:today'?s )?date\W*", re.I)
 
 
-def _beside_no_phone(text: str, phones: Collection[str]) -> str:
-    """The text less a line asking a phone number for texts that stands right beside a phone box: that box's."""
-    lines = text.splitlines()
-    keep = [line for i, line in enumerate(lines)
-            if not (_FOR_TEXTS.match(line) and not rc._BY_THE_BOX.search(line) and not rc._IN_THEIR_NAME.search(line)
-                    and any(p in near for near in lines[max(i - 1, 0):i + 2] for p in phones))]
-    return "\n".join(keep)
+def _only_denies(s: str) -> bool:
+    left, n = _DENIED.subn(" DENIED ", _evened(s))
+    return bool(n) and not _NOT_ONLY.search(left)
 
 
-def terms_of(words: str, box: dict[str, Any], others: Collection[dict[str, Any]], apart: Collection[str],
-             windows: Collection[str], form: str = "") -> str:
-    """All the words that belong to a box: every word of its form (`form`: formjs.BOX_TERMS_JS), the page's from the
-    box before it down to it and on to the next box or the page's buttons, the parts that can't be placed (frames,
-    folded sections), and the windows its own links open."""
-    label = clean_label(box.get("label") or "")
-    rest = [f for f in others if f.get("id") != box.get("id")]
-    at = rc._box_at(words, box)
-    start = rc._boxes_before(words, at, rest, {str(f.get("kind")) for f in rest})
-    end = words.find("\n", at) + 1 or len(words)
-    below = words[end:]
-    for f in rest:
-        if len(name := rc._name_there(words, f)) > 8 and (i := below.find(name)) >= 0:
-            below = below[:i]
-    below = rc._THE_BUTTONS.split(below, maxsplit=1)[0]
-    page = f"{words[start:end]}\n{below}"
-    if not _TAKES_IN.search(label):
-        phones = [name for f in rest if f.get("kind") not in ("checkbox", "radio_group")
-                  and _A_PHONE.search(name := clean_label(f.get("label") or "")[:rc.CUT_MATCHES])]
-        page, form = _beside_no_phone(page, phones), _beside_no_phone(form, phones)
-    # (the page's lines the form's words don't have already)
-    had = _evened(form)
-    page = "\n".join(line for line in page.splitlines() if _evened(line) and _evened(line) not in had)
-    mine = label[:rc.CUT_MATCHES]
-    beside = [p for p in apart if not isinstance(p, rc.Unopened) and (not mine or mine not in p)
-              and _evened(p) not in had]
-    return "\n".join(x for x in [form.strip(), page.strip(), *beside, *windows] if x.strip())
+def for_texts(line: str) -> bool:
+    """A line about texts and nothing more: a phone box's or option's where it stands beside one (speaks)."""
+    return bool(_TEXTS.search(line) and not _MORE_THAN_TEXTS.search(line) and not _OF_THIS_BOX.search(line))
 
 
-def read_whole(label: str, terms: str) -> bool:
-    """Is there more to these terms than the box's own words?"""
-    own = clean_label(label)
-    return len(terms.replace(own, " ").split()) >= TERMS_WORDS
+def speaks(rest: str) -> bool:
+    """Do the page's other words speak of agreeing or of a document? A line about texts beside a phone box or option
+    is that one's."""
+    lines = rest.splitlines()
+    for i, line in enumerate(lines):
+        if (for_texts(line) and any(_A_PHONE.search(near) for near in [*lines[max(i - 1, 0):i], *lines[i + 1:i + 2]])):
+            continue
+        if _SPEAKS.search(line) or held_by("", line):
+            return True
+    return False
 
 
-def held_by(label: str, terms: str, fields: Collection[dict[str, Any]] = ()) -> str:
+def _signed_after(fields: list[dict[str, Any]], box_id: str) -> str:
+    """A bare name or date box right after the box signs it as a signature box does."""
+    at = next((i for i, f in enumerate(fields) if f.get("id") == box_id), len(fields))
+    for f in fields[at + 1:at + 3]:
+        name = clean_label(f.get("label") or "")
+        if f.get("kind") not in ("checkbox", "radio_group") and (_A_NAME.fullmatch(name) or _A_DATE.fullmatch(name)):
+            return name
+    return ""
+
+
+def held_by(label: str, terms: str, fields: Collection[dict[str, Any]] = (), box_id: str = "") -> str:
     """The line that keeps these terms the person's every time, or "": arbitration, a jury or class waiver, a release
     from liability or of claims, a non-compete, pay cut or taken back (and never.py's other terms of the job), a name
     typed or drawn to sign, a sign-up to texts, calls or marketing. A release of information is none."""
+    if pair := _signed_after(list(fields), box_id):
+        return pair[:LINE]
     for f in fields:
         name = clean_label(f.get("label") or "")
         if f.get("kind") not in ("checkbox", "radio_group") and (rc._SIGNATURE.search(name) or rc._SIGNS.search(name)):
             return name[:LINE]
     for s in rc._sentences(f"{clean_label(label)}\n{terms}"):
+        if _only_denies(s):
+            continue
         plain = rc._HARMLESS.sub(" ", rc._NO_WAIVER.sub(" ", rc._OF_THE_PLACE.sub(" ", rc._NOT_AGREEING.sub(" ", s))))
         kinds = rc._RIGHTS | rc._SIGN_UPS
         if rc._SENT_TO_THEM.search(plain) or rc._IN_THEIR_NAME.search(plain):

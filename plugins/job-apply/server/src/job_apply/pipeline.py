@@ -10530,22 +10530,25 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     and not agreements_account(label)):
                 out.append(q)
                 continue
-            q = {k: v for k, v in q.items() if k not in ("next_time", "held_line", "changed")}
+            q = {k: v for k, v in q.items() if k not in ("next_time", "held_line", "changed", "covers")}
             run.terms.pop(str(q["id"]), None)
             words, boxes, apart = await self._box_page()
             box = boxes.get(str(q["id"]))
-            windows, form, missing = await self.srv.browser.box_terms(str(q["id"]))
+            windows, pages, rest, missing = await self.srv.browser.box_terms(str(q["id"]))
             if not words or box is None:
                 out.append(q)
                 continue
             others = list(boxes.values())
-            terms = agreements.terms_of(words, box, others, apart, windows, form)
+            terms = "\n".join(windows)
+            if pages:
+                terms += "\nIt links to pages the desk didn't read: " + "; ".join(pages)
             sha = agreements.fingerprint(label, terms)
-            held = agreements.held_by(label, terms, others)
+            held = agreements.held_by(label, terms, others, str(q["id"]))
             # (what the desk's own reading held it for must be among these words, or something else stands by it)
             said = box_agrees(words, others, box, apart, at_will=True)
-            whole = (not missing and agreements.read_whole(label, terms)
-                     and norm(said) in norm(f"{label}\n{terms}"))
+            # (a texts line by a phone option was looked at by speaks)
+            whole = (not missing and not agreements.speaks(rest)
+                     and (norm(said) in norm(f"{label}\n{terms}") or agreements.for_texts(said)))
             kept = agreements.find(place, sha) if whole and not held else None
             if kept is not None and str(q["id"]) not in run.terms_ticked:
                 run.terms_ticked.add(str(q["id"]))
@@ -10567,6 +10570,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     q["held_line"] = held
                 else:
                     q["next_time"] = run.company or "this employer"
+                    q["covers"] = agreements.covers(f"{label}\n{terms}")
             if since := agreements.changed_since(place, label):
                 if not held and kept is None:
                     q["changed"] = since

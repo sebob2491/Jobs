@@ -2,6 +2,7 @@
 and the desk ticks it again only where every word of its terms is the same, at the same employer's site. Arbitration,
 waivers, releases, pay cuts, sign-ups and a name that signs stay the person's every time."""
 
+import asyncio
 import json
 import urllib.parse
 
@@ -15,6 +16,7 @@ from test_pages_looked_over import quick, state, stored, until  # noqa: F401 (qu
 from test_pipeline import notice_settings, run as run_loop
 
 pytestmark = pytest.mark.usefixtures("quick")
+
 
 TERMS = "I agree with the Terms and Conditions and Applicant Privacy Notice"
 # A line the desk's own reading leaves to the person, and that is none of what the choice is never offered for
@@ -67,21 +69,22 @@ def kept():
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
 
 
-@pytest.mark.parametrize("page", ["site/oracle-terms-box.html", "site/plain-terms-box.html"])
-def test_terms_agreed_to_once_are_ticked_again(srv, page):
-    extra = {"extra": LINE} if "oracle" in page else {}
-    r, sent, asked, read = drive(srv, page=page, agree=True, **extra)
+def test_terms_agreed_to_once_are_ticked_again(srv):
+    r, sent, asked, read = drive(srv, agree=True, extra=LINE)
     (q,), (terms,) = asked, read.values()
+    # (the card says in one line what else the words hold)
+    assert q["covers"] == ("These terms also cover a drug screen, a background check, a medical exam, proof of "
+                           "identity, references, and an electronic signature."), q["covers"]
     assert q["next_time"] == "Example Fab" and "hiring practices" in terms["text"] and "changed" not in q, q
     (entry,) = kept()
     assert entry["employer"] == "Example Fab" and set(entry) == {"place", "sha", "employer", "on", "about"}, entry
-    assert "hiring" not in json.dumps(entry)  # (never the terms' words)
+    assert "application lapses" not in json.dumps(entry)  # (never the window's words)
     # (a new desk, as after a restart, and another job at the same employer)
-    r, sent, asked, _ = drive(srv, page=page, **extra, n="2")
+    r, sent, asked, _ = drive(srv, extra=LINE, n="2")
     assert r.status == "submitted" and sent["agreed"] is True and not r.look_at, (r.status, r.reason, r.look_at, r.log)
     (line,) = r.public()["went_in"]["agreed"]
     assert "you agreed to these same terms on" in line and not asked, line
-    assert not any("hiring practices" in x for x in r.log), r.log
+    assert not any("application lapses" in x for x in r.log), r.log
 
 
 def test_one_word_changed_is_the_persons_again(srv):
@@ -132,21 +135,6 @@ def test_forgotten_is_the_persons_again(srv):
     assert sent is None and asked[0]["next_time"] == "Example Fab", (r.status, asked)
 
 
-def test_a_release_of_information_is_offered_and_a_page_line_for_texts_is_another_boxs():
-    release = "I authorize the release of information about me by my former employers and references."
-    assert agreements.held_by("I agree to the terms", release) == ""
-    words = ("Mobile Phone\nGive your mobile number to receive text messages about jobs.\n" + LINE
-             + "\nI agree with the Terms *\nNEXT")
-    phone = {"id": "p", "kind": "text", "label": "Mobile Phone"}
-    box = {"id": "b", "kind": "checkbox", "label": "I agree with the Terms"}
-    terms = agreements.terms_of(words, box, [phone, box], [], [])
-    assert "text messages" not in terms and "hiring practices" in terms, terms
-    taken_in = {**box, "label": "I agree to the above"}
-    terms = agreements.terms_of(words.replace("I agree with the Terms", "I agree to the above"), taken_in,
-                                [phone, taken_in], [], [])
-    assert "text messages" in agreements.held_by(taken_in["label"], terms), terms
-
-
 def test_the_card_shows_the_terms_and_your_answers_forgets_them(srv, job_apply_home):
     desk = Desk(srv)
     desk.search.update(status="done", at=10**10)
@@ -167,6 +155,8 @@ def test_the_card_shows_the_terms_and_your_answers_forgets_them(srv, job_apply_h
                 await choice.wait_for(state="visible")
                 text = await page.inner_text(".termstext")
                 assert "hiring practices" in text and "Contact" in text and not await choice.is_checked()
+                assert "These terms also cover a drug screen" in await page.inner_text("form[data-answer]")
+                assert "It links to pages the desk didn't read: Example Fab (https://example.com/)" in text, text
                 sent = await page.evaluate("async () => (await (await fetch('/api/state', {headers: "
                                            "{'X-Desk-Token': token}})).text())") if await page.evaluate(
                     "typeof token !== 'undefined'") else json.dumps([x.public() for x in desk.applier.runs.values()])
@@ -182,6 +172,41 @@ def test_the_card_shows_the_terms_and_your_answers_forgets_them(srv, job_apply_h
                 await page.click("[data-agreement-forget]")
                 await page.wait_for_selector("#agreements-card", state="hidden")
                 assert kept() == []
+        finally:
+            await desk.applier.stop()
+            await desk.stop()
+
+    run_loop(go())
+
+
+def test_carry_on_those_too_resumes_the_others_stopped_on_the_same_box(srv, job_apply_home):
+    url = fixture_url("site/oracle-terms-box.html") + "?" + urllib.parse.urlencode({"extra": LINE})
+    ids = [srv.add_job(url=f"{url}&n={n}", title=f"Technician {n}", company="Example Fab")["job"]["id"]
+           for n in (1, 2, 3)]
+    desk = Desk(srv)
+    desk.search.update(status="done", at=10**10)
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        desk.applier.start()
+        try:
+            runs = [desk.applier.enqueue(i, submit=False) for i in ids]
+            await until(lambda: all(r.status == "needs_you" for r in runs), about=state(runs[2]))
+            async with person_browser() as browser:
+                tab = await browser.new_page()
+                await tab.goto(desk.url)
+                card = tab.locator(f"form[data-answer='{ids[0]}']")
+                await card.locator("[data-agree-next]").wait_for(state="visible", timeout=30000)
+                await card.locator("select[data-q]").select_option("Yes")
+                await card.locator("[data-agree-next]").check()
+                await tab.click(f"[data-job-act='save'][data-job='{ids[0]}']")
+                more = tab.locator("[data-act='carry-same']").first
+                await more.wait_for(state="attached", timeout=30000)
+                await asyncio.sleep(1)
+                assert [r.status for r in runs[1:]] == ["needs_you"] * 2  # (nothing until the press)
+                await more.evaluate("b => b.click()")
+                await until(lambda: all(r.status == "ready" for r in runs), about=state(runs[2]))
+                assert all(any("same terms" in x for x in r.log) for r in runs[1:])
         finally:
             await desk.applier.stop()
             await desk.stop()

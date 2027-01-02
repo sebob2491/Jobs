@@ -2732,9 +2732,19 @@ function learnedLine(r) {
 // An answer the person changed in the desk's browser, offered to remember (r.remember_offers: Applier.corrections): kept
 // only on their Yes (/api/job/<id>/remember), as an answer given on a card; o.old: the remembered answer it replaces
 function offerLines(r) {
-  return (r.remember_offers || []).map((o) => `<p class="small offer" data-offer="${esc(o.id)}">You changed \u201c${esc(o.label)}\u201d to \u201c${esc(o.value)}\u201d in the desk's browser window. ${o.old ? `Remember this instead of \u201c${esc(o.old)}\u201d?` : "Remember this answer for this question?"} <button class="btn sm" data-act="offer-yes" data-job="${r.job_id}" data-offer="${esc(o.id)}">Yes</button> <button class="btn sm" data-act="offer-no" data-job="${r.job_id}" data-offer="${esc(o.id)}">No</button></p>`).join("");
+  return (r.remember_offers || []).map((o) => `<p class="small offer" data-offer="${esc(o.id)}">You changed \u201c${esc(o.label)}\u201d to \u201c${esc(o.value)}\u201d in the desk's browser window. ${o.old ? `Remember this instead of \u201c${esc(o.old)}\u201d?` : "Remember this answer for this question?"} <button class="btn sm" data-act="offer-yes" data-job="${r.job_id}" data-offer="${esc(o.id)}">Yes</button> <button class="btn sm" data-act="offer-no" data-job="${r.job_id}" data-offer="${esc(o.id)}">No</button></p>`).join("")
+    + (r.same_box ? `<p class="small offer">${r.same_box} other job${r.same_box === 1 ? "" : "s"} at ${esc(r.company)} stopped on the same box. <button class="btn sm" data-act="carry-same" data-job="${r.job_id}">Carry on those too</button></p>` : "");
 }
-const offerKey = (r) => (r.remember_offers || []).map((o) => o.id).join(",");
+const offerKey = (r) => (r.remember_offers || []).map((o) => o.id).join(",") + (r.same_box ? `+${r.same_box}` : "");
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest?.("[data-act='carry-same']");
+  if (!b) return;
+  b.disabled = true;
+  try {
+    await api(`/api/job/${b.dataset.job}/carry_same`, {});
+    b.closest(".offer")?.remove();
+  } catch (err) { b.disabled = false; toast(err.message || "Those weren't carried on."); }
+});
 document.addEventListener("click", async (e) => {
   const b = e.target.closest?.("[data-act='offer-yes'], [data-act='offer-no']");
   if (!b || b.disabled) return;
@@ -3447,7 +3457,7 @@ function question(jobId, q, i, repeated = false, company = "") {
   const terms = (q.changed ? `<p class="small">These terms changed since you agreed to them on ${esc(q.changed)}.</p>` : "")
     + (q.held_line ? `<p class="small">Yours to agree to every time, with no “agree next time”, for this line: “${esc(q.held_line)}”</p>` : "")
     + (q.next_time || q.held_line ? `<div class="terms" data-terms-for="${esc(q.id)}" hidden><div class="termstext" role="region" tabindex="0" aria-label="The terms"></div>${
-      q.next_time ? `<label class="nexttime"><input type="checkbox" data-agree-next="${esc(q.label)}"> Agree to these same terms next time at ${esc(q.next_time)}</label>` : ""}</div>` : "");
+      q.next_time ? `${q.covers ? `<p class="small">${esc(q.covers)}</p>` : ""}<label class="nexttime"><input type="checkbox" data-agree-next="${esc(q.label)}"> Agree to these same terms next time at ${esc(q.next_time)}</label>` : ""}</div>` : "");
   return `${slot}${terms}<label class="q"${q.employer_id ? ` data-optional-id="1"` : ""}><span>${where}${q.error ? ` <span class="small">(${esc(q.error)})</span>` : ""}</span>${about}${input}
     ${repeated || q.id_unsure || q.unnamed ? "" : noKeep ? `<input type="checkbox" data-remember="${esc(q.label)}" hidden>` : `<span class="remember"${here ? ` title="${esc(here)}"` : ""}><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}${
       here ? ` aria-describedby="${said}"` : ""}> ${keep}</span>`}</label>${here && !repeated && !q.id_unsure ? `<span class="vh" id="${said}">${esc(here)}</span>` : ""}`;
