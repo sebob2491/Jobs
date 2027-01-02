@@ -4,7 +4,7 @@ import pytest
 from conftest import browser_available, fixture_url, run
 from test_pipeline import manage_accounts, saved_password, state, until
 
-from job_apply import pipeline
+from job_apply import browser, pipeline
 from job_apply.autofill import resolve_field
 from job_apply.config import Profile
 from job_apply.pipeline import Applier
@@ -130,3 +130,12 @@ def test_a_sponsorship_question_that_may_ask_something_else_is_left(label):
 def _sponsors(label):
     profile = Profile({"work_authorization": {"requires_sponsorship": False, "authorized_to_work_us": True}})
     return resolve_field({"kind": "combobox", "label": label, "id": "x", "required": True}, profile, {}, 1)
+
+
+def test_a_cascading_state_list_that_comes_late_is_waited_for(srv, monkeypatch, job_apply_home):
+    for name, wait in (("COMBO_OPEN_WAIT", 900), ("PICK_OPEN_WAIT", 2500), ("PICK_LIST_WAIT", 10000),
+                       ("LIST_FILTER_WAIT", 2500), ("LIST_SEARCH_WAIT", 3000)):
+        monkeypatch.setattr(browser, name, wait)  # (production's: the list comes late)
+    r, value = _filled(srv, monkeypatch, job_apply_home, "site/sf-cascading-state.html",
+                       "() => document.getElementById('state').value")
+    assert value == "Arizona", (value, r.reason, r.questions, r.log)

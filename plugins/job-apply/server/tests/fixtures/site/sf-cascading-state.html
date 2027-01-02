@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Career Opportunities</title>
+<style>[role="option"] { padding: 2px 4px; cursor: pointer; }</style></head>
+<body>
+<h1>Career Opportunities: Technician</h1>
+<form id="f" novalidate>
+  <label for="fn">Legal First Name *</label><input id="fn" required>
+  <div class="sfCascadingPicklist"><div class="paginatedPicklistContainer">
+    <input type="text" id="state" role="combobox" aria-label="County / State" placeholder="No Selection"
+           aria-required="true" aria-expanded="false" aria-controls="14:_listSelect" autocomplete="off">
+    <button type="button" id="13:_selectButton" tabindex="-1" aria-label="County / State">&#9662;</button>
+  </div></div>
+  <button type="submit">Apply</button>
+</form>
+<script>
+  // The states of the country already picked come from the server: till they do (?ms, from the page's load) the list
+  // isn't in the page, and opening the box shows nothing
+  const came = Date.now() + Number(new URLSearchParams(location.search).get('ms') || 7000);
+  const box = document.getElementById('state');
+  let list = null;
+  const close = () => { if (list) list.remove(); list = null; box.setAttribute('aria-expanded', 'false'); };
+  const open = () => {
+    if (Date.now() < came || list) return;
+    list = document.createElement('div');
+    list.id = '14:_listSelect';
+    list.setAttribute('role', 'listbox');
+    for (const name of ['No Selection', 'Alaska', 'Arizona', 'Arkansas']) {
+      const o = document.createElement('div');
+      o.setAttribute('role', 'option');
+      o.textContent = name;
+      o.addEventListener('mousedown', (e) => e.preventDefault());
+      o.addEventListener('click', () => { box.value = name === 'No Selection' ? '' : name; close(); });
+      list.append(o);
+    }
+    box.parentElement.append(list);
+    box.setAttribute('aria-expanded', 'true');
+  };
+  box.addEventListener('click', open);
+  box.addEventListener('blur', close);
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  document.getElementById('f').addEventListener('submit', (e) => e.preventDefault());
+</script>
+</body>
+</html>

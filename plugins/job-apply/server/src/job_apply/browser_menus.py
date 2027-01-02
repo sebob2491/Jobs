@@ -429,6 +429,16 @@ class MenusMixin:
                 listed = await self._field_options(page, field["id"], loc, 0)
             return listed
 
+        if no_choice(options) and await loc.evaluate("el => !!el.closest('.sfCascadingPicklist')"):
+            # SuccessFactors' cascading pick lists (State under Country): the entries come from the server after the
+            # parent's pick, and till they do the list isn't in the page. Closed and opened again until they're there
+            waited = 0
+            while no_choice(options) and waited < browser.PICK_LIST_WAIT:
+                await self._close_menus(page)
+                await page.wait_for_timeout(1000)
+                await self._open(page, field["id"], loc)
+                options = await self._field_options(page, field["id"], loc, browser.COMBO_OPEN_WAIT)
+                waited += 1000 + browser.COMBO_OPEN_WAIT
         if pick_only and no_choice(options):
             if not await self._list_open(loc) and await self._reopen(page, field["id"], loc):
                 # It opened and closed again by itself before its choices were read (Edwards Vacuum's Protected
