@@ -2,6 +2,7 @@
 profile step, with no box on it) was pressed past with none added, and the application called ready with nothing said of
 it. What isn't on the form is said on the card, and holds what the desk would send by itself."""
 
+import json
 import pytest
 import yaml
 
@@ -16,9 +17,9 @@ LEFT = ("your 2 jobs and your school aren't on this form: add them on its step w
 
 def profile(home, **over):
     path = home / "profile.yaml"
-    data = yaml.safe_load(path.read_text())
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
     data.update(over)
-    path.write_text(yaml.safe_dump(data))
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
 
 
 def test_a_step_gone_past_without_the_persons_jobs_and_school_is_said_and_holds_the_send(srv):
@@ -79,3 +80,8 @@ def test_the_sections_a_page_offers(srv, body, kinds):
 
     found = run(go())
     assert {s["kind"]: s["filled"] for s in found} == kinds, found
+
+
+def test_the_pages_state_can_always_be_written_from_a_job():
+    """The jobs and schools tried were kept as sets on a job, and sent with the page's state: no page could load."""
+    json.dumps(Run(1, "Courtesy Clerk", "Example Foods").public())
