@@ -19,7 +19,7 @@ const box = (l) => `<p><label>${l}${R ? ' *' : ''} <input ${R ? 'required' : ''}
 const boxes = () => [...app.querySelectorAll('input')];
 const after = (kept) => `${location.pathname}?case=second${kept.map((k) => (Q.has(k) ? `&${k}=${Q.get(k)}` : '')).join('')}`;
 function draw(h, ls, id, t = 'Save and Continue') {
-  app.innerHTML = `<h1>${h}</h1>${Q.has('prog') ? `<p>Step ${NUMBER[h] || 2} of 4</p>` : ''}${ls.map(box).join('')}`
+  app.innerHTML = `<h1>${h}</h1>${Q.has('prog') ? `<p>Step ${Q.has('last') ? 4 : NUMBER[h] || 2} of 4</p>` : ''}${ls.map(box).join('')}`
     + `<button type="button" id="${id}">${t}</button>`;
   log(`draw ${h}`);
   bind();

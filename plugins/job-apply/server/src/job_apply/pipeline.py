@@ -613,7 +613,7 @@ _SERVER_ERROR = re.compile(r"^\s*(?:" + _5XX
                            r")\.?\s*$", re.I)
 _SERVER_ERROR_CODE = re.compile(r"^\s*(?:http\s+(?:status|error)\s+|error\s+)?50[0-4]\s*\.?\s*$", re.I)
 # A page's own language picker: nothing to apply with (iCIMS's error page, run 74: "Language", English (US))
-_LANGUAGE_PICKER = re.compile(r"^\W*(?:language|select (?:a |your )?language)\W*$", re.I)
+_LANGUAGE_PICKER = re.compile(r"^\W*(?:language|(?:select|change|choose) (?:a |your |the )?language)\W*$", re.I)
 
 
 def _page_chrome(f: dict[str, Any]) -> bool:

@@ -883,6 +883,8 @@ def test_the_usual_cover_letter_and_the_resume_are_picked_named_and_removed_on_t
                 await _pick(page, "#set-letter", "My letter.pdf", LETTER_PDF, "application/pdf")
                 seen["pdf"] = await page.evaluate(shown)
                 await _pick(page, "#set-letter", "My letter.docx", _docx(), DOCX_TYPE)
+                await page.wait_for_function(  # (the row drawn again: later than _pick's moment on a slow machine)
+                    "() => document.getElementById('set-letter-file').textContent === 'cover_letter.docx'")
                 seen["docx"] = await page.evaluate(shown)
                 await _pick(page, "#set-letter", "letter.txt", b"Dear hiring manager", "text/plain")
                 seen["refused"] = await page.evaluate(shown)

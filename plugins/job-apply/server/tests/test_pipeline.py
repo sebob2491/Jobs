@@ -9305,7 +9305,10 @@ def test_a_refresh_the_site_asked_for_midway_is_no_circle(srv, monkeypatch, job_
 
     r = run(go())
     assert "round in a circle" not in r.reason, (r.status, r.reason, r.log)
-    assert r.status == "ready" and r.url.endswith("review.html"), (r.status, r.reason, r.log)
+    # (at the review page; this fixture's My Experience takes no jobs, which is said)
+    assert r.code == "not_ready" and r.reason.startswith("Not ready yet: your 2 jobs aren't on this form"), (
+        r.status, r.reason, r.log)
+    assert r.url.endswith("review.html"), (r.url, r.log)
     assert sum("asked for the page to be refreshed" in line for line in r.log) == 1, r.log
 
 
