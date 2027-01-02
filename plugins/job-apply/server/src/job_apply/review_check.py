@@ -148,8 +148,8 @@ class Look:
                               "why": why})
 
 
-_WAS = {"stayed greyed, so nothing is": "was still greyed, so nothing was", "{label} shows": "{label} showed", "{label} holds": "{label} held", "button says": "button said",
-        "page says": "page said"}
+_WAS = {"{label} shows": "{label} showed", "{label} holds": "{label} held", "button says": "button said",
+        "page says": "page said", "stayed greyed, so nothing is": "was still greyed, so nothing was"}
 
 
 @dataclass(frozen=True)

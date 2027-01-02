@@ -2362,7 +2362,7 @@ _NOT_ITS_STAR = {
     "an upload beside it": f'<div><div>{_MIDDLE}</div><div><h3>Resume <span>*</span></h3>'
                            '<button type="button">Upload resume</button></div></div>',
     "the next heading": f'<section>{_MIDDLE}<h3>Equal Opportunity <sup>*</sup></h3></section>',
-    "a label that says optional": '<div><label for="a">Middle name (optional)</label><input id="a"><span>*</span></div>',
+    "a label that says optional": '<label for="a">Middle name (optional)</label><input id="a"><span>*</span>',
     "a row of stars": f'<div>{_MIDDLE}<div><span>*</span><span>*</span><span>*</span></div></div>',
     "a mask": f'<div>{_MIDDLE}<span>****</span></div>',
     "a footnote under one box to tick": '<div><label><input type="checkbox" id="a">Text me job news</label>'
@@ -2393,8 +2393,9 @@ def test_a_lists_value_keeps_all_but_a_mark_of_its_own(srv, tmp_path, shown, val
     assert field["value"] == value, field
 
 
-@pytest.mark.parametrize("label", ["Chatbot projects: what was your input? *", "Chatbot experience: input your message flows",
-                                   "Chatbot design: what makes a good message?", "Chatbot input *"])
+@pytest.mark.parametrize("label", [
+    "Chatbot projects: what was your input? *", "Chatbot experience: input your message flows",
+    "Chatbot design: what makes a good message?", "Chatbot input *"])
 def test_a_question_about_chats_is_no_chats_box(srv, tmp_path, label):
     (field,) = _fields_of(srv, tmp_path, f'<label for="a">{label}</label><textarea id="a"></textarea>')
     assert not field.get("chat") and not field.get("aside"), field
