@@ -7288,7 +7288,7 @@ def _own_website(value: Any, options: list[str], job: dict) -> str | None:
         others = [o for o in options if o not in nobodys and _WEBSITE.search(o)]
         sites = [o for o in nobodys if _OWN_SITE.fullmatch(norm(o))] or ([] if others else nobodys)
     if not sites:
-        # ("EM Website" for Example Market: its initials and website words, where they can be no other site's)
+        # ("EMS Website" for Example Market Stores: its initials and website words, where they can be no other site's)
         bare = re.sub(r"(?: (?:inc|incorporated|corp|corporation|co|company|llc|ltd|plc))+$", "",
                       re.sub(r"^the ", "", norm(job.get("company"))))
         initials = "".join(w[0] for w in bare.split() if w not in {"of", "and", "the"})

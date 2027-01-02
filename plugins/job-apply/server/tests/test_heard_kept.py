@@ -7,7 +7,7 @@ from job_apply.autofill import _own_website
 from job_apply.config import Profile
 from job_apply.review_check import boxes
 
-JOB = {"company": "Example Market"}
+JOB = {"company": "Example Market Stores"}
 
 
 def looks(shown, job=JOB):
@@ -16,7 +16,7 @@ def looks(shown, job=JOB):
     return [look.code for _, look in boxes({"fields": [field]}, prof, job, mine={})]
 
 
-@pytest.mark.parametrize("shown", ["Example Market Career Website", "EM Website", "Company Website"])
+@pytest.mark.parametrize("shown", ["Example Market Stores Career Website", "EMS Website", "Company Website"])
 def test_the_saved_answer_in_the_desks_words_is_not_a_thing_to_look_at(shown):
     assert looks(shown) == []
 
@@ -27,8 +27,8 @@ def test_another_source_still_is(shown):
 
 
 @pytest.mark.parametrize("options,want", [
-    (["EM Website", "Indeed", "LinkedIn"], "EM Website"),
-    (["EM Website", "Company Website"], "Company Website"),
+    (["EMS Website", "Indeed", "LinkedIn"], "EMS Website"),
+    (["EMS Website", "Company Website"], "Company Website"),
     (["ZZ Website", "Indeed"], None),
 ])
 def test_the_employers_initials_and_website_is_its_own_site(options, want):
