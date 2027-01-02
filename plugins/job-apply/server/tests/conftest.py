@@ -135,6 +135,7 @@ def job_apply_home(tmp_path, monkeypatch):
     profile = {**PROFILE, "documents": {"resume": str(resume)}}
     (home / "profile.yaml").write_text(yaml.safe_dump(profile), encoding="utf-8")
     monkeypatch.setenv("JOB_APPLY_HOME", str(home))
+    monkeypatch.setenv("JOB_APPLY_DESKS", str(tmp_path / "desks"))  # (never the computer's own list of open desks)
     monkeypatch.setenv("JOB_APPLY_HEADLESS", "1")
     # a page read with no form is read again a moment later (Oracle's draw theirs late): in tests, 20 ms apart,
     # not 500 (about a minute of the suite); test_inspect_waits_for_a_form_drawn_late keeps the real wait

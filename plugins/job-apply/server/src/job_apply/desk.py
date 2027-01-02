@@ -954,6 +954,8 @@ class Desk:
         self.applier.start()
         with contextlib.suppress(OSError):  # (without it, Claude's watch for mail requests says the desk isn't open)
             self._write_watch_file()
+            if self.port is not None:
+                desk_link.say_open(self.port)
             if not self._watch_file_atexit:  # (the MCP server ends with Claude Code, never stopping the desk)
                 self._watch_file_atexit = True
                 atexit.register(self._remove_watch_file)
@@ -1044,6 +1046,7 @@ class Desk:
         """This desk's watch file, gone as it stops (one another desk has written since is left)."""
         if self.port is None:
             return
+        desk_link.say_closed(self.port)
         path = watch_path(self.port)
         try:
             if json.loads(path.read_text(encoding="utf-8")).get("token") == self.link_key:

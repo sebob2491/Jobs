@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import hashlib
 import http.client
 import json
 import os
 import secrets
+import socket
 import sys
 import time
 import urllib.error
@@ -285,6 +287,72 @@ def find() -> Link | None:
                 return link
             busy = busy or link
     return busy
+
+
+# Which folders have a desk open, for a process that reads another one (JOB_APPLY_HOME): a file for each running desk,
+# by its port, in the person's own home, whatever folder the desk is for. It holds no key, no path and nothing of what
+# is in the folder: its name alone, and a digest to tell two of one name apart
+DESKS_DIR = "~/.job-apply-desks"
+OTHER_SECONDS = 1.0  # how long a desk named there is given to take a connection
+
+
+def _desks_dir() -> Path:
+    return Path(os.environ.get("JOB_APPLY_DESKS") or DESKS_DIR).expanduser()  # (the variable: the tests')
+
+
+def _this_folder() -> dict[str, str]:
+    folder = os.path.realpath(config.home())
+    return {"folder": os.path.basename(folder) or "a drive's own folder",
+            "which": hashlib.sha256(os.path.normcase(folder).encode("utf-8", "replace")).hexdigest()[:16]}
+
+
+def say_open(port: int) -> None:
+    """Say that a desk runs on `port` for this folder. Never a start's trouble."""
+    with contextlib.suppress(OSError):
+        folder = _desks_dir()
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = folder / f"{port}.json"
+        path.unlink(missing_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"port": port, "pid": os.getpid(), **_this_folder()}, f)
+
+
+def say_closed(port: int) -> None:
+    """The desk on `port` has stopped: what say_open said is gone (another process's since is left)."""
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        path = _desks_dir() / f"{port}.json"
+        if json.loads(path.read_text(encoding="utf-8")).get("pid") == os.getpid():
+            path.unlink()
+
+
+def other_folders() -> list[str]:
+    """The names of the other folders a desk is open for now, each by its name alone: nothing is asked of those desks
+    but whether something takes a connection there, and nothing in their folders is read."""
+    names = set()
+    here = _this_folder()["which"]
+    with contextlib.suppress(OSError):
+        for path in sorted(_desks_dir().glob("*.json")):
+            try:
+                said = json.loads(path.read_text(encoding="utf-8"))
+                port, name = said["port"], said["folder"]
+                if (said["which"] == here or not isinstance(name, str) or type(port) is not int
+                        or _ended(said.get("pid"))):
+                    continue
+                with socket.create_connection(("127.0.0.1", port), timeout=OTHER_SECONDS):
+                    names.add(" ".join(name.split())[:80])
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+                continue
+    return sorted(names)
+
+
+def said_of_others(names: list[str]) -> str:
+    """What Claude's tools say where the desk that's open is another folder's, and how the person points them at it."""
+    which = " and ".join(f"\u201c{n}\u201d" for n in names)
+    return (f"A Job Desk is open for another folder, {which}; Claude's tools read the folder "
+            f"\u201c{_this_folder()['folder']}\u201d and nothing of the other. To have Claude work with the other, the "
+            "person sets JOB_APPLY_HOME to that folder's path in the settings Claude starts with (\"env\" in Claude "
+            "Code's settings.json), then restarts Claude: that is theirs to do, so ask them first.")
 
 
 def browser_taken() -> str | None:

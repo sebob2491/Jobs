@@ -1260,3 +1260,45 @@ def test_a_second_start_finds_the_desk_on_whatever_port_it_got(running, desks_wi
         usual = s.getsockname()[1]
         assert desk_open.main(["--port", str(usual)]) == 0
     assert "already running. Its window was opened." in capsys.readouterr().out and len(desks_windows()) == 1
+
+
+def test_a_desk_open_for_another_folder_is_said_by_its_name_alone(srv, running, job_apply_home, tmp_path, monkeypatch):
+    """The owner's report of Jan 1: the desk that was open was another person's folder's, and Claude's tools, which read
+    the default one, said "not open". desk_jobs and report_problem say which folder it is for, by its name, and how the
+    person points Claude at it, and read nothing of it."""
+    there = srv.add_job(url="https://careers.example.com/job/1", title="Hidden Title", company="Hidden Fab")["job"]
+    assert run(srv.desk_jobs()).get("open") is True  # (the same folder's desk: linked, as before)
+    assert "other_folder" not in run(srv.report_problem(job_id=there["id"]))
+    [listed] = (tmp_path / "desks").glob("*.json")
+    assert str(tmp_path) not in listed.read_text(encoding="utf-8") and "token" not in listed.read_text(encoding="utf-8")
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    (mine / "profile.yaml").write_text((job_apply_home / "profile.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setenv("JOB_APPLY_HOME", str(mine))
+    monkeypatch.setattr(srv, "_tracker", None, raising=False)
+    said = run(srv.desk_jobs())
+    assert said["open"] is False and said["open_for_other_folders"] == ["job-apply"], said
+    assert "\u201cjob-apply\u201d" in said["why"] and "JOB_APPLY_HOME" in said["why"], said
+    with pytest.raises((ValueError, KeyError), match="JOB_APPLY_HOME"):
+        run(srv.report_problem(job_id=there["id"] + 50))
+    own = srv.add_job(url="https://careers.example.com/job/2", title="Technician", company="Example Fab")["job"]
+    out = run(srv.report_problem(job_id=own["id"]))
+    assert "another folder" in out["other_folder"] and "another folder" not in out["preview"], out
+    for answer in (json.dumps(said), json.dumps(out)):
+        assert "Hidden" not in answer and str(job_apply_home) not in answer, answer
+
+
+def test_a_folder_listed_by_a_desk_that_is_gone_is_not_said_to_be_open(srv, job_apply_home, tmp_path, monkeypatch):
+    monkeypatch.setattr(desk_module, "_desk", None)
+    desks = tmp_path / "desks"
+    desks.mkdir()
+    (desks / "9.json").write_text(json.dumps({"port": 9, "pid": os.getpid(), "folder": "x", "which": "y"}),
+                                  encoding="utf-8")
+    (desks / "10.json").write_text("[]", encoding="utf-8")
+    from job_apply import desk_link
+
+    desk_link.say_open(11)
+    assert (desks / "11.json").exists()
+    desk_link.say_closed(11)
+    assert not (desks / "11.json").exists()
+    assert run(srv.desk_jobs()) == {"open": False, "why": "The Job Desk isn't open: open it with open_job_desk()."}

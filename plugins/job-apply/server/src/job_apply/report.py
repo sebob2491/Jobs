@@ -563,7 +563,8 @@ _AMONG = set("any all of the a an our its their your this these those other one 
 _ASKED = set("relative relatives spouse family member members person anyone someone u.s us usa government federal "
              "state states city county municipal public agency department military army navy force forces armed "
              "reserve reserves guard coast marine marines corps union vendor vendors supplier suppliers contractor "
-             "contractors client clients competitor competitors yes no none n/a na other i he she they we you llp plc lp "
+             "contractors client clients "
+             "competitor competitors yes no none n/a na other i he she they we you llp plc lp "
              "school university college covered minor manual machine machines select choose required "
              "optional answer".split())
 # ... and where one in capitals goes on past its list ("Have You Worked For Acme In The Past?")
