@@ -3,11 +3,14 @@ profile step, with no box on it) was pressed past with none added, and the appli
 it. What isn't on the form is said on the card, and holds what the desk would send by itself."""
 
 import json
+
 import pytest
 import yaml
 
 from conftest import fixture_url, run
 from test_look_over import look_over_run, press_submit, quick  # noqa: F401 (a fixture)
+
+from job_apply.pipeline import Run
 
 pytestmark = pytest.mark.usefixtures("quick")
 PAGE = "site/oracle-profile-step.html"
