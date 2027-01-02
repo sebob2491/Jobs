@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _asks_how_heard, _degree_words, _employer_key, _entry_slot,
+from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _asks_how_heard, _degree_words, _employer_key, _entry_slot, heard_as_saved,
                        _may_be_employer, _partial_study, _with_context, another_persons, anothers_section,
                        choose_option, clean_label, degree_key, entry_date, entry_dates, held_job_of,
                        is_decline, is_empty_value,
@@ -974,6 +974,9 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
             continue
         same = shows_the_profiles(placed.get(i, f), prof, job, files, {placed[i]["section"]} if i in placed else set())
         if same or same is None and _ticks_for_the_jobs_still_held(f, matched, prof):
+            continue
+        # (the desk's own words for the saved answer, kept on the site from its earlier visit)
+        if put is None and heard_as_saved(prof, str(f.get("label") or ""), _text(value), job):
             continue
         if left_so and put is not None:  # (the site's own words for what went in, or another answer in its place)
             if same is False or not _in_other_words(f, put.shown, put.given):

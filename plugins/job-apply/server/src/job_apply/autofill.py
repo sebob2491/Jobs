@@ -7247,10 +7247,23 @@ def _own_website(value: Any, options: list[str], job: dict) -> str | None:
         # (one that says no more than the employer's own, beside another's website; else only where no other is)
         others = [o for o in options if o not in nobodys and _WEBSITE.search(o)]
         sites = [o for o in nobodys if _OWN_SITE.fullmatch(norm(o))] or ([] if others else nobodys)
+    if not sites:
+        # ("EM Website" for Example Market: its initials and website words, where they can be no other site's)
+        bare = re.sub(r"(?: (?:inc|incorporated|corp|corporation|co|company|llc|ltd|plc))+$", "",
+                      re.sub(r"^the ", "", norm(job.get("company"))))
+        initials = "".join(w[0] for w in bare.split() if w not in {"of", "and", "the"})
+        if len(initials) >= 2 and initials not in _NOT_INITIALS:
+            sites = [o for o in options
+                     if re.fullmatch(rf"(?:the )?{initials} (?:web ?site|careers? (?:site|page|web ?site))", norm(o))]
     if not sites:  # no website among them, but the employer itself (ASML's "ASML", nightly live check Oct 11)
         # (its whole name, never a word of it: "Texas" isn't Texas Instruments)
         sites = [o for o in options if norm(o) in names]
     return sites[0] if len(sites) == 1 else None
+
+
+# Two letters that are a word or a place's short form too: never read as an employer's initials
+_NOT_INITIALS = {"ad", "ai", "az", "bc", "ca", "co", "dc", "go", "hr", "it", "my", "no", "ny", "on", "or", "pr", "tv",
+                 "uk", "us"}
 
 
 # Employers' first words that are everyday or places' words too: an answer that has one doesn't name the employer
@@ -7376,6 +7389,16 @@ def keeps_the_pick(prof: Profile, label: str, box: dict) -> bool:
     """Is a card's answer one this application must be given as picked: any how-heard one, which the general answer,
     or another employer's rules for picks, would otherwise be read instead of?"""
     return _asks_how_heard(label, listed=True)
+
+
+def heard_as_saved(prof: Profile, label: str, shown: str, job: dict | None) -> bool:
+    """Is what a how-did-you-hear box shows what the desk itself would pick, from this one choice, for the person's
+    saved answer (their general one, or one they picked before)?"""
+    general = _general_heard(prof)
+    if not general or not _asks_how_heard(label, listed=True):
+        return False
+    return choose_option(general, [shown]) is not None or _own_website(general, [shown], job or {}) is not None \
+        or picked_before(heard_wordings(prof, label, job), [shown], job or {}, general) is not None
 
 
 def heard_wordings(prof: Profile, label: str, job: dict | None) -> list[str]:
