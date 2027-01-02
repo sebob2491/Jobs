@@ -486,7 +486,9 @@ class Autopilot:
             record["how"] = "The desk's job list couldn't be read just now."
             self._write(record)
             return
-        rows = state["listings"]
+        # (none on a server left alone after "too many requests": not taken, so not counted)
+        rows = [r for r in state["listings"]
+                if not self.desk.applier.server_held(str(r.get("apply_url") or r.get("url") or ""))]
         record["found"] = len(rows)
         # (from here the desk's loop is let go between the pieces, so the page and its buttons answer while it picks;
         # Desk.apply and why_not ask again of each job what may have changed meanwhile)

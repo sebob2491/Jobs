@@ -3999,3 +3999,10 @@ def test_the_persons_own_press_on_the_page_as_it_is_looked_over_goes_alone(srv, 
     r = one_pass(srv, a, {f"{STEP}/apply/1": page}, [], lambda: a.enqueue(one, submit=True, by=who),
                  after=lambda: srv.browser._ctx.route(f"{STEP}/save", slow))
     assert len(posts) == 1 and r.need == "check_submit" and "You pressed its" in r.reason, (posts, r.reason, r.log)
+
+
+def test_no_new_job_is_taken_on_a_server_that_said_too_many_requests(auto, monkeypatch):
+    # (a real desk's Workday: its server answered 429, and every job queued there after met the same)
+    monkeypatch.setattr(auto.applier, "server_held", lambda url: "acme" in url, raising=False)
+    run(auto.autopilot.tick())
+    assert taken(auto) == ["Beta Fab"]

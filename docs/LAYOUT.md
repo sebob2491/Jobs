@@ -23,6 +23,9 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
   - `window.py`: the desk's own window: the person's Edge or Chrome started with the page's address and a size and
     nothing else (never the browser the desk fills forms in; `settings.desk_window: tab` opens a tab instead);
   - `autofill.py`: answers from the profile;
+  - `limited.py`: how long a server that answered "too many requests" is left alone (Workday by its numbered server,
+    others by exact host; 30 minutes, 2 hours, 6 hours, then the person), kept in `limited-sites.json`; the Applier
+    holds queued jobs by it (`_held_limited`, `_note_limit`) and autopilot takes none there (`server_held`);
   - `never.py`: what the desk never agrees to, ticks or presses for the person (one list, every path);
   - `review_check.py`: what holds an application back from "Submit for me" (the rules alone, no browser; the live
     check's values audit reads its review pages with the same ones), and `pipeline_sending.py`: the desk's look over
