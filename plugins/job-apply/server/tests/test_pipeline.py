@@ -12219,6 +12219,31 @@ def test_undo_puts_a_skipped_job_back_in_its_place_and_until_then_it_isnt_applie
     assert driven == [a, c, b] and applier.runs[b].status == "ready"
 
 
+def test_undo_of_a_skip_from_before_a_restart_gives_a_begun_job_its_card_back(srv):
+    """Undo on a job skipped before the desk restarted only changed the tracker's word ("Started"): no card, no
+    Carry on, nothing queued. A begun one gets its card, and nothing starts until the person's Carry on; one whose
+    Submit was pressed is for them to check; one never begun goes back to the list."""
+    begun, pressed, saved = (srv.add_job(url=f"https://example.com/jobs/{n}", title=f"Job {n}", company="Example Co")
+                             ["job"]["id"] for n in "abc")
+    srv.update_job(begun, status="in_progress")
+    srv.tracker().update(pressed, status="ready_to_submit", note="pressed Submit; no confirmation showed")
+    for job_id in (begun, pressed, saved):
+        srv.update_job(job_id, status="skipped")
+    applier = Applier(srv)  # (a desk begun since: it has no run for them)
+
+    r = run(applier.unskip(begun))
+    assert r is applier.runs[begun] and (r.status, r.need) == ("needs_you", "restarted"), applier.runs
+    assert "Carry on" in r.reason and "I submitted it myself" in r.reason and not r.submit
+    assert r.filled_again == "step"  # (whether a step's button sent it isn't known: what may send it stays theirs)
+    assert srv.get_job(begun)["job"]["status"] == "in_progress" and not applier.tasks
+    r = run(applier.unskip(pressed))
+    assert r is not None and r.need == "check_submit" and r.pressed_before and not applier.tasks
+    assert run(applier.unskip(saved)) is None and saved not in applier.runs
+    assert srv.get_job(saved)["job"]["status"] == "saved"
+    applier.resume(begun)
+    assert [j for _, j in applier.tasks] == [begun] and not applier.runs[begun].submit
+
+
 def test_undo_waits_for_the_step_the_job_was_skipped_in(srv, monkeypatch):
     """Skip pressed while the worker was still on the job (saving the page it paused on, say): an
     Undo straight after it put the job back while that step still ran, which could carry on in the

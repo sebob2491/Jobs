@@ -397,6 +397,10 @@ LET_GO_SAYS = (f"Let go after {QUEUE_STALE_DAYS} days waiting for you. Put it ba
                "filled again.")
 PUT_BACK_SAYS = ("You put it back. Press Carry on and the desk fills it in again up to its review page, for your "
                  "Submit.")
+# and on the card of a begun job whose Skip, from before the desk restarted, was undone: what it came to isn't known
+PUT_BACK_SINCE = ("You put it back. The desk has restarted since it was skipped, so if it may have gone in, check your "
+                  "email or the site first: if it did, press I submitted it myself. Otherwise press Carry on and it's "
+                  "filled in again up to its review page (nothing is sent).")
 # said on the review card of a job whose Submit the person pressed before the desk restarted (never carried over)
 SUBMIT_UNSENT = "Your Submit from before the desk restarted wasn't sent: press Submit again to send it."
 # what a ready job's card says was checked on its review page before it was called ready (Applier._unready)
@@ -4240,7 +4244,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """The person's Undo on a skipped job. The tracker gets back the status the job had before
         (its history keeps it), and the job goes back where it was: one the desk had begun goes back
         in the queue (at its place, if it was waiting there), opened again in a new tab when Skip
-        closed its own; one it hadn't, back to the list, unselected. Its log, notes and answers stay.
+        closed its own (or, skipped before the desk restarted, on its card for Carry on); one it
+        hadn't, back to the list, unselected. Its log, notes and answers stay.
         Undo never sends anything: the job goes back with Submit for me off for it (it stops at its
         review page for the person's Submit), and one sent or marked applied isn't queued again. A
         job that isn't skipped is left as it is."""
@@ -4263,7 +4268,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return self._put_back_let_go(job_id, run)
         before, place = self._before_skip.pop(job_id, (None, None))
         try:
-            return self._put_back(job_id, run, before, place)
+            return self._put_back(job_id, run, before, place) if run else self._put_back_since(job_id)
         finally:
             self._save_queue()
 
@@ -4284,6 +4289,23 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._log(card, "put back after it was let go")
         self._save_queue()
         return card
+
+    def _put_back_since(self, job_id: int) -> Run | None:
+        """Undo on a job skipped before this desk started: one begun gets its card again, and nothing is filled until
+        the person's Carry on (what may send it is then theirs to press); any other goes back to the list."""
+        t = self.srv.tracker()
+        job = t.get(job_id, with_description=False) or {}
+        sent = t.send_state(job_id) not in ("", "taken") or self._press_recorded(job) if job else False
+        if not sent and job.get("status") not in ("in_progress", "ready_to_submit") or job.get("status") in FINISHED:
+            return None
+        need = "check_submit" if sent else "restarted"
+        run = Run(job_id, job.get("title") or "", job.get("company") or "", status="needs_you", need=need, code=need,
+                  reason=RESTART_CHECK if sent else PUT_BACK_SINCE, pressed_before=sent, started=True,
+                  left_at_restart=True, filled_again="step", paused_at=time.time(), idle_since=self.clock())
+        self.runs[job_id] = run
+        self._note_letter(run)
+        self._log(run, "put back: it was skipped before the desk restarted")
+        return run
 
     def _put_back(self, job_id: int, run: Run | None, before: str | None, place: int | None) -> Run | None:
         """Undo's second half: the job back where it was before its Skip (unskip)."""
