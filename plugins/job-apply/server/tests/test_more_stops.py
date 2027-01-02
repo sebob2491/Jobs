@@ -131,7 +131,8 @@ def test_the_card_carries_the_suggestion(srv, job_apply_home):
 @pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
 def test_the_suggested_no_is_chosen_only_on_the_persons_press(srv, job_apply_home, monkeypatch):
     state = _stops_state(similar=False, options=["Select One", "Yes", "No"])
-    next(r["run"] for r in state["listings"] if r.get("run") and r["run"]["job_id"] == 1)["questions"][0]["suggest"] = "No"
+    mine = next(r["run"] for r in state["listings"] if r.get("run") and r["run"]["job_id"] == 1)
+    mine["questions"][0]["suggest"] = "No"
 
     async def go():
         async with _card(srv, monkeypatch, state) as (page, calls):
