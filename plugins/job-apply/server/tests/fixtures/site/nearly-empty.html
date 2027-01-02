@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Technician | Example Careers</title>
+<!-- Pages whose tab names the job and whose words don't, with no way in, that are not a posting drawn without its job.
+     ?described: the job's description, and how to apply in person. ?welcome: a greeting for those coming back.
+     ?region: a window asking where the person is. -->
+<header><nav><a href="#">Home</a> <a href="#">Our teams</a> <button type="button">Menu</button></nav></header>
+<main id="main"></main>
+<script>
+  const has = (word) => location.search.slice(1).split(/[=&]/).includes(word);
+  const main = document.getElementById('main');
+  if (has('described')) main.innerHTML = '<h1>About the role</h1><p>' + 'You will read drawings, run a lathe and keep the cell clean on second shift. '.repeat(4)
+    + '</p><h2>How to apply</h2><p>Bring your resume to the front desk at 12 Main St, Monday to Friday.</p>';
+  if (has('welcome')) main.innerHTML = '<h1>Welcome</h1><p>Returning candidates and employees, see the tabs above.</p>';
+  if (has('region')) main.innerHTML = '<h1>Careers</h1><div role="dialog" aria-modal="true" style="position:fixed;inset:20%;background:#fff">'
+    + '<h2>Choose your region</h2><p>Pick where you are to see this job.</p><button type="button">Americas</button><button type="button">Europe</button></div>';
+</script>

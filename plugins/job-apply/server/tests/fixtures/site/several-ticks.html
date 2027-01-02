@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Apply | Example Co</title>
+<!-- A form of no known job system that asks two questions taking several answers: a group of ticks and a list. -->
+<h1>Apply at Example Co</h1>
+<form onsubmit="event.preventDefault()">
+  <p><label for="fn">First Name *</label><input id="fn" required></p>
+  <fieldset><legend>Which shifts can you work? Select all that apply *</legend>
+    <label><input type="checkbox" name="shift" value="Days"> Days</label>
+    <label><input type="checkbox" name="shift" value="Swings"> Swings</label>
+    <label><input type="checkbox" name="shift" value="Nights"> Nights</label>
+  </fieldset>
+  <p><label for="tools">Which tools have you used? Check all that apply *</label>
+    <select id="tools" multiple required><option>Lathe</option><option>Mill</option><option>Press brake</option></select></p>
+  <button type="submit">Submit application</button>
+</form>

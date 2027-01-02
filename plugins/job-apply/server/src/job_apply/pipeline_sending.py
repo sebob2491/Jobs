@@ -29,6 +29,7 @@ from .browser_hands import Hands
 from .never import _never_for_them
 from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, folded_from_resume, its_file,
                            kept_resume, named, other_files, own_files, page_findings, profile_values, resume_asked,
+                           resume_must, resume_named,
                            sending_certifies, stand_in, _shows)
 
 if TYPE_CHECKING:
@@ -227,6 +228,9 @@ class LookedOver:
     left_out: dict[str, tuple[int, str]] = field(default_factory=dict)
     resume_asked: bool = False
     resume_in: bool = False
+    resume_step: str = ""  # the page that asked for a resume and showed none in
+    resume_must: bool = False  # a resume's own box, or a required "Add Resume" (review_check.resume_must)
+    resume_named: bool = False  # a page named a resume's file
     by_heading: str = ""  # a resume box one of its pages had only as a heading, by its label (_by_its_heading)
     resume_put: bool = False  # the desk put this job's resume in itself (the site may say it holds one ever after)
     # What the resume the desk put in was made of, where it's one the desk made (render.made_of); "" for one of theirs
@@ -421,8 +425,12 @@ class SendingMixin:
                 over.named = over.named or named(data, text, prof)
                 over.asked_who = over.asked_who or any(
                     _WHO.search(str(f.get("label") or "")) for f in fields if not f.get("aside"))
+                over.resume_named = over.resume_named or resume_named(text, str(prof.get("documents.resume") or ""))
                 if (wants := resume_asked(data, text)) is not None:
+                    over.resume_must = over.resume_must or not wants and resume_must(data)
                     over.resume_asked, over.resume_in = True, over.resume_in or wants
+                    if not wants:
+                        over.resume_step = pipeline._page_name(data)
             elif page == "account":  # (what the desk ticked there goes by the account's rules: as the page came)
                 came = []
                 for f in fields:
@@ -690,6 +698,7 @@ class SendingMixin:
             shown = await self.srv.browser.all_words(WORDS_READ)
             looks += _as_its_sent(data, shown)
             looks += [look for lost in run.went_in.emptied.values() for look in lost]
+            looks += [look for waiting in run.went_in.greyed.values() for look in waiting]
             if (gone := await self._gone(run, data, {})).matters():
                 looks += gone.looks()
             if signs := await self.srv.browser.unfilled_signature(data):  # (one the desk can't fill, nor see filled)

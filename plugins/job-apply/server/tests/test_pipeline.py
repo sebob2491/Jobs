@@ -8460,8 +8460,8 @@ def test_dont_wait_for_me_never_gives_one_jobs_late_code_to_the_next(srv, monkey
 
 def test_dont_wait_for_me_goes_on_past_a_sign_in_but_not_to_its_site(srv, job_apply_home, monkeypatch):
     """With "Don't wait for me" on, a sign-in (or a code only the person can read) waits on its card and the queue goes
-    on; a code the desk reads from the inbox itself holds it while it's looked for, and while the page it typed it into
-    settles; after that the switch lets go. A job left so keeps its site, not just its employer, and says so on the
+    on; a code the desk reads from the inbox itself never holds it, with the switch on or off, and one only the person
+    can read does while it's off. A job left so keeps its site, not just its employer, and says so on the
     cards it holds: another job there would try the same refused password. The person's own press still goes (the
     reviews of 0.3.240)."""
     a = Applier(srv)
@@ -8495,17 +8495,13 @@ def test_dont_wait_for_me_goes_on_past_a_sign_in_but_not_to_its_site(srv, job_ap
     signing_in.status = "needs_you"
 
     monkeypatch.setattr(Applier, "mail_login", lambda self: ("someone@example.com", "an-app-password"))
+    a.dont_wait = False
     a._pause(coded, "email_code", "The site emailed you a code.", code="email_code")
-    assert coded.blocking and not coded.left and a._blocker() is coded  # (its code read from the inbox)
-    a.set_dont_wait(True)
-    assert coded.blocking  # (turned on again: still read)
-    coded.mail_done, coded.desk_at = True, time.time()  # (its code typed by the desk: its page settling)
-    assert a._desk_reads_code(coded)
-    coded.desk_at -= pipeline.DESK_SETTLE + 1
-    assert not a._desk_reads_code(coded)
+    assert coded.left and not coded.blocking and a._blocker() is None  # (its code read from the inbox: let go)
     monkeypatch.setattr(Applier, "mail_login", lambda self: None)
     a.dont_wait = False
     a._pause(coded, "email_code", "The site emailed you a code.", code="email_code")
+    assert coded.blocking  # (only they can read it, and the setting says to wait)
     a.set_dont_wait(True)  # (and it lets go)
     assert coded.left and not coded.blocking and a._blocker() is None
 
@@ -10064,7 +10060,7 @@ def test_a_site_that_says_try_again_later_is_left_until_the_person_resumes(srv, 
             assert "says “Too Many Attempts. Try Again Later.” Leave this job for a while" in r.reason, r.reason
             assert r.log.count("clicked “Apply Now”") == 1  # not round again
             await r.page.evaluate("() => sessionStorage.setItem('waited', 'yes')")
-            applier.enqueue(job["id"], front=True)  # the person presses Resume
+            applier.resume(job["id"])  # the person presses Resume
             await until(lambda: r.need == "questions" or r.status == "ready")
             return r
         finally:
@@ -10249,6 +10245,9 @@ def test_a_code_that_comes_after_the_queue_went_on_is_still_used(srv, monkeypatc
               look_back=None, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if sent["yet"] else None
 
+    # (their codes come from two addresses: the other job never waits on this one's)
+    monkeypatch.setattr(Applier, "_mail_senders", lambda self, r: {
+        "careers.example.com" if r.company == "Example Fab" else "litho.example"})
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
 
     async def go():
@@ -10286,6 +10285,9 @@ def test_a_job_the_queue_went_on_without_carries_on_past_its_code_with_the_queue
               look_back=None, others=None, **more):
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if sent["yet"] else None
 
+    # (their codes come from two addresses: the other job never waits on this one's)
+    monkeypatch.setattr(Applier, "_mail_senders", lambda self, r: {
+        "careers.example.com" if r.company == "Example Fab" else "litho.example"})
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
 
     async def go():
@@ -19669,7 +19671,8 @@ def test_a_job_systems_tenant_and_an_employers_own_site_each_take_one_job_at_a_t
 
 def test_a_wait_on_an_emailed_code_holds_another_jobs_sign_in_until_its_code_is_in(srv, monkeypatch):
     """The inbox is one: a code meant for one job is never another's. While one job waits on its emailed code, a job
-    filled alongside it comes to its sign-in and waits there (nothing pressed, nothing emailed), and goes on once the
+    filled alongside it, whose mail comes from the same address, comes
+    to its sign-in and waits there (nothing pressed, nothing emailed), and goes on once the
     code from the inbox is in."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "MAIL_POLL_SECONDS", 0)
@@ -19682,6 +19685,7 @@ def test_a_wait_on_an_emailed_code_holds_another_jobs_sign_in_until_its_code_is_
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if sent["yet"] else None
 
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
+    monkeypatch.setattr(Applier, "_mail_senders", lambda self, r: {"careers.example.com"})
     b_url = "https://careers.other-litho.example/apply/2"
     waiting = srv.add_job(url=fixture_url("site/verify-email.html") + "?code", title="FSE",
                           company="Example Fab")["job"]
@@ -20279,6 +20283,7 @@ def test_a_password_reset_isnt_called_overdue_while_its_mail_couldnt_be_read(srv
     tab = SimpleNamespace(is_closed=lambda: False, url="https://c.example/reset")
     jobs = [srv.add_job(url=f"https://{n}.example/job", title="FSE", company=n.title())["job"]["id"]
             for n in ("c", "b")]
+    monkeypatch.setattr(Applier, "_mail_senders", lambda self, r: {"example"})  # (one sender emails both)
     applier = Applier(srv)
 
     async def not_past(r):
