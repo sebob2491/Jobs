@@ -5808,10 +5808,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         opens it again. One pass, which raises no window; each tab only where it's surely nothing of the person's and
         nothing in progress (_may_put_away, and the tab itself looked at: whatever can't be told keeps it), and closed
         under the browser's lock, so never in the middle of a press."""
-        if self.updating or self._in_round():
+        waiting = [r for r in self.runs.values() if r.status == "needs_you" and r.page is not None]
+        if self.updating or self._in_round() or len(waiting) <= STOPPED_TABS_KEPT:
             return
-        stopped = sorted((r for r in self.runs.values() if r.status == "needs_you" and r.page is not None
-                          and not self.srv.browser.lost(r.page)), key=lambda r: r.paused_at, reverse=True)
+        stopped = sorted((r for r in waiting if not self.srv.browser.lost(r.page)), key=lambda r: r.paused_at,
+                         reverse=True)
         closed = False
         for run in stopped[STOPPED_TABS_KEPT:]:
             try:
