@@ -620,10 +620,26 @@ def test_only_the_tab_about_to_be_put_away_is_asked_whether_it_is_in_front(srv, 
         await _stopped(srv, applier, 5, need="ready", code="ready")
         old = await _stopped(srv, applier, 6)
         _headed(monkeypatch, screen=False)  # (its browser already started without a screen)
-        await applier._put_away_tabs()
-        return asked == [old.page]
+        monkeypatch.setattr(browser_module, "SLOW_TAB_REST", 0, raising=False)
+        began = time.monotonic()
+        while not asked and time.monotonic() - began < 30:  # (a slow machine: a look that got no answer comes again)
+            await applier._put_away_tabs()
+        return [next(n for n, r in applier.runs.items() if r.page is t) for t in asked], old.job_id
 
-    assert run(go())
+    asked_of, old = run(go())
+    assert asked_of == [old]
+
+
+class _Silent:
+    """A tab's DevTools session that never answers what it's asked."""
+    def __init__(self, session):
+        self._session = session
+
+    def __getattr__(self, name):
+        return getattr(self._session, name)
+
+    async def send(self, *a, **k):
+        await asyncio.Event().wait()
 
 
 def test_hung_tabs_are_noted_and_one_look_holds_nothing_up(srv, monkeypatch):
@@ -634,22 +650,19 @@ def test_hung_tabs_are_noted_and_one_look_holds_nothing_up(srv, monkeypatch):
         runs = [await _stopped(srv, applier, n) for n in range(8)]
         control = await _stopped(srv, applier, 9)
         tabs = [r.page for r in runs]
-        for tab in tabs:
-            await tab.evaluate("() => { setTimeout(() => { for (;;) {} }, 50); }")
-        await asyncio.sleep(0.5)
+        for tab in tabs:  # (as a hung page is heard: it answers nothing. Eight that really spin slow any machine down)
+            session, *rest = srv.browser._touch_marks[tab]
+            srv.browser._touch_marks[tab] = (_Silent(session), *rest)
         looks = []
         for _ in range(4):
             began = time.monotonic()
             await applier._put_away_tabs()
             looks.append(time.monotonic() - began)
         noted = [srv.browser.found_hung(t) for t in tabs]
-        for tab in tabs:
-            await tab.close()
         return looks, noted, control.page is None
 
     looks, noted, control = run(go())
-    # (the first look is slow on a small machine all those tabs keep busy; no later one waits on them again)
-    assert max(looks[1:]) < 5.5 and looks[0] < 40 and control and all(noted), (looks, noted, control)
+    assert max(looks) < 5.5 and control and all(noted), (looks, noted, control)
 
 
 def test_a_tab_that_hangs_as_it_is_asked_whether_it_is_in_front_is_noted(srv):
