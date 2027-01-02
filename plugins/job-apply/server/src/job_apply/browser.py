@@ -38,8 +38,9 @@ from playwright.async_api import (
 
 from . import config, desk_link, tally
 from .ats import detect_ats
-from .autofill import (asks_citizenship_status, choose_option, choose_place, date_form, is_empty_value, names_a_status,
-                       norm, parse_date, polarity, row_says, still_says)
+from .autofill import (_NOT_THEIR_SITE, _SITE_WORDS, _own_website, asks_citizenship_status, choose_option,
+                       choose_place, date_form, is_empty_value, is_own_site, names_a_status, norm, parse_date,
+                       picked_before, polarity, row_says, still_says)
 from .browser_blocks import BlocksMixin
 from .browser_dates import DatesMixin, Unread, date_shown
 from .browser_lock import LockMixin
@@ -474,7 +475,7 @@ def _bare_choice(text: str) -> str:
 
 
 def _inner_choice(value: Any, picked: str, inner: list[str], names: bool = False,
-                  no_status: bool = False, major: str = "") -> str | None:
+                  no_status: bool = False, major: str = "", field: dict | None = None) -> str | None:
     """The choice to pick in the list a choice opened: the answer, if it's there; else the one named as
     the choice picked; else the only one (Workday's "<employer> website ›" opens a list of one, named
     alike: live test 2, issue #112, note 15)."""
@@ -494,7 +495,29 @@ def _inner_choice(value: Any, picked: str, inner: list[str], names: bool = False
     alike = [o for o in inner if picked_name and picked_name in norm(_bare_choice(o))]
     if len(inner) == 1 and alike:
         return alike[0]
-    return _general_heard_entry(value, inner, picked)
+    return _general_heard_entry(value, inner, picked, field)
+
+
+def _heard_choice(field: dict | None, value: Any, options: list[str]) -> str | None:
+    """A how-did-you-hear list's choice in this site's words, for a box marked with the employer asking
+    (`employer`): the employer's own site, as the person's "Company website" means it, else a choice the person
+    picked before (`wordings`), word for word alone."""
+    if not field or not field.get("employer"):
+        return None
+    own = _own_website(value, options, {"company": field["employer"]})
+    if own is not None:
+        return own
+    bare = {_bare_choice(o): o for o in options}
+    said = picked_before(field.get("wordings") or [], list(bare), {"company": field["employer"]},
+                         str(field.get("general") or ""))
+    return bare[said] if said is not None else None
+
+
+def _heard_key(value: Any) -> str:
+    """A general how-heard answer, as the lists below name it: "Corporate Website" is "Company website"."""
+    said = norm(value)
+    own = r"(?:company|corporate|employer)(?: s)? (?:web ?site|site|careers? (?:site|page|website))"
+    return "company website" if re.fullmatch(own, said) else said
 
 
 # Setup's common question about how the person hears of jobs gives a general answer ("Job board", "Friend or family",
@@ -511,7 +534,8 @@ _GENERAL_HEARD = {
     "friend or family": re.compile(r"^(?:friends?(?: and| or)? family(?: members?)?|family(?: and| or)? friends?"
                                    r"|(?:personal|friend) referral)$"),
     "company website": re.compile(r"^(?:[a-z0-9]+ ){0,3}(?:careers? (?:site|page|website|portal)|company (?:web ?site"
-                                  r"|careers? (?:site|page|website))|(?:company|our) web ?site)$"),
+                                  r"|careers? (?:site|page|website))|(?:company|our) web ?site)$"
+                                  r"|^corporate web ?site$"),
     "other": re.compile(r"^other$"),
 }
 # (and the one group of a list's top level such an answer belongs in, where no choice names the answer: a label
@@ -524,23 +548,45 @@ _GENERAL_HEARD_GROUP = {
 }
 
 
-def _general_heard_group(value: Any, options: list[str]) -> str | None:
+def _general_heard_group(value: Any, options: list[str], field: dict | None = None) -> str | None:
     """The one group of a list's top level that a general how-heard answer belongs in."""
-    rule = _GENERAL_HEARD_GROUP.get(norm(value))
+    rule = _GENERAL_HEARD_GROUP.get(_heard_key(value))
     if rule is None:
         return None
-    hits = [o for o in options if rule.search(norm(_bare_choice(o))) and not _BOARDS.search(norm(_bare_choice(o)))]
+    hits = [o for o in options if rule.search(norm(_bare_choice(o))) and not _BOARDS.search(norm(_bare_choice(o)))
+            and (_heard_key(value) != "company website" or _nobodys_site(o, field))]
     return hits[0] if len(hits) == 1 else None
 
 
-def _general_heard_entry(value: Any, inner: list[str], picked: str = "") -> str | None:
+def _site_group(value: Any, options: list[str]) -> str | None:
+    """The one group that may hold the employer's own site, by a website's name with a job board's words
+    ("Website / Job Board Posting"): opened for its entries, never itself the answer."""
+    if not is_own_site(value):
+        return None
+    sites = [o for o in options if re.search(r"\bweb ?site\b", norm(o)) and not _NOT_THEIR_SITE.search(o)
+             and set(norm(o).split()) <= _SITE_WORDS]
+    return sites[0] if len(sites) == 1 else None
+
+
+def _nobodys_site(option: str, field: dict | None) -> bool:
+    """A website no one else's by its words: never an association's; and where the employer asking is known (its own
+    site is read by _heard_choice), only words that name no one, so never another employer's careers page."""
+    if _NOT_THEIR_SITE.search(_bare_choice(option)):
+        return False
+    return not (field or {}).get("employer") or set(norm(_bare_choice(option)).split()) <= _SITE_WORDS
+
+
+def _general_heard_entry(value: Any, inner: list[str], picked: str = "", field: dict | None = None) -> str | None:
     """The entry of a group that is the person's general how-heard answer, where exactly one is: a bare "Other" for
     "Job board" only inside a group that is itself a plain job board's."""
-    key = norm(value)
+    if (theirs := _heard_choice(field, value, inner)) is not None:
+        return theirs
+    key = _heard_key(value)
     rule = _GENERAL_HEARD.get(key)
     if rule is None:
         return None
-    hits = [o for o in inner if rule.search(norm(_bare_choice(o))) and not _BOARDS.search(norm(_bare_choice(o)))]
+    hits = [o for o in inner if rule.search(norm(_bare_choice(o))) and not _BOARDS.search(norm(_bare_choice(o)))
+            and (key != "company website" or _nobodys_site(o, field))]
     if not hits and key == "job board" and _GENERAL_HEARD["job board"].search(norm(_bare_choice(picked))) \
             and not _BOARDS.search(norm(_bare_choice(picked))):
         hits = [o for o in inner if norm(_bare_choice(o)) == "other"]
@@ -698,8 +744,11 @@ def _choose(text: str, options: list[str], field: dict, exact_only: bool = False
         place = choose_place(text, options, field["near"])
         if place is not None:
             return place
-    return choose_option(text, options, exact_only=exact_only, names=bool(field.get("names")),
-                         major=str(field.get("major") or ""))
+    choice = choose_option(text, options, exact_only=exact_only, names=bool(field.get("names")),
+                           major=str(field.get("major") or ""))
+    if choice is None and field.get("employer"):  # (a how-heard list: the employer's own site, in its words)
+        choice = _own_website(text, options, {"company": field["employer"]})
+    return choice
 
 
 def questions_shown(fields: list[dict]) -> str:
@@ -735,13 +784,34 @@ class PickedAGroup(ValueError):
         self.entries = entries
 
 
+def plain_error(error: str, listed: bool = False) -> str:
+    """A box's refusal as the page says it: never an error's name or a list in code. `listed`: the card shows the
+    site's list to pick from."""
+    kind, colon, said = error.partition(": ")
+    if not colon or not re.fullmatch(r"[A-Z][A-Za-z]*", kind) or not kind.endswith(("Error", "Match", "Group",
+                                                                                     "Closed", "Open", "Refused")):
+        return error  # (already in words)
+    where = "pick one from the list" if listed else "choose it in the desk's browser window"
+    if kind == "PickedAGroup":
+        return f"that choice opens a list of its own: {where}"
+    if kind == "NoMatch" or re.search(r"doesn't match any|nothing in its list matched", said):
+        return f"the site's list has no such choice: {where}"
+    if kind in ("ValueError", "PermissionError", "DateRefused", "DateLeft"):
+        return re.sub(r":? ?[\[{].*$", "", said) or "it didn't take the answer"
+    if kind == "KeyError":
+        return "the page changed before this box was filled"
+    if kind == "TimeoutError":
+        return "this box didn't respond in time"
+    return "the desk couldn't fill this box"
+
+
 class NoMatch(ValueError):
     """The answer isn't among the list's suggestions. The list is carried: one that drew its choices late
     wasn't read when the answer was chosen (Workday's "How Did You Hear About Us?", issue #112, note 27), and
     the answer is chosen again among them."""
 
-    def __init__(self, text: str, entries: list[str]) -> None:
-        super().__init__(f"{text!r} doesn't match any suggestion: {entries[:30]}")
+    def __init__(self, text: str, entries: list[str], among: str = "suggestion") -> None:
+        super().__init__(f"{text!r} doesn't match any {among}: {entries[:30]}")
         self.entries = entries
 
 
@@ -922,6 +992,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         # the entries a list's group opened (by the site and the list's label: entry -> group), so an entry the
         # person picked from them is picked inside its group (_type_and_pick)
         self._groups: dict[tuple[str, str], dict[str, str]] = {}  # (_groups_key's: the site, its list's label)
+        self._groups_read = False  # (kept in the desk's folder, list_groups.json, for the next run: _known_groups)
         self.tab_jobs: dict[Page, int] = {}  # the job each tab was opened for
         # the tabs closed that had sent their site something: when the last of it went, the tabs of its line, and
         # whether one of them was the desk's own (_closed, sent_beside)
@@ -2106,6 +2177,9 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                             field = {**field, "names": True}
                         if item.get("major"):  # a degree: what it's in, so that one of another field isn't picked
                             field = {**field, "major": item["major"]}
+                        if item.get("employer"):  # a how-heard list: its choices in this employer's words
+                            field = {**field, "employer": item["employer"], "wordings": item.get("wordings") or [],
+                                     "general": item.get("general") or ""}
                         if item.get("near"):  # an address part: the rest of the address, for a place lookup
                             field = {**field, "near": item["near"]}
                         if item.get("pick_only"):  # a self-identification answer: picked from the list, never typed

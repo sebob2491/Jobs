@@ -1460,6 +1460,12 @@ EXTRACT_JS = r"""
     // the browser's own reading of a required box, read silently (its validity: never checkValidity() or
     // reportValidity(), which tell the page): still empty ("missing"), or holding what its own rules refuse, in a form
     // whose sending the browser checks ("bad": not one that turns the checks off, nor a box in no form)
+    // (a choice the desk's press left selected and couldn't take out: not an answer, and the box is wrong)
+    const wrong = el.getAttribute('data-ja-wrong');
+    if (wrong && typeof f.value === 'string' && (f.value === wrong || f.value.split(', ').includes(wrong))) {
+      f.value = '';
+      f.invalid = true;
+    } else if (wrong) el.removeAttribute('data-ja-wrong');  // (the box shows something else now: no mark)
     const validity = (native || standIn || el).validity;
     if (f.required && validity && !f.disabled && !f.readonly) {
       // (only where the value read here agrees: an upload widget empties its box once the file is sent, its name shown

@@ -5117,6 +5117,7 @@ function rememberedRow(a, i) {
   const shown = !a.private || rememberedShown.has(a.id);
   const words = a.private ? rememberedShown.get(a.id) || "" : answerWords(a.answer);
   const at = (a.at ? `<p class="s">Only at ${esc(a.at)}</p>` : "")
+    + (a.picked !== undefined ? `<p class="s">${a.picked ? `Picked at ${esc(a.picked)}` : "Picked at an employer not recorded"}</p>` : "")
     + (a.matched ? `<p class="s">Matched to: \u201c${esc(a.matched)}\u201d</p>` : "");
   let value, acts;
   if (rememberedEdit && rememberedEdit.id === a.id) {

@@ -50,24 +50,39 @@
   // ?slow[=ms]: the list is drawn that long after the prompt is opened (it comes from the server)
   // ?groups=hourly: setup's general answers ("Job board", "Friend or family") are said otherwise inside its groups
   // (the owner's Workday stop, Dec 13)
+  // ?groups=site: setup's "Company website" as a group "Corporate Website" holding "ExampleMarket.com/careers"
   // &topsearch: a search finds the top level's names only, never an entry inside a group (Hitachi's, run 112)
+  // &plain=NAME: a top-level choice NAME that opens nothing (a plain choice, ticked again to untick it), with the
+  // site's own delete on its pill (&charm=ms: its delete button too, which takes that long); &nodel: a pill it can't be taken out by; &echo: the list then shows NAME alone
+  const plain = new URLSearchParams(location.search).get('plain');
+  const nodel = location.search.includes('nodel');
+  const echo = location.search.includes('echo');
   const staffing = location.search.includes('groups=staffing');
   const employer = location.search.includes('groups=employer');
   const hourly = location.search.includes('groups=hourly');
+  const site = location.search.includes('groups=site');
   const topsearch = location.search.includes('topsearch');
   const slow = new URLSearchParams(location.search).has('slow')
     ? Number(new URLSearchParams(location.search).get('slow')) || 1500 : 150;
   const board = ['CareerBuilder', 'Company Career Site', 'DICE', 'Glassdoor', 'Indeed', 'LinkedIn'];
-  const groups = hourly ? {'Job Boards': ['Indeed', 'LinkedIn', 'Other'],
+  const groups = site ? {'Corporate Website': ['ExampleMarket.com/careers'], 'Job Boards': ['Indeed', 'LinkedIn']}
+    : hourly ? {'Job Boards': ['Indeed', 'LinkedIn', 'Other'],
                            'Friends & Family': ['Employee Referral', 'Friend/Family']}
     : staffing ? {'Website / Job Board Posting': board}
     : employer ? {'Job Board': ['Indeed', 'LinkedIn'], 'Acme website': ['Acme website']}
     : {'Job Board': ['Indeed', 'LinkedIn'], 'Social Media': ['Facebook', 'X'],
        'Company Website': ['Company Website']};  // Onto's "ONTO Website" holds "ONTO Website"
-  const topLevel = hourly ? ['Job Boards', 'Friends & Family'] : staffing ? ['Agency', 'Employee Referral', 'Website / Job Board Posting']
+  const topLevel = site ? ['Corporate Website', 'Digital Advertising', 'Job Boards', 'Personal Connection'] : hourly ? ['Job Boards', 'Friends & Family'] : staffing ? ['Agency', 'Employee Referral', 'Website / Job Board Posting']
     : employer ? ['Advertisement', 'Acme website', 'Job Board']
     : ['Advertisement', 'Company Website', 'Job Board', 'Social Media'];
-  const sources = hourly ? ['Indeed', 'LinkedIn', 'Other', 'Employee Referral', 'Friend/Family']
+  if (plain) {
+    delete groups[plain];
+    if (!topLevel.includes(plain)) topLevel.push(plain);
+    if (plain !== 'Corporate Website' && topLevel.includes('Corporate Website')) {
+      topLevel.splice(topLevel.indexOf('Corporate Website'), 1);
+    }
+  }
+  const sources = site ? ['ExampleMarket.com/careers', 'Indeed', 'LinkedIn'] : hourly ? ['Indeed', 'LinkedIn', 'Other', 'Employee Referral', 'Friend/Family']
     : staffing ? ['Agency', 'Employee Referral', ...board]
     : employer ? ['Advertisement', 'Acme website', 'Indeed', 'LinkedIn']
     : ['Advertisement', 'Company Website', 'Indeed', 'LinkedIn', 'Facebook', 'X'];
@@ -80,19 +95,37 @@
       const opt = document.createElement('div');
       opt.setAttribute('role', 'option');
       opt.innerHTML = '<div data-automation-id="promptOption" data-automation-label="' + it + '">' + it + '</div>';
-      opt.addEventListener('click', () => (groups[it] && !inGroup ? setTimeout(() => show(groups[it], true), 100) : pick(it)));
+      opt.addEventListener('click', () => (groups[it] && location.search.includes('shy') && !window.shied ? (window.shied = true, popup.hidden = true) : groups[it] && !inGroup ? setTimeout(() => show(groups[it], true), location.search.includes('slowgroup') ? 3000 : 100) : pick(it)));
       popup.appendChild(opt);
     }
     popup.hidden = false;
     document.getElementById('ms-source').after(popup);
   }
+  function none() {
+    chosen.innerHTML = '';
+    document.querySelector('#ms-source [data-automation-id="promptAriaInstruction"]').textContent = '0 items selected';
+  }
   function pick(it) {
+    const had = chosen.querySelector('[data-automation-id="promptOption"]');
+    if (plain && had && had.textContent === it) return none();
     chosen.innerHTML = '<ul data-automation-id="selectedItemList" role="listbox"><li role="presentation">'
       + '<div data-automation-id="selectedItem" role="option" aria-label="' + it + ', press delete to clear value.">'
       + '<p data-automation-id="promptOption">' + it + '</p></div></li></ul>';
     document.querySelector('#ms-source [data-automation-id="promptAriaInstruction"]').textContent = '1 item selected, ' + it;
     input.value = '';
     popup.hidden = true;
+    const pill = chosen.querySelector('[data-automation-id="selectedItem"]');
+    pill.tabIndex = -1;
+    if (!nodel) pill.addEventListener('keydown', (e) => { if (e.key === 'Delete') none(); });
+    const charm = new URLSearchParams(location.search).get('charm');
+    if (charm !== null) {
+      const x = document.createElement('div');
+      x.setAttribute('data-automation-id', 'DELETE_charm');
+      x.style.cssText = 'display:inline-block;width:16px;height:16px;background:red';
+      x.addEventListener('click', () => setTimeout(none, Number(charm)));
+      pill.appendChild(x);
+    }
+    if (plain && echo) setTimeout(() => show([it], true), 100);
   }
   input.addEventListener('click', () => setTimeout(() => show(topLevel), slow));
   input.addEventListener('keydown', (e) => {

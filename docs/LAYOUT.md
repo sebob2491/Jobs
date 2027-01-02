@@ -142,6 +142,10 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
   job's own requirements, consents to a talent community, texts, calls or marketing, an ID number, a legal waiver)
   stays. A new yes or no question is `plain` (a kept Yes never picks "Yes, and ...", nor answers a label with a note
   in it), and a common answer is never given under another person's section.
+- How-heard picks: `answers.yaml` keeps each under its question, other employers' and unmarked ones in `earlier`
+  (`config.save_answer`; `autofill.heard_wordings` reads which may be tried where, as RULES.md "Remembered answers"
+  says). `list_groups.json` in the desk's folder keeps which group of a site's list each entry was seen in
+  (`browser_menus._learn_group`), so a picked entry is found inside its group on a later run; safe to delete.
 - `data/job_kinds.yaml`: the kinds of hourly work (store, grocery, food, warehouse...) and each kind's job titles: the
   title ideas of the desk's "What and where" window, and the titles added for the kinds a person chose
   (`preferences.job_kinds`). Shipped with the plugin only, never in a list-updates pack. A title added for a chosen

@@ -3682,7 +3682,8 @@ class Desk:
                     if kept_keys is not None:
                         kept_keys.add(question_key(label))
                     self._remembered_here(run, question_key(label), its)
-                    if kept == value and not (its or {}).get("twin"):
+                    if kept == value and not (its or {}).get("twin") \
+                            and not (prof is not None and autofill.keeps_the_pick(prof, label, card_box)):
                         run.once.pop(question_key(label), None)  # an earlier answer for this application only
                         continue
                     # (remembered in its general form: this application gets the choice as picked, which a

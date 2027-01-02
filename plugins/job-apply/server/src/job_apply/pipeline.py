@@ -59,9 +59,10 @@ from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, asks_citiz
 from .browser_hands import Hands
 from .browser_tabs import doc_status, limited_at, sent_since
 from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATION_RE, SUBMIT_RE, ChallengeOver,
-                      SubmitBlocked, TabClosed, _accepts_cookies, _bounded, _Hung, _cookie_setting, at_press,
+                      NoMatch, PickedAGroup, SubmitBlocked, TabClosed, _accepts_cookies, _bounded,
+                      _Hung, _cookie_setting, at_press,
                       confirmations, decided_on, declines_cookies, final_text, may_accept_cookies, page_read,
-                      questions_shown)
+                      plain_error, questions_shown)
 from .never import (ANYWHERE, CALLS_OR_TEXTS, EMAILS, FUTURE_ROLES, GATE_OWN, GATE_PAGE, MAIL, NEVER,
                     PARAGRAPH_WORDS, PRECISE, _never_for_them, says_at_will, without_at_will)
 from .pipeline_accounts import AccountsMixin, account_known, note_account
@@ -2296,6 +2297,8 @@ class Run:
                                 # (the person's answers for this application alone, as typed on its card: never sent
                                 # to the page, which has no use for them, on every poll of the state)
                                 "once", "once_page", "once_boxes", "once_held", "remembered", "ids_typed")},
+                "questions": [{**q, "error": plain_error(str(q["error"]), bool(q.get("options")))} if q.get("error")
+                              else q for q in self.questions],
                 # (its try by itself after the site's error, on its card alone: Try now; and a try called off where its
                 # tab said it went in: I submitted it myself first)
                 "retry_at": self.retry_at if self.status == "needs_you" else 0.0,
@@ -13472,7 +13475,9 @@ def _code_only_submit(data: dict[str, Any]) -> dict[str, Any] | None:
 
 def _error_said(e: BaseException) -> str:
     """An error, as the job's log says it: its kind and its first line (a browser's has a call log after)."""
-    return f"{type(e).__name__}: " + (str(e).strip().splitlines() or [""])[0][:200]
+    said = f"{type(e).__name__}: " + (str(e).strip().splitlines() or [""])[0][:200]
+    # (a list's refusal, in words: never an error's name or a list in code on the page)
+    return plain_error(said) if type(e) in (ValueError, NoMatch, PickedAGroup) else said
 
 
 def _stop_mark(data: dict[str, Any], text: str) -> tuple:

@@ -242,6 +242,10 @@ class FillingMixin:
                                        # (the group those are the entries of: the card says whose they are)
                                        **({"group": r["group"]} if r.get("group") else {})}
                       for r in out.get("results", []) if not r.get("ok") and r.get("id") in fields}
+            for r in out.get("results", []):
+                if r.get("group") and r.get("id") in fields:  # (a group's name is no answer: not kept as one)
+                    with contextlib.suppress(OSError, ValueError, LookupError):
+                        config.forget_group_pick(str(fields[r["id"]].get("label") or ""), r["group"], run.company)
             filled |= {by_id[f["id"]] for f in fills} - set(failed)
             for key in {by_id[f["id"]] for f in fills} - set(failed):
                 run.once_page.setdefault(key, here)
@@ -502,10 +506,12 @@ class FillingMixin:
         self._keep_heading(run)  # (before the resume goes in: a tab or a desk that ends midway forgets nothing)
         made, over, result = self.srv.browser.made_resumes, run.went_in.over, dict[str, Any]()
         made.pop(run.page, None)
+        cards = self.srv.CARD_KEYS.set({key: run.once_page.get(key) for key in run.once})
         try:
             result = await self.srv.autofill(job_id=run.job_id, answered=sorted(answered), **how, **(
                 {"asked_apart": {k: sorted(ids) for k, ids in run.remembered.items()}} if run.remembered else {}))
         finally:
+            self.srv.CARD_KEYS.reset(cards)
             # (one the page held already goes by what it was made of when it went in; so does one that may have gone in
             # as the fill failed)
             rows = [f for f in result.get("filled") or [] if f.get("from") == "documents.resume"]
