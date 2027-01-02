@@ -1789,6 +1789,7 @@ class Run:
     invalid_redone: bool = False  # the review page's invalid lists answered again from the profile (once a job)
     # steps the page emptied again after each fill, said on a card: gone on with after it, that's the person's word
     emptied_told: set[tuple[Any, ...]] = field(default_factory=set)
+    met_check: bool = False  # it has waited on a bot check (the site's error after one: _site_lap)
     checks_met: int = 0  # presses in a row not made for a CAPTCHA drawn just before them (Applier._check_met)
     review_retyped: set[str] = field(default_factory=set)  # boxes the review typed again (_shown_but_lost: once a box)
     # the step a fill last went over, and the boxes its plan left empty on purpose (a current job's end date):
@@ -2147,7 +2148,7 @@ class Run:
                                 "sending", "cut_short", "started", "pass_steps", "rounds", "resumes", "marked",
                                 "maybe_shown", "kept_replaced", "once_left", "opened_tabs", "letter_tried",
                                 "letter_text", "letter_wait", "asked_once", "skipped_on", "site_retries",
-                                "emptied_told", "checks_met", "sign_told", "sign_empty", "sends_refused",
+                                "emptied_told", "checks_met", "met_check", "sign_told", "sign_empty", "sends_refused",
                                 "refused_told",
                                 "fresh_retry", "retry_stop", "retry_mark", "no_retry", "retry_tabs", "email_step",
                                 "seen_sent", "refused_at", "restart_retry", "retry_on_start", "site_gave_up",
@@ -6537,6 +6538,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.pause_sig = _page_sig(seen) if seen else None
         run.entries_told = {}  # (the card that says a section is short sets it again, after this)
         run.status, run.need, run.reason, run.code = "needs_you", need, reason, code
+        run.met_check = run.met_check or need == "bot_check"
         run.wants_resume = ""  # (a stop for a missing resume says so after this)
         run.watch_for, run.looks_sent = None, ""  # (a stop that is watched says so after this: Applier._watch)
         # (the pass a watch carried on by itself, stopped again by the same on the same page: said by _watch, which
@@ -7204,8 +7206,32 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         f"didn't load.{gone} Press Carry on to try again, or open the posting in your own browser "
                         "to apply there.", code="site_unreachable")
             return _Then.STOP
-        if (lap.kind == "page" and not lap.data.get("fields") and not run.refreshed and run.page is not None
-                and _REFRESH_ASKED.search(lap.text)):
+        # (its error page with no form, whatever its header holds: a "Sign In" there isn't a sign-in to hand over)
+        broke = lap.kind != "bot_check" and not _app_fields(lap.data) and _REFRESH_ASKED.search(lap.text)
+        if broke and run.met_check:
+            # after a check on this job it's the site's refusal: never loaded again by the desk, nor tried again
+            await self._bring_forward(run)
+            if run.may_resend:
+                self._said_maybe_sent(run)
+                return _Then.STOP
+            self._pause(run, "stuck", f"{_cap(_site(run, lap.data))} showed an error after its check that you're a "
+                        "person (\u201cSomething went wrong\u201d). I haven't loaded the page again. Try later: press "
+                        "Carry on then, or open the posting in your own browser to apply there.", code="site_blocks")
+            run.no_retry = True
+            return _Then.STOP
+        if broke and run.refreshed:
+            # asked to refresh again after the one reload a job (Circle K's Workday, run 63: its Take Assessment
+            # step, reached again, said the same): the site's own trouble, said for what it is
+            await self._bring_forward(run)
+            if run.may_resend:
+                self._said_maybe_sent(run)
+                return _Then.STOP
+            self._pause(run, "stuck", f"{_cap(_site(run, lap.data))} said \u201cSomething went wrong\u201d again and "
+                        "asked for the page to be refreshed, and I had reloaded once already for this application. "
+                        "That's the site's own trouble: reload the page in the desk's browser window (now, or later "
+                        "if it still says so), then press Carry on.", code="site_went_wrong")
+            return _Then.STOP
+        if broke and run.page is not None:
             if run.may_resend:  # (what a press that may have sent it led to: a reload may send it again)
                 await self._bring_forward(run)
                 self._said_maybe_sent(run)
@@ -8896,16 +8922,6 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.reopened += 1
             await srv.open_application(job_id=run.job_id)
             return _Then.AGAIN
-        if run.refreshed and not data.get("fields") and _REFRESH_ASKED.search(text):
-            # asked to refresh again after the one reload a job (Circle K's Workday, run 63: its Take Assessment
-            # step, reached again, said the same), with no way on: the site's own trouble, said for what it is
-            await self._bring_forward(run)
-            self._pause(run, "stuck", f"{_cap(_site(run, data))} said \u201cSomething went wrong\u201d again and "
-                f"asked for "
-                        "the page to be refreshed, and I had reloaded once already for this application. That's the "
-                        "site's own trouble: reload the page in the desk's browser window (now, or later if it "
-                        "still says so), then press Carry on.", code="site_went_wrong")
-            return _Then.STOP
         if (run.opened_fresh and not ps.pressed and not ps.sign_ins and not ps.agreed and not ps.dismissed
                 and not run.seen_form and not run.start_reloaded and not run.hands_on and not run.pressed_before
                 and not run.refreshed and not run.load_reloaded and not run.accounts_tried
