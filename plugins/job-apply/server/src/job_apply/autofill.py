@@ -5475,16 +5475,22 @@ def _entry_slot(field: dict, prof: Profile) -> tuple[str, int, list[dict], str |
         return None  # (a step's other questions are the page's own)
     entries = profile_entries(prof, key)
     if attr == "major" and key == "education_history" and (shown := field.get("school_shown")):
-        # (the block's School box says which school it is, whatever its number: none of the profile's, or several, ask)
+        # (the block's School box says which school it is, whatever its number: none of the profile's, or several with
+        # more than one major, ask; the one school of a profile is the first block's, however the site writes its name)
         at = [i for i, e in enumerate(entries, 1)
               if e.get("school") and choose_option(str(e["school"]), [str(shown)], names=True) is not None]
-        n = at[0] if len(at) == 1 else 0
+        same = len({norm(entries[i - 1].get("major")) for i in at}) == 1
+        only = not at and n == len(entries) == 1 and not re.search(r"\bhigh school\b|\bged\b", norm(str(shown)))
+        n = at[0] if len(at) == 1 else n if same and n in at or only \
+            else at[0] if same else 0
     return key, n, entries, attr
 
 
 # A School box that names no school: its block's number still says which is meant
-_SCHOOL_NOT_LISTED = re.compile(r"(?:(?:my )?school (?:is )?)?(?:not (?:listed|found|in (?:the )?list)|other)"
-                                r"(?: school)?(?: (?:school )?not listed)?")
+_SCHOOL_NOT_LISTED = re.compile(r"(?:(?:my )?(?:school|university|college|institution) (?:is )?)?"
+                                r"(?:not (?:listed|found|(?:in|on) (?:the )?list)|unlisted|other)"
+                                r"(?: (?:school|university|college))?(?: (?:school )?not listed)?"
+                                r"|none of the above|n a|not applicable")
 
 
 def with_schools(fields: list[dict]) -> list[dict]:
@@ -5494,8 +5500,11 @@ def with_schools(fields: list[dict]) -> list[dict]:
         block = None if f.get("phenom") else _numbered_block(f)
         return block is not None and block[0] == "education_history" and _entry_attr(f, block[0]) == attr
 
-    shown = {str(f["section"]): str(f["value"]) for f in fields
-             if of_school(f, "school") and not is_empty_value(f.get("value"))
+    shown = {str(f["section"]): str(f["value"]) for f in reversed(fields)
+             if f.get("kind") in ("text", "combobox", "listbox", "select") and of_school(f, "school")
+             and not re.search(r"\b(?:type|kind|city|state|location|address|country|phone|graduate[d]?|attended)\b",
+                               norm(clean_label(f.get("label") or "")))
+             and not is_empty_value(f.get("value")) and norm(f["value"]) not in _UNLISTED_SCHOOL
              and not _SCHOOL_NOT_LISTED.fullmatch(norm(str(f["value"])))}
     return [{**f, "school_shown": shown[str(f["section"])]} if of_school(f, "major") and str(f["section"]) in shown
             else f for f in fields]
@@ -5695,6 +5704,8 @@ def entry_of(field: dict, prof: Profile) -> tuple[str, str] | None:
     key, n, entries, attr = slot
     if attr in ("start", "end") and norm(field.get("sublabel")) == "day":
         return None
+    if n == 0 and field.get("school_shown"):
+        return str(field["school_shown"]), "education"  # (no number: a school of theirs in words the profile hasn't)
     if not 0 < n <= len(entries):
         thing = "job" if key == "work_history" else "school"
         return f"{field.get('section')} (your profile has no {thing} {n})", "extra"

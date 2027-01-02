@@ -248,8 +248,34 @@ def test_a_field_of_study_goes_by_the_school_its_block_shows():
     for not_said in ("", "Other", "School not listed"):  # (the block's number, as before)
         assert _planned(_schools(not_said, not_said), prof) == ({"m1": "Business", "m2": "General Studies"}, [])
     assert _planned(_schools("Example Trade School", "Example State University"), prof) == ({"m2": "Business"}, ["m1"])
-    twice = Profile({"education_history": [_SCHOOLS[0], {**_SCHOOLS[0], "degree": "Master of Science"}]})
+    twice = Profile({"education_history": [_SCHOOLS[0], {**_SCHOOLS[0], "degree": "Master of Science",
+                                               "major": "Math"}]})
     assert _planned(_schools("Example State University"), twice) == ({}, ["m1"])
+
+
+def test_one_school_is_known_however_the_site_writes_it_and_twice_with_one_major():
+    one = Profile({"education_history": _SCHOOLS[:1]})
+    for shown in ("EXAMPLE ST UNIV", "Example State University - Main Campus", "Not on the list", "N/A", "Unlisted",
+                  "University not listed"):
+        assert _planned(_schools(shown), one) == ({"m1": "Business"}, []), shown
+    assert _planned(_schools("Another High School"), one) == ({}, ["m1"])  # (never the college's major)
+    twice = Profile({"education_history": [_SCHOOLS[0], {**_SCHOOLS[0], "degree": "Master of Science"}]})
+    assert _planned(_schools("Example State University", "Example State University"), twice) == (
+        {"m1": "Business", "m2": "Business"}, [])
+
+
+@pytest.mark.parametrize("label, kind, value", [
+    ("Did you graduate from this school?", "radio_group", "Yes"), ("I am still at this school", "checkbox", True),
+    ("School City", "text", "Phoenix"), ("Type of school", "select", "4 year")])
+def test_another_box_about_the_school_is_not_its_name(label, kind, value):
+    school, study = _schools("Example High School")
+    fields = [school, {**_box(label, "Education 1", kind), "id": "x", "value": value}, study]
+    assert autofill.with_schools(fields)[2]["school_shown"] == "Example High School"
+
+
+def test_a_school_the_profile_doesnt_know_is_named_and_never_called_an_extra_block():
+    fields = autofill.with_schools(_schools("Example Trade School", "Example State University"))
+    assert autofill.entry_of(fields[1], _prof()) == ("Example Trade School", "education")
 
 
 def test_both_studies_asked_on_one_card_are_each_kept_for_their_school(srv, job_apply_home):
