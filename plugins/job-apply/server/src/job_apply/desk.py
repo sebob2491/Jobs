@@ -39,7 +39,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import (autofill, autopilot, config, datapack, employers, employment, from_before, hand_over, history, indeed,
+from . import (agreements, autofill, autopilot, config, datapack, employers, employment, from_before, hand_over, history, indeed,
                letters, mailbox, never_reached, outcomes, pay, phone, picks, places, profile_setup, report,
                resume_local, same_job, similar, startup, vault, window, workplace)
 from . import desk_link
@@ -899,6 +899,9 @@ class Desk:
             r("/api/similar", self.similar_view),
             r("/api/before", self.from_before_view),
             r("/api/similar/decline", self.similar_decline_view, methods=["POST"]),
+            r("/api/terms", self.terms_view),
+            r("/api/agreements", self.agreements_view),
+            r("/api/agreements/forget", self.agreements_forget_view, methods=["POST"]),
             r("/api/answers", self.answers_view),
             r("/api/answers/{action}", self.answers_change_view, methods=["POST"]),
             r("/api/mail/test", self.mail_test_view, methods=["POST"]),
@@ -2461,6 +2464,40 @@ class Desk:
                 q.pop("similar", None)
         return JSONResponse({"ok": True})
 
+    async def terms_view(self, request: Request) -> Response:
+        """The whole terms of the boxes a job's card asks about ({job_id}), for the page alone to show: never part of
+        /api/state."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            job_id = int(request.query_params.get("job_id") or "")
+        except ValueError as e:
+            return self._bad(e)
+        run = self.applier.runs.get(job_id)
+        shown = [] if run is None or run.status != "needs_you" else [
+            {"label": t["label"], "text": t["text"]} for q in run.questions
+            if (t := run.terms.get(str(q.get("id")))) and (q.get("next_time") or q.get("held_line"))]
+        return JSONResponse({"terms": shown}, headers={"Cache-Control": "no-store"})
+
+    async def agreements_view(self, request: Request) -> Response:
+        """Your answers' terms agreed to for next time (agreements.py), newest first."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        return JSONResponse({"agreements": await asyncio.to_thread(agreements.listed)},
+                            headers={"Cache-Control": "no-store"})
+
+    async def agreements_forget_view(self, request: Request) -> Response:
+        """Forget one ({"id": an id /api/agreements gave}): its box is the person's again at once."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            body = await self._body(request)
+            if not await asyncio.to_thread(agreements.forget, str(body.get("id") or "")):
+                return JSONResponse({"error": "That one is already gone."}, status_code=404)
+        except (ValueError, OSError) as e:
+            return self._bad(e)
+        return JSONResponse({"ok": True})
+
     async def answers_view(self, request: Request) -> Response:
         """The Your answers page's Answers the desk remembers (config.remembered_answers), newest first. Asked by the
         page alone, never part of /api/state; an ID's value isn't in it (its answer
@@ -3472,10 +3509,24 @@ class Desk:
         before = self._from_before(run)
         problem = self._take_answers(run, answers)
         self._changed_here(run, answers, before)
+        self._agree_next_time(run, answers)
         self._go_on(run, {question_key(str(a.get("label") or "")) for a in answers
                           if a.get("value") not in (None, "")}, pressed=True)
         self.last_carried = self.carry_on_answered(but=job_id)  # (for answer_view's "carried")
         return problem
+
+    @staticmethod
+    def _agree_next_time(run: Any, answers: list[dict[str, Any]]) -> None:
+        """The person's own press of "Agree to these same terms next time" on a card, with their Yes to the box: its
+        terms' fingerprint kept (agreements.py). Only from the page's card: no tool of Claude's sends it."""
+        for a in answers:
+            if a.get("agree_next") is not True or str(a.get("value")) != "Yes":
+                continue
+            key = question_key(str(a.get("label") or ""))
+            for q in run.questions:
+                t = run.terms.get(str(q.get("id")))
+                if t and q.get("next_time") and key == question_key(q.get("label") or ""):
+                    agreements.add(t["place"], t["employer"], t["label"], t["sha"])
 
     def _from_before(self, run: Any) -> dict[str, str]:
         """The answers a card shows as answered from before, by their questions' keys."""

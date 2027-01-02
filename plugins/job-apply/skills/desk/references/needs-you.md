@@ -48,7 +48,9 @@
     existing information": buttons to upload a resume and to enter the information) isn't a
     notice: its "Enter information" is pressed and the form filled from the profile (never the
     site's reading of the resume, whose guesses could overstate it). Any other dialog over a form still
-    stops for the user, and cookie banners keep their own rule;
+    stops for the user, and cookie banners keep their own rule. On the card of a required
+    terms box left to the user, the page may offer **Agree to these same terms next time at** the employer: the user's
+    own tick, never yours to press or to answer for them;
   - a sign-up question a site won't go on without an answer to ("Would you like to receive emails about future
     opportunities?" Yes / No): with `settings.decline_sign_ups` (on unless the user turns it off under Settings,
     Applying: **Say No to marketing emails and texts when a site insists on an answer**) the desk picks the one plain No

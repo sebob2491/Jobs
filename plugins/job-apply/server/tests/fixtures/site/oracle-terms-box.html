@@ -9,7 +9,8 @@
 </style></head>
 <body>
 <!-- an Oracle site's first step with a required terms box whose label's link opens a window that already stands in the
-     page, hidden, after the box (a grocer's, made up; its words are the fixture's own). ?extra= adds a line to them -->
+     page, hidden, after the box (a grocer's, made up; its words are the fixture's own). ?extra= adds a line to them; ?framed=1 and ?second=1 make them
+     unreadable -->
 <h1>Job application form</h1>
 <div id="step">
 <form id="f" onsubmit="return false">
@@ -123,7 +124,12 @@ sq.addEventListener('click', (e) => { e.preventDefault(); model.accepted = !mode
 const dialog = document.querySelector('.oj-dialog');
 document.getElementById('legal-disclaimer-link').addEventListener('click', (e) => { e.preventDefault(); dialog.style.display = ''; });
 dialog.querySelector('button').addEventListener('click', () => { dialog.style.display = 'none'; });
-const extra = new URLSearchParams(location.search).get('extra');
+const asked = new URLSearchParams(location.search);
+// (?framed=1: a window that holds a frame; ?second=1: a second document, linked to another page)
+if (asked.get('framed')) dialog.appendChild(document.createElement('iframe'));
+if (asked.get('second')) document.getElementById('legalDisclaimerErrorMessage')
+  .insertAdjacentHTML('beforebegin', '<p><a href="rules.html">Hiring Policy</a></p>');
+const extra = asked.get('extra');
 if (extra) { const p = document.createElement('p'); p.textContent = extra; document.getElementById('more').append(p); }
 document.getElementById('next').addEventListener('click', () => {
   if (!model.accepted) { document.getElementById('legalDisclaimerErrorMessage').textContent = 'Agree to go on.'; return; }

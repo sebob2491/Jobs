@@ -1,0 +1,31 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Apply</title></head>
+<body>
+<!-- a site of no known job system (made up): the terms stand on the page above their required box. ?extra= adds a
+     line to them -->
+<h1>Apply to Example Fab</h1>
+<div id="step">
+<form onsubmit="return false">
+<label for="fn">First Name *</label> <input id="fn" required> <label for="ln">Last Name *</label> <input id="ln" required>
+<label for="em">Email Address *</label> <input id="em" type="email" required>
+<h2>Terms of your application</h2>
+<p>I authorize my past employers and the references I name to give the Company information about me.</p>
+<p>I understand that employment depends on my passing a background check after an offer is made.</p>
+<p>I understand that a false statement in my application may cost me the offer or the job.</p>
+<p>The Company may change its hiring practices and policies at any time, with or without notice.</p>
+<div id="more"></div>
+<label><input type="checkbox" id="agree" required> I agree to the terms above *</label>
+<button type="button" id="send">Submit</button>
+</form>
+</div>
+<script>
+const extra = new URLSearchParams(location.search).get('extra');
+if (extra) { const p = document.createElement('p'); p.textContent = extra; document.getElementById('more').append(p); }
+document.getElementById('send').addEventListener('click', () => {
+  const box = document.getElementById('agree'), email = document.getElementById('em').value;
+  if (!box.checked) return;
+  localStorage.setItem('sent', JSON.stringify({agreed: true, email}));
+  document.getElementById('step').innerHTML = '<h2>Thank you for applying</h2><p>Your application has been submitted.</p>';
+});
+</script>
+</body></html>

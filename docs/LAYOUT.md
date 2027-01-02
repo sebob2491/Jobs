@@ -114,6 +114,8 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     answered from before", each with its answer and Change): only what `autofill.resolve_field` finds, never what a card
     asks each time; it fills, keeps and gives nothing;
   - `learned.py`: the step buttons learned from the person's presses (`learned.json`).
+  - `agreements.py`: "Agree to these same terms next time" (`agreements.json`): a terms box's words assembled, their
+    fingerprint, and what keeps them the person's every time (RULES.md, Notices and attestations).
   - `formseen.py`: hashes of the forms the desk got through at each employer (`formseen.json`), so a desk-side stop can say the
     form has changed since.
 - `data/companies.yaml` is the default employer list (`semiconductor-az`), and

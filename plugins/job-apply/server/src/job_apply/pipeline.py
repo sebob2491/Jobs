@@ -39,7 +39,7 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator,
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
-from . import (autofill, config, formseen, from_before, history, mailbox, never_reached, report, similar, tally, vault)
+from . import (agreements, autofill, config, formseen, from_before, history, mailbox, never_reached, report, similar, tally, vault)
 from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
 from .systems import SYSTEMS
@@ -70,7 +70,7 @@ from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress,
                                SendingMixin, _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit,
                                lines_said, looks_said, step_numbers, own_press, things_said)
-from .review_check import (_NAMES_TERMS, A_CLAUSE, ABOUT_WHOLE, MAY_SEND_SAYS, Look, Put, at_will_alone, box_agrees,
+from .review_check import (_ACCOUNT_BOX as ACCOUNT_BOX_SAID, _NAMES_TERMS, A_CLAUSE, ABOUT_WHOLE, MAY_SEND_SAYS, Look, Put, at_will_alone, box_agrees,
                            from_the_box_before, goes_on_by, going_on_agrees, going_on_said, names_agreement,
                            only_at_will_above, signatures_in, takes_it_for_them,
                            waiver_above, window_agrees, words_above, yes_agrees, _shows)
@@ -2036,6 +2036,10 @@ class Run:
     # check's audit, which reads
     # them again (scripts/live_audit.py); never in public(): Claude and the desk's page have the log's line
     agreed: list[dict[str, Any]] = field(default_factory=list)
+    # The terms of each tick box left to the person that the desk could read whole, by the box's id: {"label", "text",
+    # "sha", "place", "employer"}. For the card's page route alone: never saved, never in public(), a log or a report
+    terms: dict[str, dict[str, str]] = field(default_factory=dict)
+    terms_ticked: set[str] = field(default_factory=set)  # boxes ticked from a kept agreement, each tried once
     # Filled at once with other jobs (settings.jobs_at_once): in a step that may email the person now (a sign-in, an
     # account, a password reset, an emailed code), which one job under way at a time is; the site its tab is on (a
     # job system's host, or an employer's own domain) and since when; and its place in the order the jobs began
@@ -2142,7 +2146,7 @@ class Run:
                                 "account_answers", "past_places", "ends_looked", "form_at", "left_wrong",
                                 "employer_mail", "others_mail", "went_in", "left_page", "begun_before",
                                 "cards_open", "cards_by_hand",
-                                "agreed", "draft_pages",
+                                "agreed", "terms", "terms_ticked", "draft_pages",
                                 "submit_pressed",
                                 "sending", "cut_short", "started", "pass_steps", "rounds", "resumes", "marked",
                                 "maybe_shown", "kept_replaced", "once_left", "opened_tabs", "letter_tried",
@@ -7859,6 +7863,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if short:  # (first on the card: the rest of what it needs comes after)
             gaps = f"{_short_said(_site(run, lap.data), short)} {gaps}".strip()
         pending = self._boxes_asked(run, lap.data, await self._said_above(pending))
+        pending, agreed_again = await self._same_terms(run, lap.data, pending)
+        if agreed_again:
+            return _Then.AGAIN
         # (as it's left, gone on from or stopped on, where the person may take it on themselves: what on it isn't the
         # profile's or theirs, but the boxes they're asked about now)
         await self._look_over(run, lap.data, asked={str(q.get("id")) for q in pending})
@@ -10201,6 +10208,69 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             out.append(q)
         return out
 
+    async def _same_terms(self, run: Run, data: dict[str, Any],
+                          pending: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+        """"Agree to these same terms next time" (agreements.py; docs/RULES.md, Notices and attestations), for each
+        required tick box left to the person over its terms: ticked where the person asked it for these very words at
+        this employer's site; else its card gets the terms to read and that choice, or says which line keeps it theirs
+        every time, or that the terms changed since they agreed. Never an account's box. Returns the questions left and
+        whether one was ticked."""
+        fields = data.get("fields") or []
+        if (not _may_accept_notices() or any(f.get("input_type") == "password" or f.get("kind") == "password"
+                                             for f in fields)):
+            return pending, False
+        url = str(data.get("url") or run.url or "")
+        place = learned_buttons.place_key(url, run.company)
+        out, ticked = [], False
+        for q in pending:
+            label = clean_label(q.get("label") or "")
+            if not (place and q.get("theirs") and q.get("kind") == "checkbox" and q.get("required")
+                    and not agreements_account(label)):
+                out.append(q)
+                continue
+            q = {k: v for k, v in q.items() if k not in ("next_time", "held_line", "changed")}
+            run.terms.pop(str(q["id"]), None)
+            words, boxes, apart = await self._box_page()
+            box = boxes.get(str(q["id"]))
+            windows, missing = await self.srv.browser.box_terms(str(q["id"]))
+            if not words or box is None:
+                out.append(q)
+                continue
+            others = list(boxes.values())
+            terms = agreements.terms_of(words, box, others, apart, windows)
+            sha = agreements.fingerprint(label, terms)
+            held = agreements.held_by(label, terms, others)
+            # (what the desk's own reading held it for must be among these words, or something else stands by it)
+            said = box_agrees(from_the_box_before(words, box, others), others, box, apart, at_will=True)
+            whole = (not missing and agreements.read_whole(label, terms)
+                     and norm(said) in norm(f"{label}\n{terms}"))
+            kept = agreements.find(place, sha) if whole and not held else None
+            if kept is not None and str(q["id"]) not in run.terms_ticked:
+                run.terms_ticked.add(str(q["id"]))
+                result = await self.srv.fill_form([{"id": q["id"], "value": True}])
+                if any(r.get("ok") for r in result.get("results") or []):
+                    run.did("picked", [q])
+                    _put_in(run, (await self._look())[0], [str(q["id"])])  # (the box as the page shows it ticked)
+                    on = datetime.fromisoformat(kept["on"])
+                    day = f"{on:%b} {on.day}, {on.year}"
+                    line = f"ticked \u201c{_short(label)}\u201d: you agreed to these same terms on {day}"
+                    self._log(run, line)
+                    run.went_in.agree(line)
+                    ticked = True
+                    continue
+            if whole:
+                run.terms[str(q["id"])] = {"label": label, "text": terms, "sha": sha, "place": place,
+                                           "employer": run.company}
+                if held:
+                    q["held_line"] = held
+                else:
+                    q["next_time"] = run.company or "this employer"
+            if since := agreements.changed_since(place, label):
+                if not held and kept is None:
+                    q["changed"] = since
+            out.append(q)
+        return out, ticked
+
     # ----------------------- sign-in: pipeline_accounts.py (AccountsMixin)
 
     # --------------------------------------------------- finish and submit
@@ -12170,6 +12240,11 @@ def _test_identity() -> bool:
         return config.Profile.load().settings.test_identity
     except ValueError:  # a profile with a typo: never the test identity
         return False
+
+
+def agreements_account(label: str) -> bool:
+    """A Create Account box: left out of "Agree to these same terms next time"."""
+    return bool(ACCOUNT_BOX_SAID.search(label))
 
 
 def _may_accept_notices() -> bool:

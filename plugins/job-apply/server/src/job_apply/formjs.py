@@ -2762,6 +2762,64 @@ UNOPENED_TERMS_JS = r"""
   return {opened: parts.map(tidy), folded: folded.map(tidy)};
 }
 """
+# The documents a box's links open: every link from the control before the box to the one after it (its label's among
+# them). Each window or part such a link opens, with its words; `missing` where one can't be read here (a link to another
+# page, a window filled in only once opened, a frame or a further document inside one)
+BOX_TERMS_JS = r"""
+(el) => {
+  const drawn = (x) => x.getClientRects().length > 0 && getComputedStyle(x).visibility !== 'hidden';
+  const windows = 'dialog, [role=dialog], [role=alertdialog], .modal, [aria-modal=true]';
+  const plain = (s) => String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+  const DOC = /terms|condition|policy|polices|notice|agreement|arbitrat|release|waiver|consent|privacy|disclosure|statement/i;
+  const words = (x) => {
+    const walk = document.createTreeWalker(x, NodeFilter.SHOW_TEXT);
+    let said = '', was = null;
+    while (walk.nextNode()) {
+      const at = walk.currentNode.parentElement;
+      if (/^(style|script|button)$/i.test(at.tagName)) continue;
+      const block = at.closest('p, li, div, h1, h2, h3, h4, h5, h6, td, section, details');
+      said += (block === was ? '' : '\n') + walk.currentNode.data.replace(/\s+/g, ' ');
+      was = block;
+    }
+    return said.replace(/[ \t]+/g, ' ').replace(/\n\s*\n/g, '\n').trim();
+  };
+  const after = (a, b) => b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING;
+  const controls = [...document.querySelectorAll('input:not([type=hidden]), select, textarea, button[type=submit], button#next')]
+    .filter((c) => c !== el && !c.closest(windows));
+  const prev = controls.filter((c) => after(el, c)).pop(), next = controls.find((c) => after(c, el));
+  const mine = [...(el.labels || [])];
+  const links = [...document.querySelectorAll('a, [role=link], button, [role=button]')].filter((a) => drawn(a)
+    && !a.closest(windows) && (mine.some((l) => l.contains(a))
+      || (!prev || after(a, prev)) && (!next || after(next, a)))
+    && (a.matches('a, [role=link]') || mine.some((l) => l.contains(a)) || DOC.test(a.textContent))
+    && !/^(mailto|tel):/i.test(a.getAttribute('href') || ''));
+  const shut = [...document.querySelectorAll(windows)];
+  const found = new Set(); let missing = false;
+  for (const a of links) {
+    let to = null;
+    for (const at of [a.getAttribute('href'), a.getAttribute('aria-controls'), a.dataset.target, a.dataset.bsTarget]) {
+      const id = /^#/.test(at || '') || at === a.getAttribute('aria-controls') ? String(at || '').replace(/^#/, '') : '';
+      const x = id && document.getElementById(id);
+      if (x) to = shut.find((d) => d.contains(x)) || x;
+    }
+    const said = plain(a.textContent);
+    if (!to && said.length > 4) to = shut.find((d) => [d.getAttribute('aria-label'),
+      d.querySelector('h1, h2, h3, h4, .modal-title')?.textContent].map(plain)
+      .some((n) => n.length > 4 && (n.includes(said) || said.includes(n))));
+    if (to) found.add(to); else missing = true;
+  }
+  const parts = [];
+  for (const d of found) {
+    const said = words(d);
+    if (said.split(/\s+/).length < 30 || d.querySelector('iframe, object, embed')
+        || [...d.querySelectorAll('a[href]')].some((a) => !/^(mailto:|tel:|#)/i.test(a.getAttribute('href'))
+             && DOC.test(a.textContent))) missing = true;
+    parts.push(said);
+  }
+  return {windows: parts, missing};
+}
+"""
+
 # Which of these ids' boxes are still in the page's document, drawn or not
 STILL_THERE_JS = """
 (ids) => ids.filter((id) => document.querySelector(`[data-ja-id="${CSS.escape(id)}"], [data-ja-gid-member="${CSS.escape(id)}"]`))

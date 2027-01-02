@@ -46,7 +46,7 @@ from .browser_lock import LockMixin
 from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin, own_click
 from .browser_uploads import AGAIN, NotShown, UploadsMixin
-from .formjs import (ACTED_JS, ALL_WORDS_JS, CAPTCHA_OVER_JS, CARDS_TOUCHED_JS, STILL_THERE_JS, CHALLENGE_JS,
+from .formjs import (ACTED_JS, ALL_WORDS_JS, BOX_TERMS_JS, CAPTCHA_OVER_JS, CARDS_TOUCHED_JS, STILL_THERE_JS, CHALLENGE_JS,
                      CHOICE_ON_JS, CLICK_AS_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
                      LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, PRESS_ONCE_JS, PRESS_ONLY_AS_JS, QUIET_JS,
                      SITE_WORDS_JS, STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS, TOUCH_MARK_JS,
@@ -2901,6 +2901,17 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             except PlaywrightError:
                 return None
             return str(said) if said else None
+
+    async def box_terms(self, element_id: str) -> tuple[list[str], bool]:
+        """The words of each window or part a box's own links open, and whether one of its documents can't be read
+        (formjs.BOX_TERMS_JS); a box that is gone or a page that can't be read counts as unreadable."""
+        async with self._lock:
+            page = await self.page()
+            try:
+                said = await self._locator(page, element_id).evaluate(BOX_TERMS_JS)
+            except PlaywrightError:
+                return [], True
+            return [str(w) for w in said["windows"]], bool(said["missing"])
 
     async def words_before(self, element_id: str) -> str | None:
         """The words just before a box: the nearest text before it, its own label's aside, within the blocks around
