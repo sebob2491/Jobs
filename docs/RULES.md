@@ -379,7 +379,10 @@ a shorter line elsewhere, or not having been read.
     in a report, a note, a log line or the run history;
   - a job's number and a bare follow-up ("If yes, please explain") are for that application alone, never kept;
   - a Yes to something the desk never agrees to, and an answer that agrees to terms or a notice or certifies the
-    answers (`review_check.agrees_to`), is for that application alone: asked each time, never given from memory;
+    answers (`review_check.agrees_to`), is for that application alone: asked each time, never given from memory. But
+    the person's name typed under words that only certify the answers are true ("By typing my name, I certify ...") may
+    be remembered and given at other employers (the owner's decision, Jan 1 2027); one that signs arbitration, a waiver
+    or another right away is theirs to type (`signs_away`);
   - an identity number typed in (Social Security, passport, tax, alien registration, EAD, a licence number:
     `autofill._ID_NUMBER`) is for that application alone: never kept, never given from memory, filled as a secret
     (never in a saved page, the page's state or "What went in"); one an earlier version kept is hidden until Show.
