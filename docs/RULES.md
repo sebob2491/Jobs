@@ -279,7 +279,8 @@ a shorter line elsewhere, or not having been read.
     one's had. Where the person's Carry on sent a held job past the wait, the earlier one claims nothing that came
     after that job's began, and that job nothing until the earlier one's 3 minutes are over: what came between is
     neither's, and is theirs to enter. A code the site turned down is never typed again; only one from after the desk
-    typed it is used for that job, and what can't be told from a newer job's late code is left to the person. A wait
+    typed it is used for that job, and none while another of its employer's waits that has had no code yet or had its
+    own turned down: a new one can't be told from that job's then, and is theirs to enter (`_whose_new_code`). A wait
     for a link or a password reset takes no turn. While a job waits, no other of its employer's takes a step that may
     send a code, until the mail's window ends, its tab is lost, or 30 minutes by the clock (longer only while the person
     is at work there);

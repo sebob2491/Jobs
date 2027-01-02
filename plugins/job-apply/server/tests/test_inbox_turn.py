@@ -342,7 +342,7 @@ def test_a_code_the_site_turned_down_is_never_typed_again_and_a_newer_one_is(des
     _refused(desk, first)
     assert not first.mail_done and any("turned down the code" in line for line in first.log)
     state, words = a.mail_wait(first)
-    assert state == "late" and "Press Send New Code" in words and "enters the new one by itself" in words
+    assert state == "late" and "Press Send New Code" in words and "enter the new one yourself" in words
     _look(desk, first, second)
     first.page.errors = []
     a._pause(first, "email_code", "Type the code.", code="email_code")  # (carried on with: the same page again)
@@ -350,7 +350,8 @@ def test_a_code_the_site_turned_down_is_never_typed_again_and_a_newer_one_is(des
     _look(desk, second, first)
     assert desk.typed == [(first.job_id, "111111")]
     desk.mail.append(_code("333333", -2))  # (Send New Code pressed there)
-    _past(second)
+    _past(second)  # (no other waits for one now: the desk enters it)
+    assert "enters the new one by itself" in a.mail_wait(first)[1]
     _look(desk, first)
     assert desk.typed == [(first.job_id, "111111"), (first.job_id, "333333")]
 
@@ -631,3 +632,58 @@ def test_an_employers_name_with_its_legal_ending_is_the_same_employer(desk):
     _mates(desk, 10)
     queued = _queued(desk, 9, "Example Market, Inc.", url="https://careers.example.com/jobs/{0}")
     assert not desk.applier._site_free(queued.job_id)
+
+
+def _sends_new_codes(desk, asks, *others):
+    """The person presses Send New Code three times in one job's tab, and each of the jobs is looked for after it."""
+    typed = []
+    for digits in ("444444", "555555", "666666"):
+        for r in (asks, *others):
+            r.desk_at = min(r.desk_at, time.time() - 20)
+        desk.mail.append(_code(digits, 0))
+        _look(desk, *others, asks)
+        typed = [(job_id, code) for job_id, code in desk.typed if code != "111111"]
+    return typed
+
+
+def test_new_codes_a_waiting_job_asks_for_dont_all_go_into_the_next_one(desk):
+    first, held = _pressed_past(desk, 300)
+    held.paused_at, held.inbox_since = time.time() - 100, time.time() - 105
+    held.page.errors = ["The code you entered isn't valid."]
+    typed = _sends_new_codes(desk, first, held)
+    assert len([code for job_id, code in typed if job_id == held.job_id]) <= 1, typed
+
+
+def test_a_new_code_the_next_job_asked_for_never_goes_into_the_one_turned_down(desk):
+    first, second = _mates(desk, 300, 200)
+    _refused(desk, first, ago=295)
+    first.code_refused_at, first.desk_at = time.time() - 250, time.time() - 245
+    assert "enter the new one yourself" in desk.applier.mail_wait(first)[1]
+    desk.mail.append(_code("444444", 0))  # (asked for in the second one's tab)
+    _look(desk, first, second)
+    assert desk.typed[1:] == [(second.job_id, "444444")]
+    assert "The desk enters the new one by itself" in desk.applier.mail_wait(first)[1]
+
+
+def test_a_refusal_from_before_the_next_job_began_takes_nothing_of_it(desk):
+    [first] = _mates(desk, 400)
+    _refused(desk, first, ago=395)
+    first.code_refused_at, first.desk_at = time.time() - 300, time.time() - 295
+    held = _queued(desk, 9)
+    held.status, held.inbox_since, held.cut_in = "running", time.time() - 10, True
+    _waits(desk.applier, held, blocking=False, left=True, code="email_code")
+    desk.mail.append(_code("999999", 2))
+    _look(desk, first, held, first, held)
+    assert desk.typed[-1] == (held.job_id, "999999"), (desk.typed, held.mail_last, first.mail_last)
+
+
+def test_a_code_page_with_no_box_drawn_just_now_keeps_its_claim(desk):
+    first, second = _mates(desk, 60, 30)
+    first.code = second.code = "email_code"
+    first.page.words = ""
+    first.page.shown = {"url": first.page.url, "fields": [], "errors": []}
+    _look(desk, first)
+    first.page.shown = None
+    desk.mail.append(_code("111111", 3))
+    _look(desk, second, first)
+    assert desk.typed == [(first.job_id, "111111")]

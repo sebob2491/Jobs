@@ -5786,6 +5786,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """Did the site turn down the code the desk last typed for this job?"""
         return bool(run.code_refused_at) and run.desk_code in _CODES_REFUSED
 
+    def _whose_new_code(self, run: Run) -> bool:
+        """Can't a newer code for a job whose last was turned down be told from one another application at its employer
+        asked for? One that has had none yet, or had its own turned down, as likely asked for it; and each put in the
+        wrong job is a wrong try at its account. Theirs to enter then."""
+        return self._turned_down_code(run) and any(not r.desk_code or self._turned_down_code(r)
+                                                   for r in self._mail_mates(run))
+
     def _held_at_site(self, run: Run) -> bool:
         """Does a job the queue went on without wait on this one's site for the person's sign-in or emailed code, or on
         a check (_site_free)? Said on its card while it does, and no more once it doesn't."""
@@ -5910,8 +5917,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         try:
             if self._turned_down_code(run):
                 run.mail_told = True
-                return "late", CODE_REFUSED_SAYS + (" The desk enters the new one by itself." if _mail_waited(run)
-                                                    <= MAIL_WINDOW and self._reads_mail(run) else "")
+                return "late", CODE_REFUSED_SAYS + (
+                    "" if _mail_waited(run) > MAIL_WINDOW or not self._reads_mail(run) else
+                    f" Then enter the new one yourself: another {run.company} application waits for a code too, and "
+                    "the desk can't tell whose it is." if self._whose_new_code(run) else
+                    " The desk enters the new one by itself.")
             if self._mail_first(run) is not None and self._reads_mail(run):
                 return "late" if run.mail_told else "reading", (
                     f"Waiting: another {run.company} application gets its emailed code first. This one's comes "

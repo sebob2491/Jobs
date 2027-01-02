@@ -123,6 +123,7 @@ class MailMixin:
         def _mail_first(self, run: Run) -> Run | None: ...
         def _mail_mates(self, run: Run) -> list[Run]: ...
         def _turned_down_code(self, run: Run) -> bool: ...
+        def _whose_new_code(self, run: Run) -> bool: ...
         def _wants_code(self, r: Run) -> bool: ...
         def _same_employer(self, one: Run, other: Run) -> bool: ...
         def _reads_mail(self, run: Run) -> bool: ...
@@ -273,7 +274,9 @@ class MailMixin:
             return
         boxes = self._code_boxes(run, data)
         self._note_refused(run, data, text)
-        run.mail_wants = "code" if boxes else "reset" if run.resetting else "link"
+        want = "code" if boxes else "reset" if run.resetting else "link"
+        if want != "link" or run.code != "email_code":
+            run.mail_wants = want  # (a code's page with no box drawn just now still waits for its code)
         if self._mail_first(run) is not None and self._reads_mail(run):
             # an earlier application at this employer is looked for first: a code that comes late can't be told from
             # this one's by its time. This one's window runs from its turn
@@ -312,7 +315,6 @@ class MailMixin:
         # (but codes of one employer's applications go by turns (_mail_first): what comes late is still the earlier
         # one's, for CODE_LATE. Of several codes, its own is the newest from before the next one's began, else the
         # first since: `split`. A link or a reset's email takes no turn)
-        want = run.mail_wants
         mates = self._mail_mates(run) if want == "code" else []
         later = [pipeline._mail_from(r) for r in self.runs.values() if r is not run and r.status == "needs_you"
                  and r.need == "email_code" and r not in mates and pipeline._mail_from(r) > since
@@ -323,7 +325,7 @@ class MailMixin:
         floor = 0.0  # (nothing from before this is used)
         if want == "code":
             # one that waited before it and had its code turned down has what comes from that refusal on
-            later += [r.code_refused_at for r in mates if self._turned_down_code(r)
+            later += [r.code_refused_at for r in mates if self._turned_down_code(r) and r.code_refused_at > since
                       and (r.paused_at, r.job_id) < (run.paused_at, run.job_id)]
             # one the person pressed past the wait: what comes after it began can't be told apart while an earlier
             # one's code may still be late, so it is neither's, and left to the person
@@ -332,10 +334,12 @@ class MailMixin:
                              if not r.cut_in and not r.desk_code], default=0.0)
             else:
                 later += [pipeline._mail_from(r) for r in mates if r.cut_in]
-            if self._turned_down_code(run):  # (only a code from after the site's refusal; as above for one the next
-                floor = max([floor, run.code_refused_at,  # asked for that has had none yet)
-                             *(at + pipeline.CODE_LATE for at, r in ((pipeline._mail_from(r), r) for r in mates)
-                               if not r.desk_code and (r.paused_at, r.job_id) > (run.paused_at, run.job_id))])
+            if self._turned_down_code(run):
+                if self._whose_new_code(run):
+                    self._drop_ask(run.job_id, "a new code can't be told from another application's")
+                    run.mail_last = "not looked: a new code can't be told from another application's at its employer"
+                    return
+                floor = max(floor, run.code_refused_at)  # (only a code from after the site's refusal)
             elif following:
                 later.append(max(min(following), since + pipeline.CODE_LATE))
         # (a few seconds back still: the site sends the code as the button is pressed, a moment before
