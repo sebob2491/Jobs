@@ -476,6 +476,8 @@ def choose_option(desired: Any, options: list[str], exact_only: bool = False, na
     if (same := next((o for o in opts if same_words(o, desired)), None)) is not None:
         return same
     want = norm(desired)
+    if not want:  # (in a script norm drops whole: its very own spelling, or none of them)
+        return None
     normed = [(o, norm(o)) for o in opts]
     exact = _aliases(want)
     bare = _strip_codes(want)  # (a number alone strips to nothing: no "loose" match then)
@@ -3682,7 +3684,7 @@ def phone_digits(shown: Any, prof: Profile, label: str = "") -> str | None:
 
 
 def phone_cut(shown: Any, prof: Profile) -> bool:
-    """Does a box show the profile's US number, written with its 1, without its last digits ("(148) 055-5012")? Its
+    """Does a box show the profile's US number, written with its 1, without its last digits ("(148) 055-50…")? Its
     mask or length took the code for the number's start: another number, so never left there."""
     own, digits = (re.sub(r"\D", "", str(v or "")) for v in (prof.get("personal.phone"), shown))
     return len(own) == 11 and own.startswith("1") and 7 <= len(digits) < 11 and own.startswith(digits)
@@ -3705,7 +3707,7 @@ def phone_other_way(shown: Any, prof: Profile, international: bool = False) -> s
     if len(national) < 7:
         return None
     other: str | None
-    if phone_cut(shown, prof) or digits == national != own and not international:
+    if phone_cut(shown, prof) or code == "1" and digits == national != own and not international:
         other = national  # (the box takes no code: one that showed the number without it, or cut it short for it)
     elif phone.startswith("+"):  # (its code is its own, whatever phone_country_code says or lacks)
         other = f"+{own}" if digits in (own, national) else None

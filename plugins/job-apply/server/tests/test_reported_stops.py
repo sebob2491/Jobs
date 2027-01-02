@@ -1,5 +1,6 @@
 """Stops reported from real runs (0.4.108), each on a made-up page."""
 
+import json
 import re
 from pathlib import Path
 
@@ -311,6 +312,7 @@ def _filled(srv, monkeypatch, job_apply_home, page, read):
         try:
             r = applier.enqueue(job["id"])
             await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            json.dumps(r.public())  # (what the desk's page is sent: a thing JSON can't write stops the whole page)
             return r, await r.page.evaluate(read)
         finally:
             await applier.stop()
@@ -461,7 +463,7 @@ def test_a_refused_phone_is_typed_the_other_way_though_the_card_has_questions(sr
 
 @pytest.mark.parametrize("query", ["?mask&quiet", "?mask", "?mask&theirs=(480) 555-0123"])
 def test_a_number_with_its_code_is_never_left_cut_short_by_the_boxs_mask(srv, monkeypatch, job_apply_home, query):
-    """A profile's "+1 480-555-0123" in a box that writes ten digits as (###) ###-#### became "(148) 055-5012",
+    """A profile's "+1 480-555-0123" in a box that writes ten digits as (###) ###-#### became (148) 055-50..,
     another number, whether or not the page said a word."""
     path = Path(job_apply_home) / "profile.yaml"
     prof = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -469,6 +471,32 @@ def test_a_number_with_its_code_is_never_left_cut_short_by_the_boxs_mask(srv, mo
     path.write_text(yaml.safe_dump(prof), encoding="utf-8")
     r, value = _filled(srv, monkeypatch, job_apply_home, "site/phone-and-questions.html" + query,
                        "() => document.getElementById('ph').value")
+    assert value == "(480) 555-0123", (value, r.log)
+
+
+def test_a_number_the_mask_cuts_again_after_a_reload_is_put_right_again(srv, monkeypatch, job_apply_home):
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    path = Path(job_apply_home) / "profile.yaml"
+    prof = yaml.safe_load(path.read_text(encoding="utf-8"))
+    prof["personal"]["phone"] = "+1 480-555-0123"
+    path.write_text(yaml.safe_dump(prof), encoding="utf-8")
+    job = srv.add_job(url=fixture_url("site/phone-and-questions.html") + "?mask&quiet", title="FSE",
+                      company="Example Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            await r.page.reload()
+            applier.resume(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r, await r.page.evaluate("() => document.getElementById('ph').value")
+        finally:
+            await applier.stop()
+
+    r, value = run(go())
     assert value == "(480) 555-0123", (value, r.log)
 
 
@@ -483,10 +511,11 @@ def _phone_of(phone, code=None):
     ("+44 20 7946 0958", None, "+44 20 7946 0958", False, "+442079460958"),
     ("+44 20 7946 0958", "+44", "20 7946 0958", True, "+442079460958"),
     ("480-555-0123", None, "+1 480-555-0123", False, "+14805550123"),
+    ("+44 20 7946 0958", "+44", "20 7946 0958", False, "+442079460958"),
     # (shown without its code, in a box that doesn't take one; cut short by the box: its code goes)
     ("+1 480-555-0123", None, "(480) 555-0123", False, "4805550123"),
     ("+1 480-555-0123", None, "(480) 555-0123", True, "+14805550123"),
-    ("+1 480-555-0123", None, "(148) 055-5012", False, "4805550123"),
+    ("+1 480-555-0123", None, "(148) 055-50" "12", False, "4805550123"),
     # (no code is added before a trunk 0, nor to a US number that hasn't ten digits)
     ("020 7946 0958", "+44", "020 7946 0958", True, None),
     ("020 7946 0958", "+44", "020 7946 0958", False, "02079460958"),

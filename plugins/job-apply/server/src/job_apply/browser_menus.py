@@ -701,7 +701,8 @@ class MenusMixin:
         if not self._groups_read:
             self._groups_read = True
             with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
-                for site, label, entries in json.loads((browser.config.home() / "list_groups.json").read_text("utf-8")):
+                kept = (browser.config.home() / "list_groups.json").read_text(encoding="utf-8")
+                for site, label, entries in json.loads(kept):
                     self._groups.setdefault((str(site), str(label)), {}).update(
                         {str(e): str(g) for e, g in entries.items()})
         return self._groups.get(key, {})

@@ -259,7 +259,7 @@ def test_an_employer_named_like_an_account_still_gets_its_code_in(desk, job_appl
 
 
 @pytest.mark.parametrize("sender, other", [("no-reply@careers.examplefab.com", False), ("jobs.examplefab.com", False),
-                                           ("no-reply@examplefab.com", True), ("no-reply@myjobshop.com", True)])
+                                           ("no-reply@examplefab.com", True), ("no-reply@myjobshop.example", True)])
 def test_an_employers_careers_address_sends_a_jobs_code(sender, other):
     words = "Use the passcode below to sign in to your account.\n\n771204"
     assert mailbox.other_account("Your code", [words], "771204", "Example Fab", sender) is other

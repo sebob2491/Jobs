@@ -9389,3 +9389,7 @@ def test_a_refused_phone_box_is_typed_again_only_as_the_same_number_and_never_ov
     for other in ({"value": "602-555-0188"}, {"value": "4805550123"}, {"invalid": False},
                   {"label": "Phone Extension"}, {"label": "Fax"}):
         assert _phone_retries({"fields": [{**box, **other}]}, prof) == {}, other
+
+
+def test_a_choice_in_another_script_is_its_own_spelling_or_none():
+    assert choose_option("\u65e5\u672c\u8a9e", ["\u4e2d\u6587", "English"]) is None
